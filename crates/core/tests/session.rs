@@ -1,0 +1,605 @@
+//! Sessions against a `russh` server that runs inside the test process.
+//! Known hosts are always a temporary file.
+
+mod server;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use async_channel::Receiver;
+use ropewalk_core::Target;
+use ropewalk_core::known_hosts::KnownHosts;
+use ropewalk_core::session::{
+    End, Event, HostKeyChoice, HostKeyProblem, Options, Prompt, Session, SessionError, TerminalSize,
+};
+use russh::keys::ssh_key::LineEnding;
+use server::{Setup, TestServer, new_key};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::timeout;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Plays the user: answers prompts and remembers what it saw.
+struct User {
+    session: Option<Session>,
+    events: Receiver<Event>,
+    host_key: HostKeyChoice,
+    secrets: Vec<&'static str>,
+    host_key_problems: Vec<HostKeyProblem>,
+    notes: Vec<Option<String>>,
+    notices: Vec<String>,
+    output: Vec<u8>,
+}
+
+struct Fixture {
+    folder: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self {
+            folder: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.folder.path().join(name)
+    }
+
+    fn hosts(&self) -> KnownHosts {
+        KnownHosts::new(self.path("known_hosts"))
+    }
+
+    fn options(&self, port: u16) -> Options {
+        let target: Target = format!("tester@127.0.0.1:{port}").parse().unwrap();
+        Options::new(
+            target,
+            self.hosts(),
+            TerminalSize {
+                columns: 80,
+                rows: 24,
+            },
+        )
+    }
+}
+
+impl User {
+    fn start(options: Options, secrets: &[&'static str]) -> Self {
+        let (session, events) = Session::start(&tokio::runtime::Handle::current(), options);
+        Self {
+            session: Some(session),
+            events,
+            host_key: HostKeyChoice::AcceptOnce,
+            secrets: secrets.to_vec(),
+            host_key_problems: Vec::new(),
+            notes: Vec::new(),
+            notices: Vec::new(),
+            output: Vec::new(),
+        }
+    }
+
+    fn host_key(mut self, choice: HostKeyChoice) -> Self {
+        self.host_key = choice;
+        self
+    }
+
+    fn next_secret(&mut self) -> Option<String> {
+        (!self.secrets.is_empty()).then(|| self.secrets.remove(0).to_owned())
+    }
+
+    /// Handles one event. Returns the end once there is one.
+    async fn step(&mut self) -> Option<Result<(), End>> {
+        let event = timeout(PATIENCE, self.events.recv())
+            .await
+            .expect("no event in time")
+            .expect("events ended without a reason");
+        match event {
+            Event::Connected => return Some(Ok(())),
+            Event::Disconnected(end) => return Some(Err(end)),
+            Event::Output(bytes) => self.output.extend(bytes),
+            Event::Notice(text) => self.notices.push(text),
+            Event::Prompt(Prompt::HostKey(prompt, reply)) => {
+                assert!(prompt.fingerprint.starts_with("SHA256:"));
+                self.host_key_problems.push(prompt.problem);
+                reply.send(self.host_key);
+            }
+            Event::Prompt(Prompt::Secret { note, reply, .. }) => {
+                self.notes.push(note);
+                if let Some(secret) = self.next_secret() {
+                    reply.send(secret.into());
+                }
+            }
+            Event::Prompt(Prompt::Questions {
+                questions,
+                note,
+                reply,
+                ..
+            }) => {
+                self.notes.push(note);
+                let answers: Vec<_> = questions
+                    .iter()
+                    .filter_map(|_| self.next_secret().map(Into::into))
+                    .collect();
+                reply.send(answers);
+            }
+            Event::Connecting | Event::WaitingForUser => {}
+        }
+        None
+    }
+
+    async fn connected(&mut self) -> Result<(), End> {
+        loop {
+            if let Some(result) = self.step().await {
+                return result;
+            }
+        }
+    }
+
+    async fn end(&mut self) -> End {
+        loop {
+            if let Some(Err(end)) = self.step().await {
+                return end;
+            }
+        }
+    }
+
+    async fn error(&mut self) -> SessionError {
+        match self.end().await {
+            End::Failed(error) => error,
+            End::Finished { .. } => panic!("the session ended normally"),
+        }
+    }
+
+    async fn until_output(&mut self, text: &str) {
+        while !String::from_utf8_lossy(&self.output).contains(text) {
+            assert!(self.step().await.is_none(), "ended before {text:?}");
+        }
+    }
+
+    fn type_text(&self, text: &str) {
+        self.session.as_ref().unwrap().send(text.into()).unwrap();
+    }
+}
+
+fn write_key(path: &Path, key: &russh::keys::PrivateKey) {
+    std::fs::write(path, key.to_openssh(LineEnding::LF).unwrap().as_bytes()).unwrap();
+}
+
+#[tokio::test]
+async fn password_shell_resize_and_exit() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    let mut user = User::start(fixture.options(server.port), &["right"]);
+    user.connected().await.unwrap();
+    user.until_output("pty xterm-256color 80x24").await;
+    user.type_text("hello");
+    user.until_output("hello").await;
+    let size = TerminalSize {
+        columns: 132,
+        rows: 50,
+    };
+    user.session.as_ref().unwrap().resize(size);
+    user.until_output("size 132x50").await;
+    user.type_text("exit\r");
+    assert_eq!(
+        user.end().await,
+        End::Finished {
+            exit_status: Some(7)
+        }
+    );
+}
+
+#[tokio::test]
+async fn wrong_password_gives_three_attempts() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    let mut user = User::start(fixture.options(server.port), &["a", "b", "c", "right"]);
+    assert_eq!(
+        user.error().await,
+        SessionError::LoginFailed { attempts: 3 }
+    );
+    assert_eq!(user.secrets, ["right"], "a fourth attempt was made");
+    assert_eq!(user.notes[0], None);
+    assert!(user.notes[2].as_ref().unwrap().contains("Attempt 3 of 3"));
+
+    let mut user = User::start(fixture.options(server.port), &["a", "right"]);
+    user.connected().await.unwrap();
+}
+
+#[tokio::test]
+async fn typing_before_the_login_is_dropped() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let mut user = User::start(Fixture::new().options(server.port), &["right"]);
+    user.type_text("typed-too-early");
+    user.connected().await.unwrap();
+    user.type_text("typed-later");
+    user.until_output("typed-later").await;
+    assert!(!String::from_utf8_lossy(&user.output).contains("too-early"));
+}
+
+#[tokio::test]
+async fn cancelled_password() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let mut user = User::start(Fixture::new().options(server.port), &[]);
+    assert_eq!(user.error().await, SessionError::Cancelled);
+}
+
+#[tokio::test]
+async fn keyboard_interactive_with_two_questions() {
+    let server = TestServer::start(Setup {
+        questions: Some(("right", "123456")),
+        ..Setup::default()
+    })
+    .await;
+    let fixture = Fixture::new();
+    let mut user = User::start(
+        fixture.options(server.port),
+        &["right", "000000", "right", "123456"],
+    );
+    user.connected().await.unwrap();
+    assert_eq!(user.notes.len(), 2);
+}
+
+#[tokio::test]
+async fn key_file_with_and_without_passphrase() {
+    let key = new_key();
+    let server = TestServer::start(Setup::key(&key)).await;
+    let fixture = Fixture::new();
+    let mut options = fixture.options(server.port);
+
+    options.key_file = Some(fixture.path("plain"));
+    write_key(&fixture.path("plain"), &key);
+    let mut user = User::start(options.clone(), &[]);
+    user.connected().await.unwrap();
+
+    options.key_file = Some(fixture.path("locked"));
+    let locked = key
+        .encrypt(&mut russh::keys::key::safe_rng(), "sesame")
+        .unwrap();
+    write_key(&fixture.path("locked"), &locked);
+    let mut user = User::start(options.clone(), &["wrong", "sesame"]);
+    user.connected().await.unwrap();
+    assert!(
+        user.notes[1]
+            .as_ref()
+            .unwrap()
+            .contains("passphrase was wrong")
+    );
+
+    let mut user = User::start(options, &["x", "y", "z"]);
+    assert!(matches!(
+        user.error().await,
+        SessionError::WrongPassphrase { .. }
+    ));
+}
+
+#[tokio::test]
+async fn key_file_problems() {
+    let server = TestServer::start(Setup::key(&new_key())).await;
+    let fixture = Fixture::new();
+    let mut options = fixture.options(server.port);
+
+    // No key given: none is searched for, and the message says what to do.
+    let mut user = User::start(options.clone(), &[]);
+    assert_eq!(user.error().await, SessionError::KeyNeeded);
+
+    options.key_file = Some(fixture.path("missing"));
+    let mut user = User::start(options.clone(), &[]);
+    let error = user.error().await;
+    assert!(
+        matches!(error, SessionError::KeyFileUnreadable { .. }),
+        "{error}"
+    );
+
+    std::fs::write(fixture.path("text"), "secret-looking text").unwrap();
+    options.key_file = Some(fixture.path("text"));
+    let mut user = User::start(options.clone(), &[]);
+    let error = user.error().await;
+    assert!(
+        matches!(error, SessionError::KeyFileInvalid { .. }),
+        "{error}"
+    );
+    assert!(!error.to_string().contains("secret-looking"));
+
+    write_key(&fixture.path("other"), &new_key());
+    options.key_file = Some(fixture.path("other"));
+    let mut user = User::start(options, &[]);
+    assert_eq!(user.error().await, SessionError::KeyRefused);
+}
+
+#[tokio::test]
+async fn refused_key_falls_back_to_password() {
+    let setup = Setup {
+        key: Some(new_key().public_key().clone()),
+        ..Setup::password("right")
+    };
+    let server = TestServer::start(setup).await;
+    let fixture = Fixture::new();
+    let mut options = fixture.options(server.port);
+    write_key(&fixture.path("other"), &new_key());
+    options.key_file = Some(fixture.path("other"));
+    let mut user = User::start(options, &["right"]);
+    user.connected().await.unwrap();
+    assert!(
+        user.notes[0]
+            .as_ref()
+            .unwrap()
+            .contains("did not accept the key")
+    );
+}
+
+#[tokio::test]
+async fn unknown_host_key_is_saved_only_when_asked() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    let connect = |choice| User::start(fixture.options(server.port), &["right"]).host_key(choice);
+
+    let mut user = connect(HostKeyChoice::Cancel);
+    assert_eq!(user.error().await, SessionError::HostKeyNotAccepted);
+    assert_eq!(
+        server.logins.load(Ordering::SeqCst),
+        0,
+        "login data was sent too early"
+    );
+    assert_eq!(user.secrets.len(), 1);
+
+    connect(HostKeyChoice::AcceptOnce)
+        .connected()
+        .await
+        .unwrap();
+    assert!(!fixture.hosts().path().exists());
+
+    let mut user = connect(HostKeyChoice::AcceptAndSave);
+    user.connected().await.unwrap();
+    assert_eq!(user.host_key_problems, [HostKeyProblem::Unknown]);
+
+    let mut user = connect(HostKeyChoice::Cancel);
+    user.connected().await.unwrap();
+    assert!(
+        user.host_key_problems.is_empty(),
+        "asked again for a saved key"
+    );
+}
+
+#[tokio::test]
+async fn changed_host_key_asks_and_can_be_replaced() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    let hosts = fixture.hosts();
+    hosts
+        .add("127.0.0.1", server.port, new_key().public_key())
+        .unwrap();
+    let before = std::fs::read(hosts.path()).unwrap();
+    let connect = |choice| User::start(fixture.options(server.port), &["right"]).host_key(choice);
+    let changed = HostKeyProblem::Changed {
+        file: hosts.path().to_owned(),
+        lines: vec![1],
+    };
+
+    let mut user = connect(HostKeyChoice::Cancel);
+    assert_eq!(user.error().await, SessionError::HostKeyNotAccepted);
+    assert_eq!(user.host_key_problems, [changed]);
+    assert_eq!(
+        server.logins.load(Ordering::SeqCst),
+        0,
+        "login data was sent too early"
+    );
+
+    connect(HostKeyChoice::AcceptOnce)
+        .connected()
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(hosts.path()).unwrap(), before);
+
+    connect(HostKeyChoice::AcceptAndSave)
+        .connected()
+        .await
+        .unwrap();
+    let mut user = connect(HostKeyChoice::Cancel);
+    user.connected().await.unwrap();
+    assert!(user.host_key_problems.is_empty());
+}
+
+#[tokio::test]
+async fn revoked_host_key_is_refused_without_asking() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    let key = server.host_key.to_openssh().unwrap();
+    std::fs::write(
+        fixture.path("known_hosts"),
+        format!("127.0.0.1 {key}\n@revoked * {key}\n"),
+    )
+    .unwrap();
+    let mut user = User::start(fixture.options(server.port), &["right"]);
+    assert!(matches!(
+        user.error().await,
+        SessionError::HostKeyRevoked { line: 2, .. }
+    ));
+    assert!(user.host_key_problems.is_empty());
+}
+
+#[tokio::test]
+async fn unreadable_known_hosts_stops_the_connection() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    std::fs::create_dir(fixture.path("known_hosts")).unwrap();
+    let mut user = User::start(fixture.options(server.port), &["right"]);
+    assert!(matches!(user.error().await, SessionError::KnownHosts(_)));
+}
+
+#[tokio::test]
+async fn sudden_disconnect() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let mut user = User::start(Fixture::new().options(server.port), &["right"]);
+    user.connected().await.unwrap();
+    user.type_text("drop\r");
+    assert_eq!(user.error().await, SessionError::ConnectionLost);
+}
+
+/// The network goes away without a word, as with a pulled cable.
+#[tokio::test]
+async fn frozen_connection_is_noticed() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut options = Fixture::new().options(proxy.local_addr().unwrap().port());
+    options.keepalive_interval = Duration::from_millis(200);
+    let (freeze, frozen) = tokio::sync::oneshot::channel::<()>();
+    let forward = tokio::spawn(async move {
+        let (mut client, _) = proxy.accept().await.unwrap();
+        let mut upstream = tokio::net::TcpStream::connect(("127.0.0.1", server.port))
+            .await
+            .unwrap();
+        tokio::select! {
+            _ = tokio::io::copy_bidirectional(&mut client, &mut upstream) => {}
+            _ = frozen => {}
+        }
+        // Keep the sockets open, but forward nothing any more.
+        std::future::pending::<()>().await;
+    });
+    let mut user = User::start(options, &["right"]);
+    user.connected().await.unwrap();
+    // Alive while keepalives are answered.
+    assert!(
+        timeout(Duration::from_millis(1500), user.end())
+            .await
+            .is_err()
+    );
+    freeze.send(()).unwrap();
+    assert_eq!(user.error().await, SessionError::NotResponding);
+    forward.abort();
+}
+
+#[tokio::test]
+async fn unreachable_hosts() {
+    let fixture = Fixture::new();
+    let port = {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let error = User::start(fixture.options(port), &[]).error().await;
+    assert!(matches!(error, SessionError::Refused { .. }), "{error}");
+
+    let mut options = fixture.options(22);
+    options.target.host = "ropewalk-test.invalid".into();
+    let error = User::start(options, &[]).error().await;
+    assert!(
+        matches!(error, SessionError::NameNotFound { .. }),
+        "{error}"
+    );
+}
+
+/// A server that accepts the connection and then says nothing.
+#[tokio::test]
+async fn silent_server_times_out_and_nothing_stays_open() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut options = Fixture::new().options(listener.local_addr().unwrap().port());
+    options.connect_timeout = Duration::from_secs(1);
+
+    let mut user = User::start(options.clone(), &[]);
+    let (mut socket, _) = listener.accept().await.unwrap();
+    assert_eq!(user.error().await, SessionError::Timeout { seconds: 1 });
+    let mut rest = Vec::new();
+    timeout(PATIENCE, socket.read_to_end(&mut rest))
+        .await
+        .expect("still open")
+        .ok();
+
+    // The same when the user closes the window first.
+    options.connect_timeout = Duration::from_secs(600);
+    let mut user = User::start(options, &[]);
+    let (mut socket, _) = listener.accept().await.unwrap();
+    user.session = None;
+    timeout(PATIENCE, socket.read_to_end(&mut rest))
+        .await
+        .expect("still open")
+        .ok();
+}
+
+#[tokio::test]
+async fn waiting_for_the_user_does_not_count_as_timeout() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let mut options = Fixture::new().options(server.port);
+    options.connect_timeout = Duration::from_secs(1);
+    let (_session, events) = Session::start(&tokio::runtime::Handle::current(), options);
+    loop {
+        match timeout(PATIENCE, events.recv()).await.unwrap().unwrap() {
+            Event::Prompt(Prompt::HostKey(_, reply)) => {
+                tokio::time::sleep(Duration::from_millis(1800)).await;
+                reply.send(HostKeyChoice::AcceptOnce);
+            }
+            Event::Prompt(_) => break,
+            Event::Disconnected(end) => panic!("{end:?}"),
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn closing_a_session_ends_the_connection() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let mut user = User::start(Fixture::new().options(server.port), &["right"]);
+    user.connected().await.unwrap();
+    assert_eq!(server.open.load(Ordering::SeqCst), 1);
+    user.session = None;
+    timeout(PATIENCE, async {
+        while server.open.load(Ordering::SeqCst) > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("connection still open");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn large_output_waits_for_a_slow_reader() {
+    const TOTAL: usize = 24 * 1024 * 1024;
+    let server = TestServer::start(Setup::password("right")).await;
+
+    // Count what our side takes from the network. The test server is no
+    // measure, because it queues output by itself.
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let options = Fixture::new().options(proxy.local_addr().unwrap().port());
+    let taken = Arc::new(AtomicUsize::new(0));
+    let (port, counter) = (server.port, taken.clone());
+    tokio::spawn(async move {
+        let (client, _) = proxy.accept().await.unwrap();
+        let upstream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let (mut from_client, mut to_client) = client.into_split();
+        let (mut from_server, mut to_server) = upstream.into_split();
+        tokio::spawn(async move { tokio::io::copy(&mut from_client, &mut to_server).await });
+        let mut buffer = vec![0; 64 * 1024];
+        while let Ok(count @ 1..) = from_server.read(&mut buffer).await {
+            to_client.write_all(&buffer[..count]).await.unwrap();
+            counter.fetch_add(count, Ordering::SeqCst);
+        }
+    });
+
+    let mut user = User::start(options, &["right"]);
+    user.connected().await.unwrap();
+    user.until_output("pty").await;
+    user.output.clear();
+    user.type_text(&format!("flood {TOTAL}\r"));
+
+    // Nobody reads the events: the transfer must come to a halt.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let before = taken.load(Ordering::SeqCst);
+    println!("taken without a reader: {before} bytes");
+    assert!(before > 256 * 1024, "the output never started");
+    assert!(before < 4 * 1024 * 1024, "{before} bytes were taken");
+
+    // From here on, everything arrives complete and in order.
+    while user.output.len() < TOTAL {
+        assert!(user.step().await.is_none());
+    }
+    assert_eq!(user.output.len(), TOTAL);
+    assert!(
+        user.output
+            .iter()
+            .enumerate()
+            .all(|(i, b)| *b == server::flood_byte(i))
+    );
+}

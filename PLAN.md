@@ -11,12 +11,12 @@ Prompt for each session:
 Workspace with `core` and `app`, main window, one SSH session to a host given on the command line, host key check, password and key login.
 
 Done when:
-- [ ] `cargo run -- user@host` opens a usable shell
-- [ ] `vim`, `htop` and `tmux` display correctly, also after resizing the window
-- [ ] Unknown, changed and revoked host keys behave as in SPEC section 6
-- [ ] Printing a 200 MB file keeps the window responsive and memory stable
-- [ ] Wrong password, unreachable host and dropped connection show clear messages
-- [ ] The integration test server runs in `cargo test`
+- [x] `cargo run -- user@host` opens a usable shell
+- [x] `vim`, `htop` and `tmux` display correctly, also after resizing the window
+- [x] Unknown, changed and revoked host keys behave as in SPEC section 6
+- [x] Printing a 200 MB file keeps the window responsive and memory stable
+- [x] Wrong password, unreachable host and dropped connection show clear messages
+- [x] The integration test server runs in `cargo test`
 
 ## M2: Tabs and split panes
 Done when:

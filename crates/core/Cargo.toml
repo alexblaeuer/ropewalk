@@ -1,0 +1,21 @@
+[package]
+name = "ropewalk-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-channel.workspace = true
+data-encoding.workspace = true
+hmac.workspace = true
+russh.workspace = true
+secrecy.workspace = true
+sha1.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

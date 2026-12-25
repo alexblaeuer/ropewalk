@@ -1,0 +1,75 @@
+//! Ropewalk: SSH sessions in a GTK window.
+
+mod args;
+mod dialogs;
+mod pane;
+mod style;
+mod term_view;
+mod window;
+
+use std::process::ExitCode;
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::prelude::*;
+
+const APP_ID: &str = "org.ropewalk.Ropewalk";
+
+fn main() -> ExitCode {
+    let start = match args::parse(std::env::args_os().skip(1)) {
+        Ok(args::Command::Start(start)) => start,
+        Ok(args::Command::Help) => {
+            println!("{}", args::HELP);
+            return ExitCode::SUCCESS;
+        }
+        Err(message) => {
+            eprintln!("ropewalk: {message}\n\n{}", args::HELP);
+            return ExitCode::from(2);
+        }
+    };
+
+    // Only our own messages, plus problems from libraries. Their debug output
+    // could contain more about a session than belongs in a log.
+    let filter = Targets::new()
+        .with_default(LevelFilter::WARN)
+        .with_target("ropewalk", LevelFilter::INFO)
+        .with_target("ropewalk_core", LevelFilter::INFO);
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::stderr)
+                .with_filter(filter),
+        )
+        .init();
+
+    // SSH and file work runs here, never on the main thread.
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("ropewalk-ssh")
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("ropewalk: could not start: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let app = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.connect_startup(|_| style::load());
+    let handle = runtime.handle().clone();
+    app.connect_activate(move |app| window::open(app, &handle, start.clone()));
+    // The arguments were handled above.
+    let code = app.run_with_args::<&str>(&[]);
+    runtime.shutdown_background();
+    if code == glib::ExitCode::SUCCESS {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

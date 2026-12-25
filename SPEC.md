@@ -47,7 +47,8 @@ Linux, Wayland and X11. Baseline is Ubuntu 24.04: GTK 4.12+, libadwaita 1.5+, VT
 | Vault | `argon2`, `chacha20poly1305`, `zeroize`, `secrecy` | 0.6, 0.11, 1.9, 0.10 |
 | NetBox | `reqwest` (features `json`, `rustls`; no default features), `serde_json`, `url` | 0.13.5, 1, 2.5 |
 | Highlighting | `regex`, and the parser crate `vte` renamed to `vte_parser` (not related to `vte4`) | 1.13, 0.15 |
-| Other | `thiserror`, `tracing`, `uuid`; `wiremock` for tests | current |
+| Hashed names in known hosts | `hmac`, `sha1`, `data-encoding` (also used by `russh`) | 0.13, 0.11, 2.11 |
+| Other | `thiserror`, `tracing`, `tracing-subscriber`, `uuid`; `wiremock` and `tempfile` for tests | current |
 
 These crates compile together with a single `gtk4` version.
 
@@ -129,7 +130,7 @@ Checked against `~/.ssh/known_hosts` before any login data is sent.
 
 - **Known, same key**: continue.
 - **Unknown host**: show host, key type and SHA-256 fingerprint. Choices: "Accept and save", "Accept once", "Cancel". Cancel is the default.
-- **Changed key**: block with a clear warning that names the file and line. There is no button to continue; the user must edit the file.
+- **Changed key**: stop and show a clear warning with the file, the line and the new fingerprint. Choices: "Trust new key", which replaces the stored key of that type for this host only, "Accept once", "Cancel". Cancel is the default.
 - **Host known with another key type only**: say so in the dialog. Do not present it as an ordinary new host.
 
 Put this in its own module. The helper `check_known_hosts` in russh 0.67.1 is not enough on its own: it skips `@revoked` lines, does not match wildcard entries, and reports "unknown" when only another key type is stored. Our module must handle all three, plus hashed host names. A revoked key is always refused.
@@ -141,6 +142,7 @@ Offer the key types already stored for a host first. Do not offer host certifica
 - 15-second connect timeout. Keepalive every 30 seconds, disconnect after 3 missed.
 - Request `xterm-256color` and a shell. Pass the terminal size at start and after each change.
 - After a disconnect the text stays readable. Enter reconnects in the same pane **[assumed]**.
+- Key login needs the exact path of the key file (on the command line: `-i <file>`). Ropewalk never looks for keys in the usual places and does not read `~/.ssh/config`.
 - Failed login: up to 3 attempts with a prompt, then stop. A stored password is tried only once, so accounts do not get locked.
 - Fast output (`cat` on a large file) must not freeze the window or grow memory without limit. Use bounded channels so the SSH window slows the server down.
 
