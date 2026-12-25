@@ -1,0 +1,441 @@
+# Ropewalk specification: v1
+
+Items marked **[assumed]** were not confirmed by the user. They are sensible defaults and easy to change before the milestone that builds them.
+
+## 1. Scope
+
+### In v1
+
+| Feature | Section |
+|---|---|
+| SSH login with password, key file, SSH agent or keyboard-interactive | 6, 12 |
+| Tree of folders and connections, any depth, with inherited settings | 4, 11 |
+| Encrypted vault with shared credentials | 5 |
+| Tabs and split panes, drag and drop, resizable | 6 |
+| Command bar for many sessions | 8 |
+| Automatic session logging | 7 |
+| Warning before pasting several lines | 6 |
+| Quick connect, jump hosts, commands after login | 12 |
+| Colours per folder or connection, keyword highlighting | 13 |
+| Templates, editing many connections at once | 14 |
+| Remote inventory from one or more NetBox servers, read-only | 15 |
+| Encrypted import and export of the configuration | 16 |
+
+### Considered for future releases
+
+Do not build these in v1 and add no code for them. Only keep the data model open to them (stable IDs, a file version number).
+
+- **Connecting:** port forwarding, proxy support, smart cards, X11 forwarding, serial console, Telnet, local shell in a tab, RDP and VNC, SSH agent forwarding, SSH certificates
+- **Terminal:** copy on select, clickable links, own keyboard shortcuts, session lock
+- **Organising:** favourites and recent, import from CSV or SecureCRT, reopen last sessions, move a tab to its own window, online check
+- **Automation:** saved commands as buttons, scripting, daily log files and log headers
+- **Files:** SFTP file browser, Zmodem transfer
+- **Integration:** KeePass logins, device lists from a script, other remote inventories, updating copied devices from NetBox, team sharing, Proxmox, VMware and Hyper-V
+- **Platforms:** Windows, macOS
+
+## 2. Platform and libraries
+
+Linux, Wayland and X11. Baseline is Ubuntu 24.04: GTK 4.12+, libadwaita 1.5+, VTE 0.76+. Rust 1.92 or newer (required by gtk4).
+
+| Purpose | Crate | Version checked Dec 2026 |
+|---|---|---|
+| UI | `gtk4` (feature `v4_12`), `libadwaita` (feature `v1_5`) | 0.11.5, 0.9.2 |
+| Terminal | `vte4` (feature `v0_76`) | 0.10.0 |
+| SSH | `russh` | 0.67.1 |
+| Async | `tokio`, `async-channel` | 1.55, 2.5 |
+| Files | `serde`, `toml` | 1, 1.2 |
+| Vault | `argon2`, `chacha20poly1305`, `zeroize`, `secrecy` | 0.6, 0.11, 1.9, 0.10 |
+| NetBox | `reqwest` (features `json`, `rustls`; no default features), `serde_json`, `url` | 0.13.5, 1, 2.5 |
+| Highlighting | `regex`, and the parser crate `vte` renamed to `vte_parser` (not related to `vte4`) | 1.13, 0.15 |
+| Other | `thiserror`, `tracing`, `uuid`; `wiremock` for tests | current |
+
+These crates compile together with a single `gtk4` version.
+
+`russh` had many security fixes in 2026. Keep it current, commit `Cargo.lock`, and run `cargo audit` before each release.
+
+Why VTE: it is the terminal engine behind GNOME Terminal, so colours, Unicode, selection, scrollback and full-screen programs already work.
+
+## 3. Data and storage
+
+| File | Content |
+|---|---|
+| `$XDG_CONFIG_HOME/ropewalk/connections.toml` | Folders and connections. Readable, contains no secrets |
+| `$XDG_CONFIG_HOME/ropewalk/templates.toml` | Connection templates |
+| `$XDG_CONFIG_HOME/ropewalk/highlights.toml` | Highlight sets |
+| `$XDG_CONFIG_HOME/ropewalk/inventories.toml` | NetBox servers, filters and their local connection settings. No tokens |
+| `$XDG_CONFIG_HOME/ropewalk/settings.toml` | App settings |
+| `$XDG_DATA_HOME/ropewalk/vault.bin` | Encrypted credentials and NetBox tokens |
+| `$XDG_CACHE_HOME/ropewalk/inventory/<id>.json` | Last synced state of each NetBox server, mode 0600 |
+| `$XDG_DATA_HOME/ropewalk/logs/` | Session logs |
+| `~/.ssh/known_hosts` | Shared with OpenSSH |
+
+Every file has a `version` number. If the version is newer than the app knows, refuse to open the file and leave it untouched. If a file is damaged, show an error and never overwrite it. Keep one `.bak` of the previous version on each save.
+
+**Folder**: id (UUID), name, parent id, sort position, connection settings.
+
+**Connection**: id, name, parent folder id, sort position, host, port (default 22), connection settings, notes, optional origin (NetBox server id, object type, object id).
+
+**Connection settings**, the same set on folders, connections, NetBox servers and NetBox groups. Each is `inherit` unless set (section 11):
+
+| Setting | Values | If set nowhere |
+|---|---|---|
+| Login | a vault credential; SSH agent with user name and optional key fingerprint; ask at each connect | ask |
+| Logging | off, plain, raw | off |
+| Jump host | none, or a local connection | none |
+| Commands after login | none, or a list of lines | none |
+| Label | none, or text and colour | none |
+| Terminal colours | name of a colour scheme | the scheme from the settings |
+| Highlight set | none, or a set | none |
+
+**Credential** (in the vault): id, name, user name, and either a password or a key file path with an optional passphrase. The private key itself stays in its file.
+
+Deleting a credential that is in use shows where it is used and asks first. Affected entries change to `ask`. The same applies to deleting a connection used as a jump host (changes to none) and a highlight set in use (changes to none).
+
+## 4. Connection tree
+
+- Folders can be nested to any depth. Connections and folders can also sit at the top level.
+- Create, rename, edit, duplicate and delete folders and connections.
+- Drag and drop: onto a folder moves the item into it; between items changes the order; onto free space moves it to the top level. A line or outline shows where the item will land. A folder cannot be moved into itself or anything inside it.
+- The edit dialog can also change the folder, so nothing depends on dragging.
+- Moving an item can change its inherited settings. The panel below the tree always shows login and logging, plus jump host and label if there are any, as they apply and with the folder each comes from. Open sessions are not affected.
+- The selected item's panel shows name, folder path, address, login and logging, with Open, Open in split and Edit.
+- Deleting a folder that is not empty states how many connections go with it and asks first.
+- The tree has one section "Local" and one per NetBox server (section 15). Local folders and connections behave as described here.
+- Several items can be selected with Ctrl and Shift, to move, delete, open or edit them together (section 14).
+- Deleting, moving and editing can be undone with Ctrl+Z until the app closes.
+- A search field filters by name and host in all sections and keeps parent folders visible.
+- Double-click or Enter opens a new tab. The context menu also offers "Open in split" and "Open all in folder" (asks first above 10 connections).
+- Each entry shows whether it has an open session: a monitor icon that is filled when open, plus the text "open" (or "2 open").
+- Rows are 24 px high, with a thin guide line for each folder level.
+- The tree is resizable by dragging its right edge (`gtk::Paned`): 230 to 560 px, 262 px at first. Double-click on the edge resets it. The terminal area always keeps at least 420 px.
+- Expanded folders and the tree width are remembered.
+
+## 5. Vault
+
+- Created on first use of a saved credential or NetBox token. The master password is entered twice and needs at least 10 characters **[assumed]**. State clearly that it cannot be recovered.
+- Key derivation: Argon2id, 64 MiB memory, 3 passes, 4 lanes, 16-byte random salt. Parameters are stored in the file header so they can be raised later. Reject header values outside sane limits before allocating memory.
+- Encryption: XChaCha20-Poly1305 over the whole credential list, with a new 24-byte random nonce on every save. The header is authenticated as associated data.
+- Changing the master password re-encrypts with a new salt.
+- Asked for at the first connection that needs it. A wrong password and a damaged file both fail to decrypt, so the message mentions both.
+- Locks after 15 minutes without app activity (configurable, can be turned off) and through a menu item **[assumed]**. Locking wipes the key and credentials from memory and leaves open sessions running.
+- Passwords are hidden in dialogs. Copying one to the clipboard is not offered in v1.
+
+Known limit: `russh` takes passwords as ordinary strings, so a short-lived copy cannot be wiped by us. Keep our own copies wiped and the hand-over as late as possible.
+
+## 6. Sessions and terminal
+
+### Host keys
+Checked against `~/.ssh/known_hosts` before any login data is sent.
+
+- **Known, same key**: continue.
+- **Unknown host**: show host, key type and SHA-256 fingerprint. Choices: "Accept and save", "Accept once", "Cancel". Cancel is the default.
+- **Changed key**: block with a clear warning that names the file and line. There is no button to continue; the user must edit the file.
+- **Host known with another key type only**: say so in the dialog. Do not present it as an ordinary new host.
+
+Put this in its own module. The helper `check_known_hosts` in russh 0.67.1 is not enough on its own: it skips `@revoked` lines, does not match wildcard entries, and reports "unknown" when only another key type is stored. Our module must handle all three, plus hashed host names. A revoked key is always refused.
+
+Offer the key types already stored for a host first. Do not offer host certificates in v1, since russh leaves their validation to the application.
+
+### Connecting
+- States: connecting, waiting for user, connected, disconnected (with reason). Show the state in the tab.
+- 15-second connect timeout. Keepalive every 30 seconds, disconnect after 3 missed.
+- Request `xterm-256color` and a shell. Pass the terminal size at start and after each change.
+- After a disconnect the text stays readable. Enter reconnects in the same pane **[assumed]**.
+- Failed login: up to 3 attempts with a prompt, then stop. A stored password is tried only once, so accounts do not get locked.
+- Fast output (`cat` on a large file) must not freeze the window or grow memory without limit. Use bounded channels so the SSH window slows the server down.
+
+### Terminal widget
+Do not subclass `vte4::Terminal`: in 0.10.0 that aborts with a double free at the first `commit`. VTE also has no signal for a changed column or row count. This wrapper solves both and was tested with the versions above:
+
+```rust
+// Parent class is gtk::Widget. Not adw::Bin: a layout manager would
+// bypass size_allocate.
+#[derive(Default)]
+pub struct TermView {
+    last: Cell<(i64, i64)>,
+    pub vte: vte4::Terminal,
+}
+
+impl ObjectImpl for TermView {
+    fn constructed(&self) {
+        self.parent_constructed();
+        self.vte.set_parent(&*self.obj());
+    }
+    fn dispose(&self) {
+        self.vte.unparent();
+    }
+}
+
+impl WidgetImpl for TermView {
+    fn measure(&self, o: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+        let m = self.vte.measure(o, for_size);
+        (m.0, m.1, -1, -1)
+    }
+    fn size_allocate(&self, w: i32, h: i32, baseline: i32) {
+        self.vte.allocate(w, h, baseline, None);
+        let now = (self.vte.column_count() as i64, self.vte.row_count() as i64);
+        if now != self.last.get() {
+            self.last.set(now);
+            // report the new size to the SSH channel
+        }
+    }
+}
+```
+
+SSH output goes in through `feed()`. Input comes out through `connect_commit`, which also delivers pasted text and replies to terminal queries.
+
+### Tabs and panes
+- `adw::TabView` for tabs: reorder, close, rename. Nested `gtk::Paned` for splits: right or down, any depth.
+- Every split is resizable by dragging the divider. A pane cannot be made smaller than 170 x 85 px; in a window too small for that, the panes share the space. Double-click on a divider makes both halves equal. With the divider focused, the arrow keys move it.
+- When the window changes size, panes keep their share of the space.
+- While dragging a divider, limit size messages to the server to about 10 per second and always send the final size.
+- Drag a connection from the tree onto a pane to open it there. The nearest edge (left, right, top, bottom) decides the split, and the target half is highlighted before dropping. Dropped on the tab bar, it opens in a new tab.
+- Drag a pane by its header to another edge, onto another tab, or onto the free part of the tab bar for its own tab. The session must stay connected and keep its scrollback: move the existing terminal widget, do not create a new one.
+- Host key check and vault unlock apply to dropped connections in the same way.
+- Each pane is its own SSH connection. Splitting opens the same connection again.
+- The active pane is clearly marked.
+- Closing a tab or the window with live sessions asks first.
+- Pasting text with a line break asks first and shows the text. The dialog can be switched off in the settings.
+
+Default shortcuts **[assumed]**:
+
+| Action | Keys |
+|---|---|
+| New tab from selected entry | Ctrl+Shift+T |
+| Close pane | Ctrl+Shift+W |
+| Split right / down | Ctrl+Shift+E / Ctrl+Shift+O |
+| Move between panes (terminal focused) | Alt+arrow keys |
+| Next / previous tab | Ctrl+PageDown / Ctrl+PageUp |
+| Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V |
+| Find in scrollback | Ctrl+Shift+F |
+| Command bar | Ctrl+Shift+B |
+| Quick connect | Ctrl+Shift+N |
+
+Settings: font, light/dark/system colours, scrollback lines (default 10,000).
+
+## 7. Session logging
+
+- Logging is configured on folders and connections and inherited down the tree (section 11). There is no start or stop button in the session itself.
+- The edit dialogs offer "From folder", with the inherited value in brackets, then Off, Plain text and Raw.
+- The setting is read when a session connects or reconnects. Changing it does not affect sessions that are already open, and the dialog says so.
+- Logging starts before the first output is shown, so nothing is missed. Each connect or reconnect writes a new file.
+- The pane header shows "logging" while a log is being written.
+- Only server output is logged, never keystrokes. Text the server echoes back does appear, so the settings page must say that logs can contain sensitive data.
+- **Plain**: readable text with control sequences removed. Backspace and carriage return are applied within the current line, so corrected typing and progress bars read properly. Full-screen programs will not look good in this mode. Optional timestamp per line.
+- **Raw**: the exact bytes received.
+- File name template, default `{folder}/{name}_{date}_{time}.log`. Values are cleaned so a connection name cannot point outside the log folder. Existing files are never overwritten; a number is added.
+- Flushed at least once per second. If writing fails (disk full), logging stops with a visible warning and the session continues.
+
+## 8. Command bar (send to many)
+
+- A bar at the bottom, hidden by default, with a multi-line text box. It shows 4 lines at first, can be resized by dragging its top edge, and remembers its height.
+- Enter starts a new line. Ctrl+Enter or the Send button sends. Alt+Up in the box brings back the previous command.
+- Lines are sent in order, each followed by Enter, without waiting for the previous command to finish. Blank lines at the end are dropped.
+- The Send button states what will happen, for example "Send 3 lines to 4".
+- Targets: panes in this tab, all sessions, or a chosen set. The bar always shows the exact count, and target panes are marked.
+- Default is "panes in this tab". The choice resets when the app restarts.
+- Sending to more than 5 sessions asks first, and shows the targets and the full text **[assumed]**.
+- Only connected sessions receive the text. Afterwards the status bar reports "Sent to 7 of 8" and names those skipped.
+- History is kept in memory only, because commands may contain secrets.
+- Mirroring every keystroke live is not in v1.
+
+## 9. Tests
+
+- Every section from 11 to 16 lists what must be tested there.
+- Unit tests in `core`: storage round trip, damaged and newer files, folder move rules, inheritance of credentials and logging (several levels, override, off below on, after a move), vault (wrong password, changed bytes, changed header), known-hosts cases from section 6, log cleaning, file name cleaning, target selection.
+- Integration tests run a `russh` test server inside the test process: password, key, keyboard-interactive, wrong password, changed host key, sudden disconnect, resize, large output.
+- One manual check per release against a real OpenSSH server with `vim`, `htop` and `tmux`.
+
+## 10. Design
+
+`design/main-window.png` (light) and `design/main-window-dark.png` are the reference for layout, spacing and colour. `design/netbox-server.png` shows the dialog for a NetBox server. Follow its structure with GTK widgets; it does not need to match to the pixel.
+
+Top row, in one line: logo and name, menu bar (`gtk::PopoverMenuBar`), then Command bar, theme and New connection.
+
+| Menu | Entries |
+|---|---|
+| File | New connection, New folder, Quick connect, Open selected, Close pane, Import, Export |
+| Edit | Undo, Edit selected, Templates, Highlight sets, Settings |
+| View | Light or dark theme, command bar, expand all folders, collapse all folders |
+| Session | Split right, Split down |
+| Inventory | Add NetBox server, Sync now, Manage servers |
+| Vault | Credentials, Lock now or Unlock |
+
+Menus show the keyboard shortcut next to each entry. Entries that cannot be used right now are greyed out.
+
+Status bar at the bottom, one line of small text: last message on the left; on the right the number of sessions logging (hidden at zero), "5 of 6 connected", and the vault state, which locks or unlocks the vault when clicked.
+
+| Use | Light | Dark |
+|---|---|---|
+| Window | #E3E9EA | #142124 |
+| Panels, dialogs | #F6F8F8 | #1C2C30 |
+| Text / secondary text | #16272A / #4A5E62 | #E3ECEC / #A6B9BB |
+| Lines | #C3CED0 | #35494D |
+| Main button, open session mark | #0D5F63 | #74CBC3 |
+| Selection | #CADDDE | #2B454A |
+| Warning | #A3271B | #FF9C8C |
+| Receives commands (line and dot) | #F0B429 | #F0B429 |
+
+- The terminal is dark in both themes: background #0E1B1E, text #D7E2E1.
+- Pane headers are light: 28 px high, same background as the terminal, small text, muted icons. The active pane has a brighter name.
+- A pane that receives commands has a 2 px yellow line on top and a yellow dot before its name (tooltip "Receives commands"). Never fill the header with yellow.
+- The command bar uses the window background with a thin top line, one slim row of controls and the text box. The same yellow dot stands before "Send to".
+- Yellow has one meaning: this pane receives what the command bar sends. Do not use it for anything else except the logo and focus outline, and do not offer it as a label colour.
+- Fonts: the system interface font, and the system monospace font unless the user sets another.
+- Icons where the meaning is clear: split right, split down, close, lock, theme, new folder. Each has a tooltip and an accessible name. Text buttons for New connection and Command bar.
+- State is never shown by colour alone: "active", "logging" and "disconnected" also appear as text in the pane header.
+
+## 11. Inherited settings
+
+- For each setting on its own, the nearest value wins: first the item itself, then the folder above it, and so on. Values are never merged.
+- "None" and "off" are real values: they stop inheritance.
+- Edit dialogs show "From folder" with the inherited value in brackets, then the other choices.
+- Changes apply the next time a session connects. Open sessions keep what they started with. Label, colours and highlighting are the exception: they change at once.
+- Write this once in `core`, generic over the setting, and use it everywhere.
+
+Test: several levels, override, "none" below a value, after a move, top-level items, NetBox groups.
+
+## 12. Connecting
+
+### Quick connect
+- A small dialog for `user@host:port`, also with IPv6 in brackets, plus the login to use: ask (default), SSH agent, or a credential. Nothing is saved.
+- `ropewalk user@host` on the command line does the same.
+- The session's header offers "Save as connection".
+
+### SSH agent
+- Uses the agent at `SSH_AUTH_SOCK`. If there is none, say so clearly.
+- With a key fingerprint set, only that key is tried. Without one, at most 5 keys, because servers stop after a few failed attempts.
+- Works without unlocking the vault, since no secret is stored.
+- Agent forwarding is not in v1.
+
+### Jump hosts
+- A jump host is a saved local connection. Its own jump host setting applies too, so chains are possible, up to 5 hops.
+- Refuse loops when saving, and name the connections involved. A connection that would inherit itself as jump host connects directly.
+- Built with `channel_open_direct_tcpip` on the first connection and `connect_stream` for the next one inside it.
+- Every hop checks its own host key and uses its own login. Dialogs always say which hop is asking.
+- One connection to a jump host is shared by all sessions that need it, so a one-time code is asked only once. It closes 60 seconds after the last session.
+- If the jump host drops, all sessions behind it report that as the reason.
+- Error messages name the hop that failed.
+
+### Commands after login
+- Lines sent as if typed, once the shell is ready: after its first output followed by 500 ms of silence, at the latest after 5 seconds. Also after a reconnect.
+- The dialog warns that these lines are stored unencrypted and must not contain passwords.
+
+Test: address parsing, loop detection, chain of two hops against the test server, wrong host key on the second hop, dropped jump host, agent without keys.
+
+## 13. Appearance
+
+### Labels and colours
+- A label is a short text with a colour, for example "PRODUCTION" in red. It appears in the pane header and as a thin mark on the tab and in the tree. The text is required, so the meaning never depends on colour alone.
+- Label colours: red, orange, green, teal, blue, purple, grey.
+- Terminal colour schemes: Ropewalk dark (default), Ropewalk light, and a high-contrast one. Own schemes are not in v1.
+
+### Keyword highlighting
+- A highlight set is a named list of rules: text or regular expression, whole word, match case, text colour, background colour, bold. The first matching rule wins.
+- One set called "Common" is included (error, failed, critical, down, up and similar). It is not assigned to anything by default **[assumed]**.
+- The rule editor shows the result on sample text and rejects invalid expressions.
+- VTE cannot colour matches permanently, so colour codes are inserted into the output before `feed()`:
+  - Parse the output with `vte_parser` to know the current colours, the cursor movement and whether a full-screen program is active.
+  - After a match, restore exactly the colours that were active before.
+  - Do nothing in the alternate screen (`vim`, `htop`) and on lines where the cursor was moved.
+  - Text can arrive in pieces. Hold back an unfinished word for at most 20 ms, then show it as it is.
+- Only the display changes. Logs and copied text stay untouched.
+- Use the `regex` crate, which cannot hang on a bad expression. Limit the size of compiled expressions.
+
+Test: match across two chunks, match inside coloured text, alternate screen untouched, output without a match is byte-identical, 200 MB of output stays fluent.
+
+## 14. Templates and editing many
+
+### Templates
+- A template stores a name, port, connection settings and notes. New connection offers "Start from template".
+- The values are copied. Later changes to the template do not affect existing connections.
+- "Save as template" is available on each connection.
+
+### Editing many
+- "Edit selected" works on several connections and folders. It offers folder, port and all connection settings.
+- Every field starts at "Leave unchanged". Before saving, the dialog states what will change on how many items.
+- One undo step reverses the whole change.
+- NetBox devices cannot be part of it.
+
+Test: mixed selection, unchanged fields stay, undo restores everything.
+
+## 15. Remote inventory: NetBox
+
+### Principle
+NetBox decides which devices exist, what they are called, their address and where they are. Ropewalk shows this and never changes it. It sends only `GET` requests.
+
+### Servers
+- Any number of NetBox servers can be added, each with a name, address, API token, filters and grouping. Each is its own section in the tree, with a lock icon and the time of the last sync.
+- The token is stored in the vault. Recommend a token without write permission.
+- Support NetBox 4.0 or newer. Send tokens starting with `nbt_` as `Authorization: Bearer`, older ones as `Authorization: Token`. The old kind is due to disappear with NetBox 5.0.
+- "Test connection" shows the NetBox version and the number of matching devices, or a clear reason for the failure: address, certificate, token, permission.
+- Certificates are always checked. An own CA file can be set per server. There is no option to ignore certificate errors. Plain `http://` needs an extra confirmation, because the token is then readable on the network **[assumed]**.
+- Do not follow redirects. Use a "next page" address only if it has the same scheme, host and port as the server, so the token never goes elsewhere.
+
+### Filters
+What is synced can be limited by: device type, manufacturer, role, platform, region, site group, site, location, tenant, tag, status and device or virtual machine.
+
+- Several values in one filter mean "any of these"; different filters must all match. For tags use `tag__any`, since plain repeated tags mean "all of these" in NetBox.
+- Choices are loaded from NetBox and searchable. IDs are used in the request, names are shown.
+- Devices and virtual machines are both included by default; virtual machines can be switched off per server. They come from `/api/dcim/devices/` and `/api/virtualization/virtual-machines/`.
+- Filters that do not exist for virtual machines (device type, manufacturer, location, rack) apply to devices only, and the dialog says so.
+- Other defaults: status active, only with a primary IP address **[assumed]**.
+- "Hide empty groups" is on by default. When it is off, groups from NetBox without a matching device are shown too.
+- A preview at the top of the dialog shows the result and follows every change, for example "142 devices and 38 virtual machines in 12 groups".
+- Real servers have long lists of roles and types. Show the chosen values as removable tags with a search field, not all values at once as in the picture.
+- Apply the filters again to the received data, in case a NetBox version ignores one.
+
+### Groups
+- The tree levels are chosen for each server on its own, in any combination: only site, region and location, all of them, or none (then a flat list).
+- Available levels: region (nested), site group (nested), site, location (nested), rack, role, manufacturer, device type, platform, tenant. Default: region, site, location.
+- Levels always appear in this order, so only the choice is needed, not a sorting.
+- Changing the levels does not need a new sync, since the stored state holds all of them.
+- Settings on a group are stored by the NetBox object (for example site 12). They come back when its level is switched off and on again, and apply wherever that object appears.
+- Devices without a value for a level appear one level higher.
+
+### Devices
+- Name: device name, otherwise device type with its ID. Address: primary IP without the prefix length; can be switched to the device name (for DNS) per server. Port 22 unless set on the server.
+- Names, folders and addresses from NetBox cannot be edited, moved or deleted. Those actions are absent, and the selected item's panel says "Managed in NetBox" with a link that opens the device there.
+- Connection settings (login, logging, jump host and so on) can be set on the server and on each of its groups. They are stored locally, next to the NetBox ID, and are never sent to NetBox. The dialog says this.
+- A single device that needs its own settings is copied to the local inventory.
+
+### Copy to the local inventory
+- "Copy to local inventory" in the context menu, or drag the device onto a local folder. Works for several devices and for whole groups; for a group, the dialog asks whether to create its folders too.
+- The copy is an ordinary local connection: fully editable and not changed by later syncs. Its login and other settings are "from folder", so they come from the target folder.
+- The copy remembers its origin. In NetBox sections, copied devices are marked "in local", and copying again asks first.
+
+### Sync
+- By hand, and at start when the vault is unlocked. Optionally every 15 minutes to 24 hours (off by default). Runs in the background.
+- Use `limit=500` and follow the pages. Request only the needed fields with `fields=`. Retry with growing pauses on 429 and 5xx, at most 3 times.
+- Replace the stored state only after a complete sync. After a failure the last state stays visible, with its age and the reason.
+- Devices removed from NetBox disappear after the next complete sync. Open sessions and local copies are not affected. Settings on groups that disappeared are kept for 90 days in case they return.
+- After a sync, show "3 new, 1 removed, 2 changed".
+- Without a network the last state still works for connecting.
+
+### Safety
+- Treat everything from NetBox as untrusted: check addresses, remove control characters from names, limit lengths and response size (50 MB per page). Never put such text into a shell or into commands after login.
+- Never write tokens to logs, error messages or exports without encryption.
+
+Test with `wiremock`: several pages, both token kinds, page address on another host, redirect, 401, 403, 429, 500 in the middle of a sync, unnamed device, device without an address, virtual machines, every single level and several combinations, no level, nested regions, empty groups on and off, hostile names, two servers with the same IDs.
+
+## 16. Import and export
+
+### Export
+- Choose what to include: all or selected local folders, templates, highlight sets, NetBox servers, settings. Credentials and NetBox tokens are a separate choice and off by default.
+- **With credentials or tokens the file is always encrypted.** There is no way around it.
+- Without them, encryption is the default but can be switched off. The dialog then says that the file shows server names, addresses, user names and commands after login.
+- Encryption uses a passphrase entered twice, at least 12 characters, not the master password. Same method and header checks as the vault (section 5), with its own file type marker. File name ends in `.ropewalk`; unencrypted exports are `.toml`.
+- Exporting credentials asks for the master password again.
+- Private key files are never included. The export lists which key files the credentials refer to.
+- Files are created with mode 0600.
+
+### Import
+- First show what is in the file: new, identical and conflicting items. Nothing is changed before confirming.
+- Conflicts (same ID, different content) can be decided together or one by one: keep mine, use the imported one, keep both.
+- "Replace everything" is a separate choice and asks again.
+- Before each import, save a copy of the current files. "Undo import" restores it.
+- Commands after login from an import are listed and stay switched off until confirmed, because they run on servers.
+- NetBox servers without a token ask for one at the next sync.
+- A damaged file, a wrong passphrase or a newer version gives a clear message and changes nothing.
+
+Test: round trip with and without credentials, no secret readable in the encrypted file, a plain export contains no secret, wrong passphrase, damaged file, each conflict choice, undo, file from a newer version.
