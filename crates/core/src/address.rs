@@ -11,7 +11,8 @@ pub const DEFAULT_PORT: u16 = 22;
 /// Where to connect to, and as whom.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
-    pub user: String,
+    /// `None` if it still has to be asked for.
+    pub user: Option<String>,
     /// Host name or IP address, without brackets.
     pub host: String,
     pub port: u16,
@@ -33,18 +34,41 @@ pub enum AddressError {
     UnbracketedIpv6,
 }
 
+pub fn check_user(user: &str) -> Result<(), AddressError> {
+    if user.is_empty() {
+        return Err(AddressError::MissingUser);
+    }
+    if user.len() > 256 || user.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(AddressError::BadUser);
+    }
+    Ok(())
+}
+
+/// A host name or IP address, without brackets and port.
+pub fn check_host(host: &str) -> Result<(), AddressError> {
+    if host.is_empty() {
+        return Err(AddressError::MissingHost);
+    }
+    // Strict on purpose: the name is written to known_hosts, where spaces,
+    // commas, wildcards and brackets have a meaning.
+    let allowed = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '%');
+    if host.len() > 255 || host.starts_with('-') || !host.chars().all(allowed) {
+        return Err(AddressError::BadHost);
+    }
+    let address = host.split_once('%').map_or(host, |(address, _)| address);
+    if host.contains([':', '%']) && address.parse::<Ipv6Addr>().is_err() {
+        return Err(AddressError::BadHost);
+    }
+    Ok(())
+}
+
 impl FromStr for Target {
     type Err = AddressError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         // The last @ separates: some systems use names like user@domain.
         let (user, rest) = text.rsplit_once('@').ok_or(AddressError::MissingUser)?;
-        if user.is_empty() {
-            return Err(AddressError::MissingUser);
-        }
-        if user.len() > 256 || user.chars().any(|c| c.is_control() || c.is_whitespace()) {
-            return Err(AddressError::BadUser);
-        }
+        check_user(user)?;
 
         let (host, port) = if let Some(rest) = rest.strip_prefix('[') {
             let (host, after) = rest.split_once(']').ok_or(AddressError::BadHost)?;
@@ -68,15 +92,7 @@ impl FromStr for Target {
             }
         };
 
-        if host.is_empty() {
-            return Err(AddressError::MissingHost);
-        }
-        // Strict on purpose: the name is written to known_hosts, where spaces,
-        // commas, wildcards and brackets have a meaning.
-        let allowed = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '%');
-        if host.len() > 255 || host.starts_with('-') || !host.chars().all(allowed) {
-            return Err(AddressError::BadHost);
-        }
+        check_host(host)?;
         let port = match port {
             None => DEFAULT_PORT,
             Some(p) if p.bytes().all(|b| b.is_ascii_digit()) => match p.parse() {
@@ -87,7 +103,7 @@ impl FromStr for Target {
         };
 
         Ok(Self {
-            user: user.to_owned(),
+            user: Some(user.to_owned()),
             host: host.to_owned(),
             port,
         })
@@ -107,7 +123,10 @@ impl Target {
 
 impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}@{}", self.user, self.address())
+        if let Some(user) = &self.user {
+            write!(f, "{user}@")?;
+        }
+        f.write_str(&self.address())
     }
 }
 
@@ -116,7 +135,8 @@ mod tests {
     use super::*;
 
     fn parse(text: &str) -> Result<(String, String, u16), AddressError> {
-        text.parse::<Target>().map(|t| (t.user, t.host, t.port))
+        text.parse::<Target>()
+            .map(|t| (t.user.unwrap(), t.host, t.port))
     }
 
     #[test]
@@ -150,6 +170,21 @@ mod tests {
             ("a@2001:db8::1", UnbracketedIpv6),
         ] {
             assert_eq!(parse(text), Err(error), "{text}");
+        }
+    }
+
+    #[test]
+    fn checks_a_host_without_port() {
+        for host in [
+            "web-01.example.net",
+            "10.0.0.1",
+            "2001:db8::1",
+            "fe80::1%eth0",
+        ] {
+            assert_eq!(check_host(host), Ok(()), "{host}");
+        }
+        for host in ["", "web:22", "[::1]", "a b", "me@web"] {
+            assert!(check_host(host).is_err(), "{host}");
         }
     }
 

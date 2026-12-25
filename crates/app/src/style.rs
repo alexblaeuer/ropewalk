@@ -18,6 +18,7 @@ struct Colors {
     line: &'static str,
     main_button: &'static str,
     main_button_text: &'static str,
+    selection: &'static str,
     warning: &'static str,
     warning_text: &'static str,
 }
@@ -30,6 +31,7 @@ const LIGHT: Colors = Colors {
     line: "#C3CED0",
     main_button: "#0D5F63",
     main_button_text: "#FFFFFF",
+    selection: "#CADDDE",
     warning: "#A3271B",
     warning_text: "#FFFFFF",
 };
@@ -42,6 +44,7 @@ const DARK: Colors = Colors {
     line: "#35494D",
     main_button: "#74CBC3",
     main_button_text: "#142124",
+    selection: "#2B454A",
     warning: "#FF9C8C",
     warning_text: "#142124",
 };
@@ -113,6 +116,44 @@ paned > separator.wide {{
 }}
 paned > separator.wide:hover {{ background: #35494D; }}
 paned:focus > separator.wide {{ background: #F0B429; }}
+paned.side > separator {{
+    min-width: {side_line}px;
+    background-color: transparent;
+    background-image: image({line});
+    background-size: {side_line}px 100%;
+    background-position: left;
+    background-repeat: no-repeat;
+}}
+paned.side > separator:hover {{ background-image: image({main_button}); }}
+paned.side:focus > separator {{ background-image: image(#F0B429); }}
+.side-panel {{ background: {window}; }}
+.side-panel .search-row {{ padding: 8px; }}
+.side-panel .search-row button {{ background: {panel}; border: 1px solid {line}; }}
+.side-panel .search-row entry {{ background: {panel}; }}
+listview.tree {{ background: none; padding-bottom: 24px; }}
+listview.tree:drop(active) {{ box-shadow: none; }}
+.drag-label {{ background: {panel}; color: {text}; border: 1px solid {line}; padding: 3px 10px; }}
+listview.tree > row {{ padding: 0 8px 0 0; margin: 0 8px; border-radius: 6px; min-height: 0; }}
+listview.tree > row:selected {{ background: {selection}; color: {text}; }}
+listview.tree > row:hover:not(:selected) {{ background: alpha({selection}, 0.5); }}
+listview.tree > row:focus-visible {{ outline: 2px solid #F0B429; outline-offset: -2px; }}
+.tree-row.section {{ color: {main_button}; font-weight: bold; }}
+.tree-row.folder label {{ font-weight: 600; }}
+.tree-row .info, .tree-row.folder .info {{
+    font-size: 0.87em;
+    font-weight: normal;
+    color: {text_secondary};
+}}
+.tree-row.open .icon {{ color: {main_button}; }}
+.tree-row.drop-before {{ box-shadow: inset 0 2px {main_button}; }}
+.tree-row.drop-after {{ box-shadow: inset 0 -2px {main_button}; }}
+.drop-into {{ box-shadow: inset 0 0 0 2px {main_button}; border-radius: 6px; }}
+.details {{ background: {panel}; border-top: 1px solid {line}; padding: 10px; }}
+.details label {{ font-size: 0.9em; }}
+.details .title {{ font-weight: bold; font-size: 1em; }}
+.details button {{ padding: 4px 12px; }}
+.details button:not(.suggested-action) {{ background: {panel}; border: 1px solid {line}; }}
+.problem-box {{ background: {panel}; color: {warning}; padding: 10px; border-bottom: 1px solid {line}; }}
 tabbar .box {{ background: {window}; box-shadow: none; border-bottom: none; padding: 6px 4px 0 4px; }}
 tabbar tabbox {{ padding-bottom: 0; }}
 tabbar tab {{ border-radius: 6px 6px 0 0; margin-bottom: 0; }}
@@ -135,6 +176,8 @@ menubar {{ background: none; box-shadow: none; }}
 .pane-message.problem {{ color: {warning}; }}
 ",
         divider = crate::split::DIVIDER,
+        side_line = crate::side_split::LINE,
+        selection = c.selection,
         window = c.window,
         panel = c.panel,
         text = c.text,

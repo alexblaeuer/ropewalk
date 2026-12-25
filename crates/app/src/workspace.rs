@@ -1,28 +1,36 @@
 //! Tabs with split panes, and everything that opens, moves and closes them.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use ropewalk_core::Target;
 use ropewalk_core::layout::{Layout, Node, PaneId, Side, Size};
 use ropewalk_core::session::Sessions;
+use ropewalk_core::tree::Id;
 
 use crate::dialogs;
-use crate::pane::{DraggedPane, Pane, Request, State};
+use crate::library::Library;
+use crate::pane::{DraggedPane, Pane, Request, Source, State};
 use crate::split::{Change, DIVIDER, SplitView};
 use crate::status_bar::StatusBar;
+use crate::tree_view::DraggedItems;
+
+const DELETED: &str = "This connection was deleted, so it cannot be opened again.";
+/// More sessions than this at once are opened only after asking.
+const OPEN_WITHOUT_ASKING: usize = 10;
 
 pub struct Workspace {
-    pub root: gtk::Box,
+    /// The tabs, or a hint if there are none.
+    pub root: gtk::Stack,
     pub status: StatusBar,
     pub dialogs: Rc<dialogs::Queue>,
     view: adw::TabView,
-    /// The tabs, or a hint if there are none.
-    stack: gtk::Stack,
     sessions: Sessions,
+    library: Rc<Library>,
+    /// Gives the keyboard back to the tree.
+    focus_tree: RefCell<Option<Box<dyn Fn()>>>,
     tabs: RefCell<Vec<Rc<Tab>>>,
     next_pane: Cell<PaneId>,
     /// The tab whose context menu was opened last.
@@ -107,7 +115,7 @@ impl Tab {
         let states: Vec<_> = panes.iter().map(|pane| pane.state()).collect();
         let name = match (&*self.name.borrow(), self.active_pane()) {
             (Some(name), _) => name.clone(),
-            (None, Some(pane)) => pane.target.to_string(),
+            (None, Some(pane)) => pane.name(),
             (None, None) => return,
         };
         // The state comes first, because long titles are cut off at the end.
@@ -119,7 +127,7 @@ impl Tab {
             .iter()
             .map(|pane| {
                 let state = pane.state().text().unwrap_or("connected");
-                format!("{}: {state}", pane.target)
+                format!("{}: {state}", pane.name())
             })
             .collect();
         // The tooltip is markup.
@@ -150,7 +158,7 @@ fn connected(panes: &[Rc<Pane>]) -> Vec<String> {
     panes
         .iter()
         .filter(|pane| pane.is_connected())
-        .map(|pane| pane.target.to_string())
+        .map(|pane| pane.name())
         .collect()
 }
 
@@ -169,6 +177,7 @@ impl Workspace {
     pub fn new(
         window: &adw::ApplicationWindow,
         sessions: &Sessions,
+        library: &Rc<Library>,
         changed: impl Fn(&Self) + 'static,
     ) -> Rc<Self> {
         let view = adw::TabView::new();
@@ -192,30 +201,28 @@ impl Workspace {
         tabs.append(&view);
         let hint = adw::StatusPage::builder()
             .title("No session")
-            .description("Start Ropewalk with an address, for example: ropewalk user@host")
+            .description("Open a connection from the list on the left, or start Ropewalk with an address: ropewalk user@host")
             .build();
-        let stack = gtk::Stack::builder().vexpand(true).build();
-        stack.add_named(&hint, Some("hint"));
-        stack.add_named(&tabs, Some("tabs"));
+        let root = gtk::Stack::builder().vexpand(true).build();
+        root.add_named(&hint, Some("hint"));
+        root.add_named(&tabs, Some("tabs"));
 
         let status = StatusBar::new();
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.append(&stack);
-        root.append(&status.root);
 
         let workspace = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
             let weak = weak.clone();
             Self {
                 root,
                 status,
-                dialogs: dialogs::Queue::new(window, move || {
+                dialogs: dialogs::Queue::new(window, move |before| {
                     if let Some(workspace) = weak.upgrade() {
-                        workspace.focus_active();
+                        workspace.focus_after_dialog(before);
                     }
                 }),
                 view,
-                stack,
                 sessions: sessions.clone(),
+                library: library.clone(),
+                focus_tree: RefCell::default(),
                 tabs: RefCell::default(),
                 next_pane: Cell::default(),
                 menu_page: RefCell::default(),
@@ -224,6 +231,7 @@ impl Workspace {
         });
         workspace.connect_view();
         workspace.connect_bar(&bar);
+        workspace.connect_hint(&hint);
         workspace
     }
 
@@ -282,13 +290,40 @@ impl Workspace {
         });
     }
 
+    /// Without any tab, connections can be dropped on the hint.
+    fn connect_hint(self: &Rc<Self>, hint: &adw::StatusPage) {
+        let target = gtk::DropTarget::new(DraggedItems::static_type(), gdk::DragAction::MOVE);
+        let weak = Rc::downgrade(self);
+        target.connect_drop(move |_, value, _, _| {
+            weak.upgrade().is_some_and(|w| w.drop_in_tabs(value))
+        });
+        hint.add_controller(target);
+    }
+
+    /// Opens dropped connections in tabs of their own.
+    fn drop_in_tabs(self: &Rc<Self>, value: &glib::Value) -> bool {
+        match value.get::<DraggedItems>() {
+            Ok(items) if !items.connections.is_empty() => {
+                self.open_later(items.connections, None);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Panes can be dropped on a tab, or beside the tabs for a tab of its own.
     fn connect_bar(self: &Rc<Self>, bar: &adw::TabBar) {
-        bar.setup_extra_drop_target(gdk::DragAction::MOVE, &[DraggedPane::static_type()]);
+        bar.setup_extra_drop_target(
+            gdk::DragAction::MOVE,
+            &[DraggedPane::static_type(), DraggedItems::static_type()],
+        );
         // Without an answer, libadwaita passes an action on that GDK rejects.
         bar.connect_extra_drag_value(|_, _, _| gdk::DragAction::MOVE);
         let weak = Rc::downgrade(self);
         bar.connect_extra_drag_drop(move |_, page, value| {
+            if value.is::<DraggedItems>() {
+                return weak.upgrade().is_some_and(|w| w.drop_in_tabs(value));
+            }
             let (Some(workspace), Ok(DraggedPane(id))) = (weak.upgrade(), value.get()) else {
                 return false;
             };
@@ -302,9 +337,13 @@ impl Workspace {
             workspace.move_later(id, Some((at, Side::Right)));
             true
         });
-        let free = gtk::DropTarget::new(DraggedPane::static_type(), gdk::DragAction::MOVE);
+        let free = gtk::DropTarget::new(glib::Type::INVALID, gdk::DragAction::MOVE);
+        free.set_types(&[DraggedPane::static_type(), DraggedItems::static_type()]);
         let weak = Rc::downgrade(self);
         free.connect_drop(move |_, value, _, _| {
+            if value.is::<DraggedItems>() {
+                return weak.upgrade().is_some_and(|w| w.drop_in_tabs(value));
+            }
             let (Some(workspace), Ok(DraggedPane(id))) = (weak.upgrade(), value.get()) else {
                 return false;
             };
@@ -344,6 +383,42 @@ impl Workspace {
         }
     }
 
+    pub fn on_focus_tree(&self, focus: impl Fn() + 'static) {
+        self.focus_tree.replace(Some(Box::new(focus)));
+    }
+
+    /// The keyboard goes back to where it was: the tree or a terminal.
+    fn focus_after_dialog(self: &Rc<Self>, before: Option<gtk::Widget>) {
+        if before.is_none_or(|before| before.is_ancestor(&self.root)) {
+            self.focus_active();
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        // The dialog first gives it back to the widget that had it, which may
+        // show another row by now.
+        glib::idle_add_local_once(move || {
+            if let Some(workspace) = weak.upgrade()
+                && !workspace.dialogs.is_busy()
+                && let Some(focus) = &*workspace.focus_tree.borrow()
+            {
+                focus();
+            }
+        });
+    }
+
+    /// How many connected sessions each saved connection has.
+    pub fn open_counts(&self) -> HashMap<Id, usize> {
+        let mut counts = HashMap::new();
+        for tab in &*self.tabs.borrow() {
+            for pane in &*tab.panes.borrow() {
+                if let (Some(id), true) = (pane.saved(), pane.is_connected()) {
+                    *counts.entry(id).or_default() += 1;
+                }
+            }
+        }
+        counts
+    }
+
     fn refresh(&self) {
         let selected = self.view.selected_page();
         let (mut connected, mut all) = (0, 0);
@@ -353,14 +428,14 @@ impl Workspace {
             all += tab.panes.borrow().len();
         }
         self.status.set_connected(connected, all);
-        self.stack
+        self.root
             .set_visible_child_name(if all == 0 { "hint" } else { "tabs" });
         (self.changed)(self);
     }
 
     // Opening
 
-    fn new_pane(self: &Rc<Self>, target: Target, key_file: Option<PathBuf>) -> Rc<Pane> {
+    fn new_pane(self: &Rc<Self>, source: Source) -> Option<Rc<Pane>> {
         let id = self.next_pane.get();
         self.next_pane.set(id + 1);
         let weak = Rc::downgrade(self);
@@ -368,8 +443,8 @@ impl Workspace {
             id,
             &self.sessions,
             &self.dialogs,
-            target,
-            key_file,
+            &self.library,
+            source,
             move |pane, request| {
                 if let Some(workspace) = weak.upgrade() {
                     workspace.handle(pane, request);
@@ -395,24 +470,96 @@ impl Workspace {
         self.tabs.borrow_mut().push(tab);
     }
 
-    pub fn open(self: &Rc<Self>, target: Target, key_file: Option<PathBuf>) {
-        self.add_tab(self.new_pane(target, key_file));
+    pub fn open(self: &Rc<Self>, source: Source) {
+        if let Some(pane) = self.new_pane(source) {
+            self.add_tab(pane);
+        }
         self.refresh();
+    }
+
+    /// Opens saved connections: in tabs, or beside a pane. Asks first if they
+    /// are many.
+    pub fn open_saved(self: &Rc<Self>, ids: Vec<Id>, beside: Option<(PaneId, Side)>) {
+        if ids.len() <= OPEN_WITHOUT_ASKING {
+            self.open_now(&ids, beside);
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        self.dialogs.show(dialogs::open_many(ids.len(), move || {
+            // Many panes in one tab would be too small to use.
+            if let Some(workspace) = weak.upgrade() {
+                workspace.open_now(&ids, None);
+            }
+        }));
+    }
+
+    /// Opens saved connections beside the active pane, if there is one.
+    pub fn open_in_split(self: &Rc<Self>, ids: Vec<Id>) {
+        let beside = self.active_pane().map(|pane| (pane.id, Side::Right));
+        self.open_saved(ids, beside);
+    }
+
+    fn open_now(self: &Rc<Self>, ids: &[Id], mut beside: Option<(PaneId, Side)>) {
+        let mut first = None;
+        for id in ids {
+            let Some(pane) = self.new_pane(Source::Saved(*id)) else {
+                continue;
+            };
+            let new = pane.id;
+            first.get_or_insert(new);
+            match &mut beside {
+                Some((at, side)) => {
+                    if !self.put_beside(pane, *at, *side) {
+                        return;
+                    }
+                    // The next one goes behind this one.
+                    *at = new;
+                    *side = match side {
+                        Side::Left | Side::Right => Side::Right,
+                        Side::Top | Side::Bottom => Side::Bottom,
+                    };
+                }
+                None => self.add_tab(pane),
+            }
+        }
+        if let Some(first) = first {
+            self.select(first);
+        }
+    }
+
+    fn put_beside(&self, pane: Rc<Pane>, at: PaneId, side: Side) -> bool {
+        let Some(tab) = self.tab_with(at) else {
+            return false;
+        };
+        if !tab.layout.borrow_mut().split(at, pane.id, side) {
+            return false;
+        }
+        tab.panes.borrow_mut().push(pane);
+        tab.rebuild();
+        true
+    }
+
+    /// After a drop has finished, because this changes the widgets involved.
+    fn open_later(self: &Rc<Self>, ids: Vec<Id>, beside: Option<(PaneId, Side)>) {
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(workspace) = weak.upgrade() {
+                workspace.open_saved(ids, beside);
+            }
+        });
     }
 
     fn repeat(self: &Rc<Self>, tab: Option<Rc<Tab>>) {
         let Some(pane) = tab.and_then(|tab| tab.active_pane()) else {
             return;
         };
-        let new = self.new_pane(pane.target.clone(), pane.key_file.clone());
+        let Some(new) = self.new_pane(pane.source.clone()) else {
+            self.status.show(DELETED);
+            return;
+        };
         let id = new.id;
         self.add_tab(new);
         self.select(id);
-    }
-
-    /// Opens the connection of the active pane again, in a new tab.
-    pub fn repeat_active(self: &Rc<Self>) {
-        self.repeat(self.current());
     }
 
     pub fn split_active(self: &Rc<Self>, side: Side) {
@@ -422,14 +569,12 @@ impl Workspace {
     }
 
     fn split(self: &Rc<Self>, pane: &Pane, side: Side) {
-        let Some(tab) = self.tab_with(pane.id) else {
+        let Some(new) = self.new_pane(pane.source.clone()) else {
+            self.status.show(DELETED);
             return;
         };
-        let new = self.new_pane(pane.target.clone(), pane.key_file.clone());
         let id = new.id;
-        if tab.layout.borrow_mut().split(pane.id, id, side) {
-            tab.panes.borrow_mut().push(new);
-            tab.rebuild();
+        if self.put_beside(new, pane.id, side) {
             self.select(id);
         }
     }
@@ -526,7 +671,7 @@ impl Workspace {
             return;
         }
         let (weak, id) = (Rc::downgrade(self), pane.id);
-        let names = [pane.target.to_string()];
+        let names = [pane.name()];
         self.dialogs
             .show(dialogs::close_sessions(&names, move |close| {
                 if let (true, Some(workspace)) = (close, weak.upgrade()) {
@@ -586,6 +731,7 @@ impl Workspace {
                     self.select(next);
                 }
             }
+            Request::Open(ids, side) => self.open_later(ids, Some((pane.id, side))),
             Request::Drop(id, side) => self.move_later(id, Some((pane.id, side))),
         }
     }

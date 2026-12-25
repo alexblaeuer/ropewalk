@@ -1,0 +1,685 @@
+//! Folders and connections, and the rules for changing them.
+
+use std::collections::{HashMap, HashSet};
+
+use thiserror::Error;
+
+use crate::address::{AddressError, Target, check_host};
+use crate::settings::{Effective, Origin, Settings, nearest};
+use crate::text::is_plain;
+
+pub type Id = uuid::Uuid;
+
+const MAX_NAME: usize = 200;
+const MAX_NOTES: usize = 100_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub name: String,
+    /// `None` at the top level.
+    pub parent: Option<Id>,
+    pub settings: Settings,
+    pub kind: Kind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    Folder,
+    Connection {
+        host: String,
+        port: u16,
+        notes: String,
+    },
+}
+
+impl Item {
+    pub fn is_folder(&self) -> bool {
+        self.kind == Kind::Folder
+    }
+
+    pub fn check(&self) -> Result<(), TreeError> {
+        if self.name.trim().is_empty() {
+            return Err(TreeError::NoName);
+        }
+        if self.name.chars().count() > MAX_NAME || !is_plain(&self.name) {
+            return Err(TreeError::BadName);
+        }
+        if let Some(login) = &self.settings.login {
+            login.check()?;
+        }
+        if let Kind::Connection { host, port, notes } = &self.kind {
+            check_host(host)?;
+            if *port == 0 {
+                return Err(AddressError::BadPort.into());
+            }
+            if notes.len() > MAX_NOTES {
+                return Err(TreeError::LongNotes);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum TreeError {
+    #[error("Enter a name.")]
+    NoName,
+    #[error("The name is too long or contains characters that are not allowed.")]
+    BadName,
+    #[error("The notes are too long.")]
+    LongNotes,
+    #[error("{0}")]
+    Address(#[from] AddressError),
+    #[error("A folder cannot be moved into itself.")]
+    IntoItself,
+    #[error("This folder no longer exists.")]
+    NoFolder,
+    #[error("This entry no longer exists.")]
+    NoItem,
+    #[error("The ID {0} is used twice.")]
+    SameId(Id),
+    #[error("Some folders contain each other.")]
+    Circle,
+}
+
+/// Where to put moved items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    pub parent: Option<Id>,
+    /// In front of this item, otherwise at the end.
+    pub before: Option<Id>,
+}
+
+/// All folders and connections. The order of the children is the sort order.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Tree {
+    items: HashMap<Id, Item>,
+    /// An entry for each folder that has children, and `None` for the top.
+    children: HashMap<Option<Id>, Vec<Id>>,
+}
+
+impl Tree {
+    /// Builds a tree from items in any order; siblings in the given order.
+    pub fn from_items(list: impl IntoIterator<Item = (Id, Item)>) -> Result<Self, TreeError> {
+        let mut tree = Self::default();
+        for (id, item) in list {
+            item.check()?;
+            tree.children.entry(item.parent).or_default().push(id);
+            if tree.items.insert(id, item).is_some() {
+                return Err(TreeError::SameId(id));
+            }
+        }
+        for parent in tree.children.keys() {
+            tree.check_parent(*parent)?;
+        }
+        // What cannot be reached from the top is in a circle.
+        if tree.walk(None).len() != tree.items.len() {
+            return Err(TreeError::Circle);
+        }
+        Ok(tree)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn get(&self, id: Id) -> Option<&Item> {
+        self.items.get(&id)
+    }
+
+    pub fn is_folder(&self, id: Id) -> bool {
+        self.get(id).is_some_and(Item::is_folder)
+    }
+
+    pub fn children(&self, parent: Option<Id>) -> &[Id] {
+        self.children.get(&parent).map_or(&[], Vec::as_slice)
+    }
+
+    /// The folders around an item, nearest first.
+    pub fn folders_above(&self, id: Id) -> impl Iterator<Item = Id> {
+        let parent = |id: Id| self.get(id).and_then(|item| item.parent);
+        std::iter::successors(parent(id), move |id| parent(*id))
+    }
+
+    /// Names of the folders around an item, outermost first.
+    pub fn path(&self, id: Id) -> Vec<&str> {
+        let mut names: Vec<_> = self
+            .folders_above(id)
+            .filter_map(|id| self.get(id))
+            .map(|item| item.name.as_str())
+            .collect();
+        names.reverse();
+        names
+    }
+
+    /// Everything below, in the order of the tree, with the depth. Without
+    /// recursion, because folders can be nested to any depth.
+    pub fn walk(&self, parent: Option<Id>) -> Vec<(Id, u32)> {
+        let mut found = Vec::new();
+        let mut open: Vec<_> = self
+            .children(parent)
+            .iter()
+            .rev()
+            .map(|c| (*c, 0))
+            .collect();
+        while let Some((id, depth)) = open.pop() {
+            found.push((id, depth));
+            open.extend(
+                self.children(Some(id))
+                    .iter()
+                    .rev()
+                    .map(|c| (*c, depth + 1)),
+            );
+        }
+        found
+    }
+
+    /// The given items without those inside another given one, in the order of
+    /// the tree.
+    pub fn outermost(&self, ids: &[Id]) -> Vec<Id> {
+        let wanted: HashSet<Id> = ids.iter().copied().collect();
+        self.walk(None)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| wanted.contains(id))
+            .filter(|id| !self.folders_above(*id).any(|above| wanted.contains(&above)))
+            .collect()
+    }
+
+    /// The connections among the given items and in the given folders.
+    pub fn connections(&self, ids: &[Id]) -> Vec<Id> {
+        self.outermost(ids)
+            .into_iter()
+            .flat_map(|id| {
+                let below = self.walk(Some(id)).into_iter().map(|(id, _)| id);
+                std::iter::once(id).chain(below)
+            })
+            .filter(|id| !self.is_folder(*id))
+            .collect()
+    }
+
+    /// Whether `id` is `folder` itself or somewhere inside it.
+    pub fn is_within(&self, id: Id, folder: Id) -> bool {
+        id == folder || self.folders_above(id).any(|above| above == folder)
+    }
+
+    // Settings
+
+    /// The value that applies to an item, and where it comes from.
+    pub fn effective<T: Clone + Default>(
+        &self,
+        id: Id,
+        setting: impl Fn(&Settings) -> &Option<T>,
+    ) -> Effective<T> {
+        let own = self.get(id).and_then(|i| setting(&i.settings).clone());
+        let above = self
+            .folders_above(id)
+            .map(|folder| self.of_folder(folder, &setting));
+        nearest(std::iter::once((Origin::Own, own)).chain(above))
+    }
+
+    /// The value that something in this folder inherits.
+    pub fn inherited<T: Clone + Default>(
+        &self,
+        folder: Option<Id>,
+        setting: impl Fn(&Settings) -> &Option<T>,
+    ) -> Effective<T> {
+        let chain = folder
+            .into_iter()
+            .flat_map(|id| std::iter::once(id).chain(self.folders_above(id)));
+        nearest(chain.map(|folder| self.of_folder(folder, &setting)))
+    }
+
+    fn of_folder<T: Clone>(
+        &self,
+        folder: Id,
+        setting: impl Fn(&Settings) -> &Option<T>,
+    ) -> (Origin, Option<T>) {
+        let value = self.get(folder).and_then(|i| setting(&i.settings).clone());
+        (Origin::Folder(folder), value)
+    }
+
+    /// Where a connection leads, with the user name that applies.
+    pub fn target(&self, id: Id) -> Option<Target> {
+        let Kind::Connection { host, port, .. } = &self.get(id)?.kind else {
+            return None;
+        };
+        let login = self.effective(id, |s| &s.login).value;
+        Some(Target {
+            user: login.user().map(str::to_owned),
+            host: host.clone(),
+            port: *port,
+        })
+    }
+
+    // Changes
+
+    fn check_parent(&self, parent: Option<Id>) -> Result<(), TreeError> {
+        match parent {
+            Some(id) if !self.is_folder(id) => Err(TreeError::NoFolder),
+            _ => Ok(()),
+        }
+    }
+
+    /// Adds an item at the end of its folder.
+    pub fn add(&mut self, item: Item) -> Result<Id, TreeError> {
+        item.check()?;
+        self.check_parent(item.parent)?;
+        let id = Id::new_v4();
+        self.children.entry(item.parent).or_default().push(id);
+        self.items.insert(id, item);
+        Ok(id)
+    }
+
+    /// Replaces the content of an item. With another folder, it moves to the
+    /// end of that one.
+    pub fn edit(&mut self, id: Id, item: Item) -> Result<(), TreeError> {
+        item.check()?;
+        let old = self.get(id).ok_or(TreeError::NoItem)?;
+        // Turning a folder into a connection would lose what is inside.
+        if old.is_folder() != item.is_folder() {
+            return Err(TreeError::NoItem);
+        }
+        if old.parent != item.parent {
+            let end = Place {
+                parent: item.parent,
+                before: None,
+            };
+            self.move_items(&[id], end)?;
+        }
+        self.items.insert(id, item);
+        Ok(())
+    }
+
+    /// Whether `move_items` would accept this.
+    pub fn check_move(&self, ids: &[Id], parent: Option<Id>) -> Result<(), TreeError> {
+        self.check_parent(parent)?;
+        if parent.is_some_and(|folder| ids.iter().any(|id| self.is_within(folder, *id))) {
+            return Err(TreeError::IntoItself);
+        }
+        Ok(())
+    }
+
+    /// Moves items together. They keep their order; what is inside a moved
+    /// folder stays there.
+    pub fn move_items(&mut self, ids: &[Id], to: Place) -> Result<(), TreeError> {
+        self.check_move(ids, to.parent)?;
+        let moved = self.outermost(ids);
+        // The item to put them in front of may itself be moved.
+        let siblings = self.children(to.parent);
+        let before = to.before.and_then(|before| {
+            let start = siblings.iter().position(|id| *id == before)?;
+            siblings[start..]
+                .iter()
+                .find(|id| !moved.contains(id))
+                .copied()
+        });
+        for id in &moved {
+            self.unlink(*id);
+        }
+        let siblings = self.children.entry(to.parent).or_default();
+        let at = before
+            .and_then(|before| siblings.iter().position(|id| *id == before))
+            .unwrap_or(siblings.len());
+        siblings.splice(at..at, moved.iter().copied());
+        for id in &moved {
+            if let Some(item) = self.items.get_mut(id) {
+                item.parent = to.parent;
+            }
+        }
+        self.tidy(to.parent);
+        Ok(())
+    }
+
+    /// Deletes items with everything inside.
+    pub fn remove(&mut self, ids: &[Id]) {
+        for id in self.outermost(ids) {
+            self.unlink(id);
+            for (below, _) in self.walk(Some(id)) {
+                self.items.remove(&below);
+                self.children.remove(&Some(below));
+            }
+            self.items.remove(&id);
+            self.children.remove(&Some(id));
+        }
+    }
+
+    /// Copies items with everything inside. Each copy follows its original.
+    /// Returns the copies.
+    pub fn duplicate(&mut self, ids: &[Id]) -> Vec<Id> {
+        let mut copies = Vec::new();
+        for id in self.outermost(ids) {
+            let below = self.walk(Some(id));
+            let Some(mut item) = self.get(id).cloned() else {
+                continue;
+            };
+            let copy = Id::new_v4();
+            item.name = self.copy_name(&item);
+            let siblings = self.children.entry(item.parent).or_default();
+            let at = siblings
+                .iter()
+                .position(|s| *s == id)
+                .map_or(0, |at| at + 1);
+            siblings.insert(at, copy);
+            self.items.insert(copy, item);
+            let mut new_ids = HashMap::from([(id, copy)]);
+            // Folders come before what is inside them.
+            for (old, _) in below {
+                let Some(mut item) = self.get(old).cloned() else {
+                    continue;
+                };
+                let new = Id::new_v4();
+                item.parent = item.parent.and_then(|p| new_ids.get(&p).copied());
+                self.children.entry(item.parent).or_default().push(new);
+                self.items.insert(new, item);
+                new_ids.insert(old, new);
+            }
+            copies.push(copy);
+        }
+        copies
+    }
+
+    fn copy_name(&self, item: &Item) -> String {
+        let taken: HashSet<&str> = self
+            .children(item.parent)
+            .iter()
+            .filter_map(|id| self.get(*id))
+            .map(|sibling| sibling.name.as_str())
+            .collect();
+        let short: String = item.name.chars().take(MAX_NAME - 20).collect();
+        (1u32..)
+            .map(|n| match n {
+                1 => format!("{short} (copy)"),
+                n => format!("{short} (copy {n})"),
+            })
+            .find(|name| !taken.contains(name.as_str()))
+            .unwrap_or(short)
+    }
+
+    fn unlink(&mut self, id: Id) {
+        let Some(parent) = self.get(id).map(|item| item.parent) else {
+            return;
+        };
+        if let Some(siblings) = self.children.get_mut(&parent) {
+            siblings.retain(|sibling| *sibling != id);
+        }
+        self.tidy(parent);
+    }
+
+    /// No empty lists, so that equal trees compare as equal.
+    fn tidy(&mut self, parent: Option<Id>) {
+        if self.children(parent).is_empty() {
+            self.children.remove(&parent);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::settings::{Logging, Login};
+
+    pub(crate) fn folder(name: &str, parent: Option<Id>) -> Item {
+        Item {
+            name: name.into(),
+            parent,
+            settings: Settings::default(),
+            kind: Kind::Folder,
+        }
+    }
+
+    pub(crate) fn connection(name: &str, parent: Option<Id>) -> Item {
+        Item {
+            kind: Kind::Connection {
+                host: format!("{name}.example.net"),
+                port: 22,
+                notes: String::new(),
+            },
+            ..folder(name, parent)
+        }
+    }
+
+    /// a / b / c / d, each with a connection x-<folder>, and "top" at the top.
+    pub(crate) fn sample() -> (Tree, HashMap<String, Id>) {
+        let (mut tree, mut ids) = (Tree::default(), HashMap::new());
+        let mut parent = None;
+        for name in ["a", "b", "c", "d"] {
+            let id = tree.add(folder(name, parent)).unwrap();
+            ids.insert(name.to_owned(), id);
+            let inside = format!("x-{name}");
+            let inner = tree.add(connection(&inside, Some(id))).unwrap();
+            ids.insert(inside, inner);
+            parent = Some(id);
+        }
+        ids.insert("top".into(), tree.add(connection("top", None)).unwrap());
+        (tree, ids)
+    }
+
+    fn names(tree: &Tree, parent: Option<Id>) -> Vec<&str> {
+        let children = tree.children(parent).iter();
+        children
+            .map(|id| tree.get(*id).unwrap().name.as_str())
+            .collect()
+    }
+
+    fn set_logging(tree: &mut Tree, id: Id, logging: Option<Logging>) {
+        let mut item = tree.get(id).unwrap().clone();
+        item.settings.logging = logging;
+        tree.edit(id, item).unwrap();
+    }
+
+    fn logging(tree: &Tree, id: Id) -> (Logging, Origin) {
+        let found = tree.effective(id, |s| &s.logging);
+        (found.value, found.origin)
+    }
+
+    #[test]
+    fn settings_come_from_the_nearest_folder() {
+        let (mut tree, ids) = sample();
+        let deep = ids["x-d"];
+        assert_eq!(logging(&tree, deep), (Logging::Off, Origin::Default));
+        set_logging(&mut tree, ids["a"], Some(Logging::Plain));
+        assert_eq!(
+            logging(&tree, deep),
+            (Logging::Plain, Origin::Folder(ids["a"]))
+        );
+        // Override further down
+        set_logging(&mut tree, ids["c"], Some(Logging::Raw));
+        assert_eq!(
+            logging(&tree, deep),
+            (Logging::Raw, Origin::Folder(ids["c"]))
+        );
+        assert_eq!(
+            logging(&tree, ids["x-b"]),
+            (Logging::Plain, Origin::Folder(ids["a"]))
+        );
+        // "Off" below a value stops inheritance.
+        set_logging(&mut tree, ids["d"], Some(Logging::Off));
+        assert_eq!(
+            logging(&tree, deep),
+            (Logging::Off, Origin::Folder(ids["d"]))
+        );
+        set_logging(&mut tree, deep, Some(Logging::Plain));
+        assert_eq!(logging(&tree, deep), (Logging::Plain, Origin::Own));
+    }
+
+    #[test]
+    fn settings_of_top_level_items() {
+        let (mut tree, ids) = sample();
+        set_logging(&mut tree, ids["a"], Some(Logging::Raw));
+        assert_eq!(logging(&tree, ids["top"]), (Logging::Off, Origin::Default));
+        set_logging(&mut tree, ids["top"], Some(Logging::Plain));
+        assert_eq!(logging(&tree, ids["top"]), (Logging::Plain, Origin::Own));
+    }
+
+    #[test]
+    fn settings_follow_a_move() {
+        let (mut tree, ids) = sample();
+        set_logging(&mut tree, ids["b"], Some(Logging::Raw));
+        let top = Place {
+            parent: None,
+            before: None,
+        };
+        tree.move_items(&[ids["c"]], top).unwrap();
+        assert_eq!(logging(&tree, ids["x-d"]), (Logging::Off, Origin::Default));
+        let into = Place {
+            parent: Some(ids["b"]),
+            before: None,
+        };
+        tree.move_items(&[ids["top"]], into).unwrap();
+        assert_eq!(
+            logging(&tree, ids["top"]),
+            (Logging::Raw, Origin::Folder(ids["b"]))
+        );
+    }
+
+    #[test]
+    fn logins_are_inherited_but_not_merged() {
+        let (mut tree, ids) = sample();
+        for (name, user) in [("a", Some("deploy")), ("c", None)] {
+            let mut item = tree.get(ids[name]).unwrap().clone();
+            let user = user.map(str::to_owned);
+            item.settings.login = Some(Login::Ask { user });
+            tree.edit(ids[name], item).unwrap();
+        }
+        let shown = |name: &str| tree.target(ids[name]).unwrap().to_string();
+        assert_eq!(shown("x-b"), "deploy@x-b.example.net");
+        // "Ask" without a user name is a value and hides the one above.
+        assert_eq!(shown("x-d"), "x-d.example.net");
+        assert_eq!(shown("top"), "top.example.net");
+        assert_eq!(tree.target(ids["a"]), None);
+    }
+
+    #[test]
+    fn what_a_new_item_would_inherit() {
+        let (mut tree, ids) = sample();
+        set_logging(&mut tree, ids["b"], Some(Logging::Raw));
+        let found = tree.inherited(Some(ids["c"]), |s| &s.logging);
+        assert_eq!(found.origin, Origin::Folder(ids["b"]));
+        let found = tree.inherited(Some(ids["b"]), |s| &s.logging);
+        assert_eq!(found.origin, Origin::Folder(ids["b"]));
+        assert_eq!(tree.inherited(None, |s| &s.logging).origin, Origin::Default);
+    }
+
+    #[test]
+    fn a_folder_cannot_go_into_itself() {
+        let (mut tree, ids) = sample();
+        let before = tree.clone();
+        for inside in ["a", "b", "d"] {
+            let to = Place {
+                parent: Some(ids[inside]),
+                before: None,
+            };
+            // Also when it is moved together with something harmless.
+            let moved = [ids["top"], ids["a"]];
+            assert_eq!(tree.move_items(&moved, to), Err(TreeError::IntoItself));
+            let mut item = tree.get(ids["a"]).unwrap().clone();
+            item.parent = to.parent;
+            assert_eq!(tree.edit(ids["a"], item), Err(TreeError::IntoItself));
+        }
+        let to = Place {
+            parent: Some(ids["top"]),
+            before: None,
+        };
+        assert_eq!(tree.move_items(&[ids["a"]], to), Err(TreeError::NoFolder));
+        assert_eq!(tree, before);
+    }
+
+    #[test]
+    fn reorders_siblings() {
+        let mut tree = Tree::default();
+        let ids: Vec<_> = ["1", "2", "3", "4", "5"]
+            .map(|name| tree.add(connection(name, None)).unwrap())
+            .into();
+        let order = |moved: &[usize], before: Option<usize>| {
+            let mut tree = tree.clone();
+            let moved: Vec<_> = moved.iter().map(|i| ids[*i]).collect();
+            let before = before.map(|i| ids[i]);
+            tree.move_items(
+                &moved,
+                Place {
+                    parent: None,
+                    before,
+                },
+            )
+            .unwrap();
+            names(&tree, None).concat()
+        };
+        assert_eq!(order(&[4], Some(0)), "51234");
+        assert_eq!(order(&[0], None), "23451");
+        assert_eq!(order(&[3, 0], Some(2)), "21435");
+        // In front of one that is moved as well
+        assert_eq!(order(&[1, 2], Some(1)), "12345");
+        assert_eq!(order(&[0, 1], Some(1)), "12345");
+    }
+
+    #[test]
+    fn moves_a_folder_with_its_content_only_once() {
+        let (mut tree, ids) = sample();
+        let all = [ids["x-c"], ids["c"], ids["top"], ids["d"]];
+        let to = Place {
+            parent: Some(ids["a"]),
+            before: Some(ids["x-a"]),
+        };
+        tree.move_items(&all, to).unwrap();
+        assert_eq!(names(&tree, Some(ids["a"])), ["c", "top", "x-a", "b"]);
+        assert_eq!(names(&tree, Some(ids["c"])), ["x-c", "d"]);
+        assert_eq!(tree.path(ids["x-d"]), ["a", "c", "d"]);
+    }
+
+    #[test]
+    fn deletes_with_content() {
+        let (mut tree, ids) = sample();
+        assert_eq!(tree.connections(&[ids["b"], ids["x-d"]]).len(), 3);
+        tree.remove(&[ids["b"], ids["x-d"], ids["top"]]);
+        assert_eq!(tree.walk(None).len(), 2);
+        assert_eq!(tree.items.len(), 2);
+        tree.remove(&[ids["a"]]);
+        assert_eq!(tree, Tree::default());
+    }
+
+    #[test]
+    fn duplicates_with_content() {
+        let (mut tree, ids) = sample();
+        let copy = tree.duplicate(&[ids["b"]])[0];
+        tree.duplicate(&[ids["b"]]);
+        assert_eq!(
+            names(&tree, Some(ids["a"])),
+            ["x-a", "b", "b (copy 2)", "b (copy)"]
+        );
+        assert_eq!(tree.connections(&[copy]).len(), 3);
+        assert_eq!(names(&tree, Some(copy)), ["x-b", "c"]);
+        assert!(!tree.connections(&[copy]).contains(&ids["x-d"]));
+    }
+
+    #[test]
+    fn refuses_bad_content() {
+        let mut tree = Tree::default();
+        assert_eq!(tree.add(folder("  ", None)), Err(TreeError::NoName));
+        assert_eq!(tree.add(folder("a\nb", None)), Err(TreeError::BadName));
+        assert_eq!(
+            tree.add(folder(&"x".repeat(201), None)),
+            Err(TreeError::BadName)
+        );
+        assert_eq!(
+            tree.add(folder("a", Some(Id::new_v4()))),
+            Err(TreeError::NoFolder)
+        );
+        assert!(tree.add(connection("a b", None)).is_err());
+        let mut item = folder("a", None);
+        item.settings.login = Some(Login::Ask {
+            user: Some("a b".into()),
+        });
+        assert!(tree.add(item).is_err());
+        assert!(tree.is_empty());
+    }
+
+    #[test]
+    fn refuses_folders_in_a_circle() {
+        let (a, b) = (Id::new_v4(), Id::new_v4());
+        let list = [(a, folder("a", Some(b))), (b, folder("b", Some(a)))];
+        assert_eq!(Tree::from_items(list), Err(TreeError::Circle));
+        let list = [(a, folder("a", None)), (a, folder("b", None))];
+        assert_eq!(Tree::from_items(list), Err(TreeError::SameId(a)));
+    }
+}

@@ -32,14 +32,14 @@ Done when:
 Credentials are still asked for at each connect. Build the general settings inheritance (SPEC section 11) here, with logging and login as its first users. The other settings follow in later milestones.
 
 Done when:
-- [ ] Folders and connections can be created, edited, searched and deleted, with folders at least four levels deep
-- [ ] Dragging moves and reorders items in the tree, and refuses to put a folder inside itself
-- [ ] Dragging a connection onto a pane edge or the tab bar opens it there
-- [ ] Several items can be selected, moved and deleted together, and Ctrl+Z undoes it
-- [ ] Inheritance passes all tests listed in section 11
-- [ ] The tree can be resized, and its width and open folders are remembered
-- [ ] Everything survives a restart
-- [ ] A damaged or newer `connections.toml` is reported and not overwritten
+- [x] Folders and connections can be created, edited, searched and deleted, with folders at least four levels deep
+- [x] Dragging moves and reorders items in the tree, and refuses to put a folder inside itself
+- [x] Dragging a connection onto a pane edge or the tab bar opens it there
+- [x] Several items can be selected, moved and deleted together, and Ctrl+Z undoes it
+- [x] Inheritance passes all tests listed in section 11
+- [x] The tree can be resized, and its width and open folders are remembered
+- [x] Everything survives a restart
+- [x] A damaged or newer `connections.toml` is reported and not overwritten
 
 ## M4: Vault and shared credentials
 Done when:

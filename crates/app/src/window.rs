@@ -1,26 +1,30 @@
 //! The main window: title bar with menus, workspace and status bar.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
 use ropewalk_core::layout::Side;
 use ropewalk_core::session::Sessions;
+use ropewalk_core::storage::Storage;
 
 use crate::args::Start;
 use crate::dialogs;
+use crate::library::Library;
+use crate::pane::Source;
+use crate::side_split::SMALLEST_WINDOW;
+use crate::tree_panel::TreePanel;
 use crate::workspace::Workspace;
 
 /// How long closed connections may take to say goodbye.
 const GOODBYE: Duration = Duration::from_secs(3);
 
-type Run = fn(&Rc<Workspace>);
+type Run<T> = fn(&Rc<T>);
 
 /// Actions that need a pane to act on, with their shortcuts.
-const PANE_ACTIONS: [(&str, &str, Run); 4] = [
-    ("new-tab", "<Control><Shift>t", Workspace::repeat_active),
+const PANE_ACTIONS: [(&str, &str, Run<Workspace>); 3] = [
     ("close-pane", "<Control><Shift>w", Workspace::close_active),
     ("split-right", "<Control><Shift>e", |workspace| {
         workspace.split_active(Side::Right);
@@ -30,13 +34,28 @@ const PANE_ACTIONS: [(&str, &str, Run); 4] = [
     }),
 ];
 
-const TAB_ACTIONS: [(&str, Run); 3] = [
+const TAB_ACTIONS: [(&str, Run<Workspace>); 3] = [
     ("rename-tab", Workspace::rename_tab),
     ("repeat-tab", Workspace::repeat_tab),
     ("close-tab", |workspace| workspace.close_tab()),
 ];
 
-pub fn open(app: &adw::Application, sessions: &Sessions, start: Start) {
+/// What can be done in the tree. The panel says which of these are possible.
+const TREE_ACTIONS: [(&str, Run<TreePanel>); 11] = [
+    ("new-connection", TreePanel::new_connection),
+    ("new-folder", TreePanel::new_folder),
+    ("open-selected", TreePanel::open_selected),
+    ("open-in-split", TreePanel::open_in_split),
+    ("edit-selected", TreePanel::edit_selected),
+    ("duplicate", TreePanel::duplicate),
+    ("delete", TreePanel::delete),
+    ("undo", TreePanel::undo),
+    ("expand-all", |panel| panel.open_all_folders(true)),
+    ("collapse-all", |panel| panel.open_all_folders(false)),
+    ("reload", TreePanel::reload),
+];
+
+pub fn open(app: &adw::Application, sessions: &Sessions, storage: &Storage, start: Start) {
     let header = adw::HeaderBar::builder().show_title(false).build();
     header.pack_start(&logo());
     header.pack_start(
@@ -46,88 +65,174 @@ pub fn open(app: &adw::Application, sessions: &Sessions, start: Start) {
             .build(),
     );
     header.pack_start(&menu_bar());
+    header.pack_end(
+        &gtk::Button::builder()
+            .label("New connection")
+            .action_name("win.new-connection")
+            .focus_on_click(false)
+            .css_classes(["suggested-action"])
+            .build(),
+    );
     header.pack_end(&theme_button());
 
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Ropewalk")
-        .default_width(1000)
-        .default_height(660)
-        .width_request(480)
-        .height_request(320)
+        .default_width(1200)
+        .default_height(760)
+        .width_request(SMALLEST_WINDOW)
+        .height_request(400)
         .build();
+    let library = Library::new(storage.clone());
     let actions = window.downgrade();
-    let workspace = Workspace::new(&window, sessions, move |workspace| {
+    let tree: Rc<RefCell<Weak<TreePanel>>> = Rc::default();
+    let shown = tree.clone();
+    let workspace = Workspace::new(&window, sessions, &library, move |workspace| {
         if let Some(window) = actions.upgrade() {
-            enable_pane_actions(&window, workspace.has_pane());
+            enable(&window, &PANE_ACTIONS.map(|a| a.0), workspace.has_pane());
+        }
+        let panel = shown.borrow().upgrade();
+        if let Some(panel) = panel {
+            panel.refresh();
         }
     });
-    add_actions(app, &window, &workspace);
+    let actions = window.downgrade();
+    let panel = TreePanel::new(&workspace, &library, move |possible| {
+        if let Some(window) = actions.upgrade() {
+            for (name, _) in TREE_ACTIONS {
+                enable(&window, &[name], possible.contains(&name));
+            }
+        }
+    });
+    tree.replace(Rc::downgrade(&panel));
+    add_actions(app, &window, &workspace, &panel);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.append(&header);
-    content.append(&workspace.root);
+    content.append(&panel.split);
+    content.append(&workspace.status.root);
     window.set_content(Some(&content));
-    close_with_care(app, &window, &workspace, sessions);
+    close_with_care(app, &window, &workspace, &panel, sessions);
     for target in start.targets {
-        workspace.open(target, start.key_file.clone());
+        let key_file = start.key_file.clone();
+        workspace.open(Source::Address { target, key_file });
     }
-    window.present();
+    // Shown once the tree is there, so that it does not jump.
+    glib::spawn_future_local(async move {
+        panel.load().await;
+        window.present();
+        if !workspace.has_pane() {
+            panel.focus();
+        }
+    });
 }
 
 /// Only what works so far. Each milestone adds its entries.
 fn menu_bar() -> gtk::PopoverMenuBar {
+    // Keys that only work in the tree are shown here, but are no shortcuts of
+    // the window: Ctrl+Z in a terminal belongs to the program inside.
     let bar = gio::Menu::new();
     for (name, entries) in [
-        ("File", &[("Close pane", "win.close-pane")][..]),
-        ("View", &[("Light or dark theme", "win.switch-theme")]),
+        (
+            "File",
+            &[
+                ("New connection…", "win.new-connection", ""),
+                ("New folder…", "win.new-folder", ""),
+                ("Open selected", "win.open-selected", ""),
+                ("Close pane", "win.close-pane", ""),
+            ][..],
+        ),
+        (
+            "Edit",
+            &[
+                ("Undo", "win.undo", "<Control>z"),
+                ("Edit selected…", "win.edit-selected", "F2"),
+            ],
+        ),
+        (
+            "View",
+            &[
+                ("Light or dark theme", "win.switch-theme", ""),
+                ("Expand all folders", "win.expand-all", ""),
+                ("Collapse all folders", "win.collapse-all", ""),
+            ],
+        ),
         (
             "Session",
             &[
-                ("Split right", "win.split-right"),
-                ("Split down", "win.split-down"),
+                ("Split right", "win.split-right", ""),
+                ("Split down", "win.split-down", ""),
             ],
         ),
     ] {
-        let menu = gio::Menu::new();
-        for (label, action) in entries {
-            menu.append(Some(label), Some(action));
-        }
-        bar.append_submenu(Some(name), &menu);
+        bar.append_submenu(Some(name), &menu(entries));
     }
     gtk::PopoverMenuBar::from_model(Some(&bar))
 }
 
-fn add_actions(app: &adw::Application, window: &adw::ApplicationWindow, workspace: &Rc<Workspace>) {
-    let add = |name: &str, run: Run| {
-        let action = gio::SimpleAction::new(name, None);
-        // The window owns the workspace through its close handler.
-        let weak = Rc::downgrade(workspace);
-        action.connect_activate(move |_, _| {
-            // Shortcuts still arrive while a dialog is open.
-            if let Some(workspace) = weak.upgrade()
-                && !workspace.dialogs.is_busy()
-            {
-                run(&workspace);
-            }
-        });
-        window.add_action(&action);
-    };
+/// Entries with their action and, if it is not a shortcut of the window, the
+/// key to show.
+pub fn menu(entries: &[(&str, &str, &str)]) -> gio::Menu {
+    let menu = gio::Menu::new();
+    for (label, action, key) in entries {
+        let item = gio::MenuItem::new(Some(label), Some(action));
+        if !key.is_empty() {
+            item.set_attribute_value("accel", Some(&key.to_variant()));
+        }
+        menu.append_item(&item);
+    }
+    menu
+}
+
+/// Adds an action that acts on the workspace or the tree.
+fn add_action<T: 'static>(
+    window: &adw::ApplicationWindow,
+    dialogs: &Rc<dialogs::Queue>,
+    on: &Rc<T>,
+    name: &str,
+    run: Run<T>,
+) {
+    let action = gio::SimpleAction::new(name, None);
+    // The window owns both through its close handler.
+    let (weak, dialogs) = (Rc::downgrade(on), Rc::downgrade(dialogs));
+    action.connect_activate(move |_, _| {
+        // Shortcuts still arrive while a dialog is open.
+        if let (Some(on), Some(dialogs)) = (weak.upgrade(), dialogs.upgrade())
+            && !dialogs.is_busy()
+        {
+            run(&on);
+        }
+    });
+    window.add_action(&action);
+}
+
+fn add_actions(
+    app: &adw::Application,
+    window: &adw::ApplicationWindow,
+    workspace: &Rc<Workspace>,
+    panel: &Rc<TreePanel>,
+) {
+    let dialogs = &workspace.dialogs;
     for (name, keys, run) in PANE_ACTIONS {
-        add(name, run);
+        add_action(window, dialogs, workspace, name, run);
         app.set_accels_for_action(&format!("win.{name}"), &[keys]);
     }
     for (name, run) in TAB_ACTIONS {
-        add(name, run);
+        add_action(window, dialogs, workspace, name, run);
     }
+    for (name, run) in TREE_ACTIONS {
+        add_action(window, dialogs, panel, name, run);
+        enable(window, &[name], false);
+    }
+    app.set_accels_for_action("win.open-selected", &["<Control><Shift>t"]);
     let theme = gio::SimpleAction::new("switch-theme", None);
     theme.connect_activate(|_, _| switch_theme());
     window.add_action(&theme);
-    enable_pane_actions(window, false);
+    enable(window, &PANE_ACTIONS.map(|a| a.0), false);
 }
 
-fn enable_pane_actions(window: &adw::ApplicationWindow, enabled: bool) {
-    for (name, _, _) in PANE_ACTIONS {
+fn enable(window: &adw::ApplicationWindow, names: &[&str], enabled: bool) {
+    for name in names {
         if let Some(action) = window
             .lookup_action(name)
             .and_downcast::<gio::SimpleAction>()
@@ -143,9 +248,11 @@ fn close_with_care(
     app: &adw::Application,
     window: &adw::ApplicationWindow,
     workspace: &Rc<Workspace>,
+    panel: &Rc<TreePanel>,
     sessions: &Sessions,
 ) {
     let (app, workspace, sessions) = (app.clone(), workspace.clone(), sessions.clone());
+    let panel = panel.clone();
     let confirmed = Rc::new(Cell::new(false));
     window.connect_close_request(move |window| {
         let names = workspace.connected();
@@ -164,8 +271,14 @@ fn close_with_care(
             return glib::Propagation::Stop;
         }
         workspace.close_all();
-        let (hold, sessions) = (app.hold(), sessions.clone());
+        let (hold, sessions, panel) = (app.hold(), sessions.clone(), panel.clone());
         glib::spawn_future_local(async move {
+            if glib::future_with_timeout(GOODBYE, panel.save_all())
+                .await
+                .is_err()
+            {
+                tracing::warn!("the connections could not be saved in time");
+            }
             let ended = glib::future_with_timeout(GOODBYE, sessions.all_ended()).await;
             if ended.is_err() {
                 tracing::warn!("some connections did not end in time");

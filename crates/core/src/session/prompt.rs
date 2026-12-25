@@ -27,6 +27,13 @@ pub enum Prompt {
         note: Option<String>,
         reply: Reply<SecretString>,
     },
+    /// User name and password, for a connection without a user name.
+    Login {
+        /// The host, and the port if it is unusual.
+        address: String,
+        note: Option<String>,
+        reply: Reply<(String, SecretString)>,
+    },
     /// Questions from the server, such as a one-time code.
     Questions {
         /// `user@host`, to say who is asking.

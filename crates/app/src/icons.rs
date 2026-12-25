@@ -3,6 +3,76 @@
 use gtk::prelude::*;
 use ropewalk_core::layout::Axis;
 
+/// Size and place shared by all icons drawn here.
+pub fn prepare(area: &gtk::DrawingArea) {
+    area.set_content_width(16);
+    area.set_content_height(16);
+    area.set_halign(gtk::Align::Center);
+    area.set_valign(gtk::Align::Center);
+}
+
+fn use_color(area: &gtk::DrawingArea, cr: &gtk::cairo::Context) {
+    let color = area.color();
+    cr.set_source_rgba(
+        color.red().into(),
+        color.green().into(),
+        color.blue().into(),
+        color.alpha().into(),
+    );
+    cr.set_line_width(1.0);
+}
+
+/// A connection: a screen on a foot, filled when a session is open.
+pub fn draw_monitor(area: &gtk::DrawingArea, open: bool) {
+    area.set_draw_func(move |area, cr, _, _| {
+        use_color(area, cr);
+        cr.rectangle(1.5, 2.5, 13.0, 8.0);
+        if open {
+            // Drawing can only fail if the surface is gone.
+            let _ = cr.fill_preserve();
+        }
+        cr.move_to(8.0, 11.0);
+        cr.line_to(8.0, 13.5);
+        cr.move_to(4.5, 13.5);
+        cr.line_to(11.5, 13.5);
+        let _ = cr.stroke();
+    });
+}
+
+fn folder_outline(cr: &gtk::cairo::Context) {
+    cr.move_to(1.5, 12.5);
+    cr.line_to(1.5, 3.5);
+    cr.line_to(6.0, 3.5);
+    cr.line_to(7.5, 5.5);
+    cr.line_to(14.5, 5.5);
+    cr.line_to(14.5, 12.5);
+    cr.close_path();
+}
+
+pub fn draw_folder(area: &gtk::DrawingArea) {
+    area.set_draw_func(|area, cr, _, _| {
+        use_color(area, cr);
+        folder_outline(cr);
+        let _ = cr.stroke();
+    });
+}
+
+/// A folder with a plus sign.
+pub fn new_folder() -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    prepare(&area);
+    area.set_draw_func(|area, cr, _, _| {
+        use_color(area, cr);
+        folder_outline(cr);
+        cr.move_to(8.0, 7.0);
+        cr.line_to(8.0, 11.0);
+        cr.move_to(6.0, 9.0);
+        cr.line_to(10.0, 9.0);
+        let _ = cr.stroke();
+    });
+    area
+}
+
 /// A window with a line where it will be divided.
 pub fn split(axis: Axis) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::builder()
@@ -14,14 +84,7 @@ pub fn split(axis: Axis) -> gtk::DrawingArea {
         .build();
     area.set_draw_func(move |area, cr, _, _| {
         use std::f64::consts::{FRAC_PI_2, PI};
-        let color = area.color();
-        cr.set_source_rgba(
-            color.red().into(),
-            color.green().into(),
-            color.blue().into(),
-            color.alpha().into(),
-        );
-        cr.set_line_width(1.0);
+        use_color(area, cr);
         let (left, top, right, bottom, radius) = (1.5, 2.5, 14.5, 13.5, 1.5);
         cr.new_sub_path();
         cr.arc(right - radius, top + radius, radius, -FRAC_PI_2, 0.0);

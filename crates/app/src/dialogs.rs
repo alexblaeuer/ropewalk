@@ -9,8 +9,8 @@ use gtk::{glib, pango};
 use ropewalk_core::session::{HostKeyChoice, HostKeyProblem, HostKeyPrompt, Prompt, SecretKind};
 use secrecy::SecretString;
 
-const CANCEL: &str = "cancel";
-const CONTINUE: &str = "continue";
+pub const CANCEL: &str = "cancel";
+pub const CONTINUE: &str = "continue";
 
 /// Shows one dialog after the other. Otherwise the question of one session
 /// could appear while a password for another one is being typed.
@@ -18,16 +18,22 @@ pub struct Queue {
     window: glib::WeakRef<adw::ApplicationWindow>,
     showing: RefCell<Option<adw::AlertDialog>>,
     waiting: RefCell<VecDeque<adw::AlertDialog>>,
-    /// Called when no dialog is left.
-    empty: Box<dyn Fn()>,
+    /// What had the keyboard before.
+    focus: RefCell<Option<gtk::Widget>>,
+    /// Called when no dialog is left, with what had the keyboard before.
+    empty: Box<dyn Fn(Option<gtk::Widget>)>,
 }
 
 impl Queue {
-    pub fn new(window: &adw::ApplicationWindow, empty: impl Fn() + 'static) -> Rc<Self> {
+    pub fn new(
+        window: &adw::ApplicationWindow,
+        empty: impl Fn(Option<gtk::Widget>) + 'static,
+    ) -> Rc<Self> {
         Rc::new(Self {
             window: window.downgrade(),
             showing: RefCell::default(),
             waiting: RefCell::default(),
+            focus: RefCell::default(),
             empty: Box::new(empty),
         })
     }
@@ -45,6 +51,10 @@ impl Queue {
             return;
         };
         self.showing.replace(Some(dialog.clone()));
+        if self.focus.borrow().is_none() {
+            self.focus
+                .replace(gtk::prelude::GtkWindowExt::focus(&window));
+        }
         let queue = Rc::downgrade(self);
         dialog.connect_closed(move |_| {
             let Some(queue) = queue.upgrade() else { return };
@@ -52,7 +62,7 @@ impl Queue {
             let next = queue.waiting.borrow_mut().pop_front();
             match next {
                 Some(next) => queue.show(next),
-                None => (queue.empty)(),
+                None => (queue.empty)(queue.focus.take()),
             }
         });
         dialog.present(Some(&window));
@@ -91,6 +101,48 @@ pub fn close_sessions(names: &[String], answered: impl FnOnce(bool) + 'static) -
     dialog.set_default_response(Some(CONTINUE));
     dialog.set_close_response(CANCEL);
     answer(&dialog, move |response| answered(response == CONTINUE));
+    dialog
+}
+
+/// Asks before folders are deleted that are not empty.
+pub fn delete(heading: &str, body: &str, confirmed: impl FnOnce() + 'static) -> adw::AlertDialog {
+    let dialog = confirm(heading, body, "Delete", confirmed);
+    dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Destructive);
+    dialog
+}
+
+/// Asks before many sessions are opened.
+pub fn open_many(count: usize, confirmed: impl FnOnce() + 'static) -> adw::AlertDialog {
+    let heading = format!("Open {count} sessions?");
+    let body = "Each one opens in its own tab and connects when you first look at it.";
+    confirm(&heading, body, "Open", confirmed)
+}
+
+/// Says that a change was taken back. `reload` reads the file again.
+pub fn not_saved(error: &str, reload: impl FnOnce() + 'static) -> adw::AlertDialog {
+    let body = format!(
+        "{error}\n\nYour last change was taken back. You can load the file again to continue with \
+         what it contains now."
+    );
+    confirm("The change was not saved", &body, "Load again", reload)
+}
+
+fn confirm(
+    heading: &str,
+    body: &str,
+    button: &str,
+    confirmed: impl FnOnce() + 'static,
+) -> adw::AlertDialog {
+    let dialog = adw::AlertDialog::new(Some(heading), Some(body));
+    dialog.add_responses(&[(CANCEL, "Cancel"), (CONTINUE, button)]);
+    dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some(CONTINUE));
+    dialog.set_close_response(CANCEL);
+    answer(&dialog, move |response| {
+        if response == CONTINUE {
+            confirmed();
+        }
+    });
     dialog
 }
 
@@ -146,6 +198,23 @@ pub fn for_prompt(prompt: Prompt) -> adw::AlertDialog {
                 let secret = take_text(&entry);
                 if response == CONTINUE {
                     reply.send(secret);
+                }
+            });
+            form.dialog
+        }
+        Prompt::Login {
+            address,
+            note,
+            reply,
+        } => {
+            let body = format!("Log in to {address}");
+            let form = Form::new("Login", &body, note.as_deref(), "Log in");
+            let user = form.add("User name", true);
+            let password = form.add("Password", false);
+            answer(&form.dialog, move |response| {
+                let secret = take_text(&password);
+                if response == CONTINUE {
+                    reply.send((user.text().trim().to_owned(), secret));
                 }
             });
             form.dialog
@@ -372,7 +441,7 @@ fn take_text(entry: &gtk::Editable) -> SecretString {
     secret
 }
 
-fn answer(dialog: &adw::AlertDialog, callback: impl FnOnce(&str) + 'static) {
+pub fn answer(dialog: &adw::AlertDialog, callback: impl FnOnce(&str) + 'static) {
     let callback = RefCell::new(Some(callback));
     dialog.connect_response(None, move |_, response| {
         if let Some(callback) = callback.take() {

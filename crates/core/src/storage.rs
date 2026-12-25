@@ -1,0 +1,644 @@
+//! The files in the config folder.
+//!
+//! A file that is damaged or from a newer version is never written. Neither
+//! is one that something else has changed since it was read.
+
+use std::collections::BTreeSet;
+use std::fs::{DirBuilder, File};
+use std::io::{self, Read};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::address::DEFAULT_PORT;
+use crate::files::write_atomically;
+use crate::settings::Settings;
+use crate::tree::{Id, Item, Kind, Tree};
+
+const VERSION: u32 = 1;
+const MAX_FILE_SIZE: u64 = 64 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum StorageError {
+    #[error("Your home folder was not found, so nothing can be saved.")]
+    NoHome,
+    #[error(
+        "{} was written by a newer version of Ropewalk (file version {version}). It was left as it is.",
+        path.display()
+    )]
+    Newer { path: PathBuf, version: u32 },
+    #[error("{} is damaged: {reason}. It was left as it is.", path.display())]
+    Damaged { path: PathBuf, reason: String },
+    #[error("{} could not be read: {reason}.", path.display())]
+    Unreadable { path: PathBuf, reason: String },
+    #[error("{} could not be saved: {reason}.", path.display())]
+    Unwritable { path: PathBuf, reason: String },
+    #[error("{} was changed by another program, perhaps a second Ropewalk.", path.display())]
+    ChangedOnDisk { path: PathBuf },
+    #[error("{} was not read yet, so it is not overwritten.", path.display())]
+    NotLoaded { path: PathBuf },
+}
+
+/// `$XDG_CONFIG_HOME/ropewalk`
+pub fn config_folder() -> Option<PathBuf> {
+    let set = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    // The standard says to ignore relative paths.
+    let base = set
+        .filter(|path| path.is_absolute())
+        .or_else(|| Some(std::env::home_dir()?.join(".config")))?;
+    Some(base.join("ropewalk"))
+}
+
+// Files with a version
+
+#[derive(Deserialize)]
+struct Header {
+    version: u32,
+}
+
+/// `None` if there is no file.
+fn read(path: &Path) -> Result<Option<Vec<u8>>, StorageError> {
+    let unreadable = |reason| StorageError::Unreadable {
+        path: path.to_owned(),
+        reason,
+    };
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(unreadable(plain_reason(&e))),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_SIZE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| unreadable(plain_reason(&e)))?;
+    if bytes.len() as u64 > MAX_FILE_SIZE {
+        return Err(unreadable("it is too large".into()));
+    }
+    Ok(Some(bytes))
+}
+
+fn parse<T: DeserializeOwned>(path: &Path, bytes: &[u8]) -> Result<T, StorageError> {
+    let damaged = |reason| StorageError::Damaged {
+        path: path.to_owned(),
+        reason,
+    };
+    let text = std::str::from_utf8(bytes).map_err(|_| damaged("it is not text".into()))?;
+    let explain = |error: toml::de::Error| {
+        // Only the position and the kind of problem, not the line itself.
+        let line = error
+            .span()
+            .and_then(|span| text.get(..span.start))
+            .map(|before| format!("line {}: ", before.matches('\n').count() + 1))
+            .unwrap_or_default();
+        damaged(format!("{line}{}", error.message().replace('\n', " ")))
+    };
+    // First on its own: a newer file may have fields that we do not know.
+    let header: Header = toml::from_str(text).map_err(explain)?;
+    if header.version > VERSION {
+        return Err(StorageError::Newer {
+            path: path.to_owned(),
+            version: header.version,
+        });
+    }
+    if header.version == 0 {
+        return Err(damaged("version 0 does not exist".into()));
+    }
+    toml::from_str(text).map_err(explain)
+}
+
+/// Writes a file and keeps the previous content as `.bak`. `check` sees the
+/// current content and can refuse. Other instances of Ropewalk wait meanwhile.
+fn replace(
+    path: &Path,
+    new: &[u8],
+    check: impl FnOnce(Option<&[u8]>) -> Result<(), StorageError>,
+) -> Result<(), StorageError> {
+    let unwritable = |error: io::Error| StorageError::Unwritable {
+        path: path.to_owned(),
+        reason: plain_reason(&error),
+    };
+    let folder = path
+        .parent()
+        .ok_or_else(|| unwritable(io::ErrorKind::InvalidInput.into()))?;
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)
+        .map_err(unwritable)?;
+    // Ends when `lock` is dropped.
+    let lock = File::open(folder).map_err(unwritable)?;
+    lock.lock().map_err(unwritable)?;
+    let old = read(path)?;
+    check(old.as_deref())?;
+    if let Some(old) = old {
+        if old == new {
+            return Ok(());
+        }
+        let mut backup = path.as_os_str().to_owned();
+        backup.push(".bak");
+        write_atomically(Path::new(&backup), &old).map_err(unwritable)?;
+    }
+    write_atomically(path, new).map_err(unwritable)
+}
+
+fn plain_reason(error: &io::Error) -> String {
+    let text = error.to_string();
+    text.split(" (os error")
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn write_text<T: Serialize>(path: &Path, content: &T) -> Result<Vec<u8>, StorageError> {
+    toml::to_string(content)
+        .map(String::into_bytes)
+        .map_err(|error| StorageError::Unwritable {
+            path: path.to_owned(),
+            reason: error.to_string(),
+        })
+}
+
+// connections.toml
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TreeContent {
+    version: u32,
+    #[serde(default, rename = "folder", skip_serializing_if = "Vec::is_empty")]
+    folders: Vec<FolderEntry>,
+    #[serde(default, rename = "connection", skip_serializing_if = "Vec::is_empty")]
+    connections: Vec<ConnectionEntry>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FolderEntry {
+    id: Id,
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent: Option<Id>,
+    position: u32,
+    #[serde(default, skip_serializing_if = "Settings::is_empty")]
+    settings: Settings,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConnectionEntry {
+    id: Id,
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent: Option<Id>,
+    position: u32,
+    host: String,
+    #[serde(default = "default_port")]
+    port: u16,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    notes: String,
+    #[serde(default, skip_serializing_if = "Settings::is_empty")]
+    settings: Settings,
+}
+
+fn default_port() -> u16 {
+    DEFAULT_PORT
+}
+
+impl TreeContent {
+    fn new(tree: &Tree) -> Self {
+        let mut content = Self {
+            version: VERSION,
+            folders: Vec::new(),
+            connections: Vec::new(),
+        };
+        let mut positions = std::collections::HashMap::new();
+        for (id, _) in tree.walk(None) {
+            let Some(item) = tree.get(id).cloned() else {
+                continue;
+            };
+            let next = positions.entry(item.parent).or_insert(0);
+            let position = *next;
+            *next += 1;
+            let Item {
+                name,
+                parent,
+                settings,
+                kind,
+            } = item;
+            match kind {
+                Kind::Folder => content.folders.push(FolderEntry {
+                    id,
+                    name,
+                    parent,
+                    position,
+                    settings,
+                }),
+                Kind::Connection { host, port, notes } => {
+                    content.connections.push(ConnectionEntry {
+                        id,
+                        name,
+                        parent,
+                        position,
+                        host,
+                        port,
+                        notes,
+                        settings,
+                    });
+                }
+            }
+        }
+        content
+    }
+
+    fn into_tree(self) -> Result<Tree, crate::tree::TreeError> {
+        let folders = self.folders.into_iter().map(|f| {
+            let item = Item {
+                name: f.name,
+                parent: f.parent,
+                settings: f.settings,
+                kind: Kind::Folder,
+            };
+            (f.position, f.id, item)
+        });
+        let connections = self.connections.into_iter().map(|c| {
+            let item = Item {
+                name: c.name,
+                parent: c.parent,
+                settings: c.settings,
+                kind: Kind::Connection {
+                    host: c.host,
+                    port: c.port,
+                    notes: c.notes,
+                },
+            };
+            (c.position, c.id, item)
+        });
+        let mut all: Vec<_> = folders.chain(connections).collect();
+        all.sort_by_key(|(position, ..)| *position);
+        Tree::from_items(all.into_iter().map(|(_, id, item)| (id, item)))
+    }
+}
+
+/// What the file contained when we last read or wrote it.
+#[derive(Default)]
+enum Known {
+    /// Not read, or not readable. Then it must not be written either.
+    #[default]
+    Nothing,
+    NoFile,
+    Content(Vec<u8>),
+}
+
+struct TreeFile {
+    path: PathBuf,
+    known: Known,
+}
+
+impl TreeFile {
+    fn load(&mut self) -> Result<Tree, StorageError> {
+        self.known = Known::Nothing;
+        let Some(bytes) = read(&self.path)? else {
+            self.known = Known::NoFile;
+            return Ok(Tree::default());
+        };
+        let content: TreeContent = parse(&self.path, &bytes)?;
+        let tree = content.into_tree().map_err(|error| StorageError::Damaged {
+            path: self.path.clone(),
+            reason: error.to_string().trim_end_matches('.').to_owned(),
+        })?;
+        self.known = Known::Content(bytes);
+        Ok(tree)
+    }
+
+    fn save(&mut self, tree: &Tree) -> Result<(), StorageError> {
+        let path = &self.path;
+        let new = write_text(path, &TreeContent::new(tree))?;
+        replace(path, &new, |current| match (&self.known, current) {
+            (Known::Nothing, _) => Err(StorageError::NotLoaded { path: path.clone() }),
+            (Known::NoFile, None) => Ok(()),
+            (Known::Content(known), Some(current)) if known == current => Ok(()),
+            _ => Err(StorageError::ChangedOnDisk { path: path.clone() }),
+        })?;
+        self.known = Known::Content(new);
+        Ok(())
+    }
+}
+
+// settings.toml
+
+/// How the window looked last time.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree_width: Option<u32>,
+    #[serde(default)]
+    pub local_closed: bool,
+    #[serde(default)]
+    pub open_folders: BTreeSet<Id>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingsContent {
+    version: u32,
+    #[serde(default)]
+    window: WindowState,
+}
+
+fn load_settings(path: &Path) -> Result<WindowState, StorageError> {
+    match read(path)? {
+        Some(bytes) => parse::<SettingsContent>(path, &bytes).map(|content| content.window),
+        None => Ok(WindowState::default()),
+    }
+}
+
+/// With several instances, the last one wins: this is only about the looks.
+fn save_settings(path: &Path, window: &WindowState) -> Result<(), StorageError> {
+    let content = SettingsContent {
+        version: VERSION,
+        window: window.clone(),
+    };
+    replace(path, &write_text(path, &content)?, |current| {
+        let Some(current) = current else {
+            return Ok(());
+        };
+        parse::<SettingsContent>(path, current).map(|_| ())
+    })
+}
+
+// Access from the window
+
+/// Reads and writes on the runtime, never on the thread that calls it.
+#[derive(Clone)]
+pub struct Storage {
+    runtime: tokio::runtime::Handle,
+    files: Option<Arc<Files>>,
+}
+
+struct Files {
+    tree: Mutex<TreeFile>,
+    settings: PathBuf,
+}
+
+impl Storage {
+    /// Without a folder, every use returns an error.
+    pub fn new(runtime: tokio::runtime::Handle, folder: Option<PathBuf>) -> Self {
+        let files = folder.map(|folder| {
+            Arc::new(Files {
+                tree: Mutex::new(TreeFile {
+                    path: folder.join("connections.toml"),
+                    known: Known::Nothing,
+                }),
+                settings: folder.join("settings.toml"),
+            })
+        });
+        Self { runtime, files }
+    }
+
+    async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Files) -> Result<T, StorageError> + Send + 'static,
+    ) -> Result<T, StorageError> {
+        let files = self.files.clone().ok_or(StorageError::NoHome)?;
+        let path = files.settings.with_file_name("");
+        self.runtime
+            .spawn_blocking(move || work(&files))
+            .await
+            .unwrap_or_else(|_| {
+                Err(StorageError::Unwritable {
+                    path,
+                    reason: "Ropewalk is closing".into(),
+                })
+            })
+    }
+
+    pub async fn load_tree(&self) -> Result<Tree, StorageError> {
+        self.run(|files| {
+            let mut file = files.tree.lock().unwrap_or_else(PoisonError::into_inner);
+            file.load()
+        })
+        .await
+    }
+
+    pub async fn save_tree(&self, tree: Arc<Tree>) -> Result<(), StorageError> {
+        self.run(move |files| {
+            let mut file = files.tree.lock().unwrap_or_else(PoisonError::into_inner);
+            file.save(&tree)
+        })
+        .await
+    }
+
+    pub async fn load_window(&self) -> Result<WindowState, StorageError> {
+        self.run(|files| load_settings(&files.settings)).await
+    }
+
+    pub async fn save_window(&self, state: WindowState) -> Result<(), StorageError> {
+        self.run(move |files| save_settings(&files.settings, &state))
+            .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+    use crate::settings::{Logging, Login};
+    use crate::tree::tests::{connection, folder, sample};
+
+    struct Fixture {
+        folder: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            Self {
+                folder: tempfile::tempdir().unwrap(),
+            }
+        }
+
+        fn path(&self) -> PathBuf {
+            self.folder.path().join("ropewalk/connections.toml")
+        }
+
+        fn file(&self) -> TreeFile {
+            TreeFile {
+                path: self.path(),
+                known: Known::Nothing,
+            }
+        }
+
+        fn write(&self, content: &str) {
+            fs::create_dir_all(self.path().parent().unwrap()).unwrap();
+            fs::write(self.path(), content).unwrap();
+        }
+    }
+
+    fn full_tree() -> Tree {
+        let (mut tree, ids) = sample();
+        let mut item = tree.get(ids["b"]).unwrap().clone();
+        item.name = "Zürich \"DC\" = [1]".into();
+        item.settings.logging = Some(Logging::Off);
+        item.settings.login = Some(Login::Ask {
+            user: Some("deploy".into()),
+        });
+        tree.edit(ids["b"], item).unwrap();
+        let mut item = connection("v6", None);
+        item.settings.login = Some(Login::Ask { user: None });
+        item.kind = Kind::Connection {
+            host: "2001:db8::1".into(),
+            port: 2222,
+            notes: "First line\n'''\"\"\"\\ second".into(),
+        };
+        tree.add(item).unwrap();
+        // A folder between connections, so that the order needs positions.
+        tree.add(folder("last", None)).unwrap();
+        tree
+    }
+
+    #[test]
+    fn everything_survives_a_restart() {
+        let fixture = Fixture::new();
+        let mut file = fixture.file();
+        assert_eq!(file.load(), Ok(Tree::default()));
+        let tree = full_tree();
+        file.save(&tree).unwrap();
+        assert_eq!(fixture.file().load(), Ok(tree));
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&fixture.path()), 0o600);
+        assert_eq!(mode(fixture.path().parent().unwrap()), 0o700);
+    }
+
+    #[test]
+    fn keeps_the_previous_version() {
+        let fixture = Fixture::new();
+        let mut file = fixture.file();
+        file.load().unwrap();
+        let backup = fixture.path().with_extension("toml.bak");
+        file.save(&full_tree()).unwrap();
+        assert!(!backup.exists());
+        let first = fs::read(fixture.path()).unwrap();
+        file.save(&Tree::default()).unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), first);
+        // Saving the same again does not lose it.
+        file.save(&Tree::default()).unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), first);
+        assert_eq!(fs::read_dir(backup.parent().unwrap()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn damaged_files_are_reported_and_kept() {
+        let id = "id = \"8c7ce1a5-6c0e-4d6b-9d0e-3b7f8f4a0001\"\n";
+        let other = "\"8c7ce1a5-6c0e-4d6b-9d0e-3b7f8f4a0002\"";
+        let entry = format!("version = 1\n[[connection]]\n{id}name = \"a\"\nposition = 0\n");
+        for content in [
+            String::new(),
+            "version = 1\n[[connection]\n".into(),
+            "version = 0\n".into(),
+            "version = 1\nunknown = 2\n".into(),
+            entry.clone(),
+            format!("{entry}host = \"a b\"\n"),
+            format!("{entry}host = \"h\"\nport = 0\n"),
+            format!("{entry}host = \"h\"\nparent = {other}\n"),
+            format!("{entry}host = \"h\"\n[[folder]]\n{id}name = \"a\"\nposition = 1\n"),
+            format!("{entry}host = \"h\"\n[connection.settings]\nlogging = \"loud\"\n"),
+        ] {
+            let fixture = Fixture::new();
+            fixture.write(&content);
+            let mut file = fixture.file();
+            let error = file.load().unwrap_err();
+            assert!(
+                matches!(error, StorageError::Damaged { .. }),
+                "{content}: {error}"
+            );
+            assert!(file.save(&full_tree()).is_err());
+            assert_eq!(fs::read_to_string(fixture.path()).unwrap(), content);
+            assert_eq!(
+                fs::read_dir(fixture.path().parent().unwrap())
+                    .unwrap()
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn says_which_line_is_damaged() {
+        let fixture = Fixture::new();
+        fixture.write("version = 1\n\n[[folder]\n");
+        let text = fixture.file().load().unwrap_err().to_string();
+        assert!(text.contains("line 3"), "{text}");
+    }
+
+    #[test]
+    fn newer_files_are_reported_and_kept() {
+        let fixture = Fixture::new();
+        let content = "version = 2\nsomething = \"new\"\n";
+        fixture.write(content);
+        let mut file = fixture.file();
+        assert!(matches!(
+            file.load(),
+            Err(StorageError::Newer { version: 2, .. })
+        ));
+        assert!(matches!(
+            file.save(&full_tree()),
+            Err(StorageError::NotLoaded { .. })
+        ));
+        assert_eq!(fs::read_to_string(fixture.path()).unwrap(), content);
+    }
+
+    #[test]
+    fn changes_by_a_second_instance_are_not_overwritten() {
+        let (fixture, tree) = (Fixture::new(), full_tree());
+        let (mut first, mut second) = (fixture.file(), fixture.file());
+        first.load().unwrap();
+        second.load().unwrap();
+        first.save(&tree).unwrap();
+        let refused = second.save(&Tree::default());
+        assert!(matches!(refused, Err(StorageError::ChangedOnDisk { .. })));
+        assert_eq!(second.load(), Ok(tree.clone()));
+        second.save(&Tree::default()).unwrap();
+        fs::remove_file(fixture.path()).unwrap();
+        assert!(second.save(&tree).is_err());
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_file_alone() {
+        let (fixture, tree) = (Fixture::new(), full_tree());
+        let mut file = fixture.file();
+        file.load().unwrap();
+        file.save(&tree).unwrap();
+        let folder = fixture.path().parent().unwrap().to_owned();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+        let result = file.save(&Tree::default());
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(matches!(result, Err(StorageError::Unwritable { .. })));
+        assert_eq!(fixture.file().load(), Ok(tree.clone()));
+        // And works again afterwards.
+        file.save(&Tree::default()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn window_state_round_trip() {
+        let fixture = Fixture::new();
+        let folder = fixture.folder.path().join("ropewalk");
+        let storage = Storage::new(tokio::runtime::Handle::current(), Some(folder.clone()));
+        assert_eq!(storage.load_window().await, Ok(WindowState::default()));
+        let state = WindowState {
+            tree_width: Some(400),
+            local_closed: true,
+            open_folders: [Id::new_v4(), Id::new_v4()].into(),
+        };
+        storage.save_window(state.clone()).await.unwrap();
+        assert_eq!(storage.load_window().await, Ok(state.clone()));
+        fs::write(folder.join("settings.toml"), "version = 9\n").unwrap();
+        assert!(storage.save_window(state).await.is_err());
+        let none = Storage::new(tokio::runtime::Handle::current(), None);
+        assert_eq!(none.load_tree().await, Err(StorageError::NoHome));
+    }
+}

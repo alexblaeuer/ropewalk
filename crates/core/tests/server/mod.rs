@@ -1,8 +1,8 @@
 //! A small SSH server for tests. Its "shell" repeats what it gets and knows a
 //! few commands: `exit`, `drop` and `flood <bytes>`.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
@@ -23,6 +23,7 @@ pub fn flood_byte(position: usize) -> u8 {
 pub struct Setup {
     pub password: Option<&'static str>,
     pub key: Option<PublicKey>,
+    /// Password and code. With an empty code, only the password is asked for.
     pub questions: Option<(&'static str, &'static str)>,
 }
 
@@ -62,6 +63,8 @@ pub struct TestServer {
     /// Login attempts other than "none".
     pub logins: Arc<AtomicUsize>,
     pub open: Arc<AtomicUsize>,
+    /// Who tried to log in last with a password.
+    pub user: Arc<Mutex<String>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -83,9 +86,11 @@ impl TestServer {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (logins, open): (Arc<AtomicUsize>, Arc<AtomicUsize>) = Default::default();
+        let user = Arc::<Mutex<String>>::default();
         let shell = Shell {
             setup,
             logins: logins.clone(),
+            user: user.clone(),
             line: Vec::new(),
         };
         let counter = open.clone();
@@ -106,6 +111,7 @@ impl TestServer {
             host_key: public,
             logins,
             open,
+            user,
             task,
         }
     }
@@ -115,6 +121,7 @@ impl TestServer {
 struct Shell {
     setup: Setup,
     logins: Arc<AtomicUsize>,
+    user: Arc<Mutex<String>>,
     line: Vec<u8>,
 }
 
@@ -136,7 +143,8 @@ impl Shell {
 impl server::Handler for Shell {
     type Error = russh::Error;
 
-    async fn auth_password(&mut self, _user: &str, password: &str) -> Result<Auth, Self::Error> {
+    async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
+        user.clone_into(&mut self.user.lock().unwrap());
         self.logins.fetch_add(1, Ordering::SeqCst);
         self.accept_if(self.setup.password == Some(password))
     }
@@ -160,19 +168,23 @@ impl server::Handler for Shell {
         let Some((password, code)) = self.setup.questions else {
             return Ok(Auth::reject());
         };
+        let expected = if code.is_empty() { 1 } else { 2 };
         let Some(response) = response else {
             return Ok(Auth::Partial {
                 name: "Two steps".into(),
                 instructions: "".into(),
-                prompts: vec![("Password: ".into(), false), ("Code: ".into(), true)].into(),
+                prompts: [("Password: ".into(), false), ("Code: ".into(), true)]
+                    .into_iter()
+                    .take(expected)
+                    .collect(),
             });
         };
         self.logins.fetch_add(1, Ordering::SeqCst);
         let answers: Vec<_> = response.collect();
         self.accept_if(
-            answers.len() == 2
+            answers.len() == expected
                 && answers[0] == password.as_bytes()
-                && answers[1] == code.as_bytes(),
+                && answers.get(1).is_none_or(|a| *a == code.as_bytes()),
         )
     }
 

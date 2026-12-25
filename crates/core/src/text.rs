@@ -8,6 +8,11 @@ pub(crate) fn clean(text: &str, max_chars: usize) -> String {
         .collect()
 }
 
+/// Whether a text is a single line without control characters.
+pub(crate) fn is_plain(text: &str) -> bool {
+    !text.chars().any(|c| c.is_control() || is_bidi_control(c))
+}
+
 /// Characters that reorder text and could make a prompt read differently.
 fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')

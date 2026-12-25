@@ -80,13 +80,17 @@ Every file has a `version` number. If the version is newer than the app knows, r
 
 | Setting | Values | If set nowhere |
 |---|---|---|
-| Login | a vault credential; SSH agent with user name and optional key fingerprint; ask at each connect | ask |
+| Login | a vault credential; SSH agent with user name and optional key fingerprint; ask at each connect, with an optional user name | ask, without a user name |
 | Logging | off, plain, raw | off |
 | Jump host | none, or a local connection | none |
 | Commands after login | none, or a list of lines | none |
 | Label | none, or text and colour | none |
 | Terminal colours | name of a colour scheme | the scheme from the settings |
 | Highlight set | none, or a set | none |
+
+With "ask" and a user name, only the password is asked for. Without one, the dialog asks for both.
+
+If `connections.toml` was changed by something else since it was read (for example a second Ropewalk), it is not overwritten: the change is taken back, and the message offers to load the file again.
 
 **Credential** (in the vault): id, name, user name, and either a password or a key file path with an optional passphrase. The private key itself stays in its file.
 

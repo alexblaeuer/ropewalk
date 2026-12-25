@@ -11,9 +11,12 @@ use ropewalk_core::Target;
 use ropewalk_core::known_hosts::KnownHosts;
 use ropewalk_core::layout::{Axis, PaneId, Side};
 use ropewalk_core::session::{End, Event, Options, Session, Sessions, TerminalSize};
+use ropewalk_core::tree::Id;
 use vte4::prelude::*;
 
+use crate::library::Library;
 use crate::term_view::TermView;
+use crate::tree_view::DraggedItems;
 use crate::{dialogs, icons};
 
 /// After this much output the window gets time to draw and react.
@@ -64,6 +67,20 @@ pub enum Request {
     GoTo(Side),
     /// Another pane was dropped on this one.
     Drop(PaneId, Side),
+    /// Connections from the tree were dropped on this pane.
+    Open(Vec<Id>, Side),
+}
+
+/// What a pane connects to.
+#[derive(Debug, Clone)]
+pub enum Source {
+    /// Given on the command line.
+    Address {
+        target: Target,
+        key_file: Option<PathBuf>,
+    },
+    /// A connection in the tree, with its settings at the time of connecting.
+    Saved(Id),
 }
 
 /// What is dragged: a pane of this window. A type of its own, so that nothing
@@ -84,8 +101,12 @@ pub struct Pane {
     message: gtk::Label,
     /// Covers the half that a dropped pane would get.
     drop_mark: gtk::Box,
-    pub target: Target,
-    pub key_file: Option<PathBuf>,
+    name_label: gtk::Label,
+    pub source: Source,
+    /// Name and address as used last. For a saved connection that has been
+    /// deleted, they stay.
+    current: RefCell<(String, Target)>,
+    library: Rc<Library>,
     sessions: Sessions,
     session: RefCell<Option<Session>>,
     state: Cell<State>,
@@ -99,17 +120,21 @@ pub struct Pane {
 }
 
 impl Pane {
-    /// The session starts once the terminal knows its size.
+    /// The session starts once the terminal knows its size. `None` if the
+    /// connection does not exist.
     pub fn new(
         id: PaneId,
         sessions: &Sessions,
         dialogs: &Rc<dialogs::Queue>,
-        target: Target,
-        key_file: Option<PathBuf>,
+        library: &Rc<Library>,
+        source: Source,
         callback: impl Fn(&Rc<Self>, Request) + 'static,
-    ) -> Rc<Self> {
-        let name = gtk::Label::builder()
-            .label(target.to_string())
+    ) -> Option<Rc<Self>> {
+        let current = match &source {
+            Source::Address { target, .. } => (target.to_string(), target.clone()),
+            Source::Saved(id) => library.resolve(*id)?,
+        };
+        let name_label = gtk::Label::builder()
             .ellipsize(gtk::pango::EllipsizeMode::Middle)
             .css_classes(["name"])
             .build();
@@ -123,7 +148,7 @@ impl Pane {
             .spacing(8)
             .css_classes(["pane-header"])
             .build();
-        header.append(&name);
+        header.append(&name_label);
         header.append(&state_label);
 
         let view = TermView::new();
@@ -162,8 +187,10 @@ impl Pane {
             state_label,
             message,
             drop_mark,
-            target,
-            key_file,
+            name_label,
+            source,
+            current: RefCell::new(current),
+            library: library.clone(),
             sessions: sessions.clone(),
             session: RefCell::default(),
             state: Cell::new(State::New),
@@ -181,8 +208,27 @@ impl Pane {
         pane.connect_focus();
         pane.connect_drag();
         pane.connect_drop();
+        pane.show_name();
         pane.show_state();
-        pane
+        Some(pane)
+    }
+
+    pub fn name(&self) -> String {
+        self.current.borrow().0.clone()
+    }
+
+    fn show_name(&self) {
+        let (name, target) = &*self.current.borrow();
+        self.name_label.set_label(name);
+        self.name_label.set_tooltip_text(Some(&target.to_string()));
+    }
+
+    /// The connection in the tree, if this session belongs to one.
+    pub fn saved(&self) -> Option<Id> {
+        match self.source {
+            Source::Saved(id) => Some(id),
+            Source::Address { .. } => None,
+        }
     }
 
     pub fn focus(&self) {
@@ -291,13 +337,21 @@ impl Pane {
         self.header.add_controller(source);
     }
 
-    /// Another pane can be dropped here. The nearest side decides where.
+    /// Another pane or a connection can be dropped here. The nearest side decides where.
     fn connect_drop(self: &Rc<Self>) {
-        let target = gtk::DropTarget::new(DraggedPane::static_type(), gdk::DragAction::MOVE);
+        let target = gtk::DropTarget::new(glib::Type::INVALID, gdk::DragAction::MOVE);
+        target.set_types(&[DraggedPane::static_type(), DraggedItems::static_type()]);
+        // To know early what is being dragged.
+        target.set_preload(true);
         target.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
-        let over = move |_: &gtk::DropTarget, x: f64, y: f64| {
-            let Some(pane) = weak.upgrade().filter(|pane| !pane.dragged.get()) else {
+        let over = move |target: &gtk::DropTarget, x: f64, y: f64| {
+            let useful = target
+                .value()
+                .and_then(|value| value.get::<DraggedItems>().ok())
+                .is_none_or(|items| !items.connections.is_empty());
+            let pane = weak.upgrade();
+            let Some(pane) = pane.filter(|pane| useful && !pane.dragged.get()) else {
                 return gdk::DragAction::empty();
             };
             pane.mark_drop(Some(pane.side_at(x, y)));
@@ -317,6 +371,13 @@ impl Pane {
                 return false;
             };
             pane.mark_drop(None);
+            if let Ok(items) = value.get::<DraggedItems>() {
+                if items.connections.is_empty() {
+                    return false;
+                }
+                pane.request(Request::Open(items.connections, pane.side_at(x, y)));
+                return true;
+            }
             match value.get::<DraggedPane>() {
                 Ok(DraggedPane(id)) if id != pane.id => {
                     pane.request(Request::Drop(id, pane.side_at(x, y)));
@@ -377,6 +438,11 @@ impl Pane {
 
     fn start(self: &Rc<Self>, size: TerminalSize) {
         // Set before anything else, so that Enter cannot start a second one.
+        // The settings may have changed since the last time.
+        if let Some(current) = self.saved().and_then(|id| self.library.resolve(id)) {
+            self.current.replace(current);
+            self.show_name();
+        }
         self.set_state(State::Connecting);
         let Some(path) = KnownHosts::default_path() else {
             self.set_state(State::Disconnected);
@@ -386,8 +452,11 @@ impl Pane {
             );
             return;
         };
-        let mut options = Options::new(self.target.clone(), KnownHosts::new(path), size);
-        options.key_file.clone_from(&self.key_file);
+        let target = self.current.borrow().1.clone();
+        let mut options = Options::new(target, KnownHosts::new(path), size);
+        if let Source::Address { key_file, .. } = &self.source {
+            options.key_file.clone_from(key_file);
+        }
         let (session, events) = Session::start(&self.sessions, options);
         self.session.replace(Some(session));
         glib::spawn_future_local(follow(Rc::downgrade(self), events));
@@ -399,7 +468,7 @@ impl Pane {
             Event::WaitingForUser => self.set_state(State::Waiting),
             Event::Connected => {
                 self.set_state(State::Connected);
-                self.request(Request::Message(format!("{}: connected.", self.target)));
+                self.request(Request::Message(format!("{}: connected.", self.name())));
             }
             Event::Output(bytes) => self.view.vte().feed(&bytes),
             Event::Prompt(prompt) => self.show_dialog(dialogs::for_prompt(prompt)),
@@ -455,7 +524,7 @@ impl Pane {
             self.message.remove_css_class("problem");
         }
         self.message.set_visible(true);
-        self.request(Request::Message(format!("{}: {text}", self.target)));
+        self.request(Request::Message(format!("{}: {text}", self.name())));
     }
 
     fn show_dialog(self: &Rc<Self>, dialog: adw::AlertDialog) {

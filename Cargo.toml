@@ -18,12 +18,15 @@ gtk = { package = "gtk4", version = "0.11.5", features = ["v4_12"] }
 hmac = "0.13"
 russh = "0.67.1"
 secrecy = "0.10"
+serde = { version = "1", features = ["derive"] }
 sha1 = "0.11"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1.55", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+toml = "1.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "registry", "std", "tracing-log"] }
+uuid = { version = "1", features = ["serde", "v4"] }
 vte4 = { version = "0.10.0", features = ["v0_76"] }
 zeroize = "1.9"
 

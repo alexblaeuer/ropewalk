@@ -3,9 +3,9 @@
 //! Own implementation because the helper in russh skips `@revoked` lines and
 //! wildcards, and does not report hosts known with another key type only.
 
-use std::fs::{self, File, OpenOptions, Permissions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use data_encoding::BASE64;
@@ -15,6 +15,7 @@ use sha1::Sha1;
 use thiserror::Error;
 
 use crate::address::DEFAULT_PORT;
+use crate::files::write_atomically;
 
 /// Upper limit for the file size, so a broken file cannot use up the memory.
 const MAX_FILE_SIZE: u64 = 32 * 1024 * 1024;
@@ -410,34 +411,11 @@ fn matches_wildcard(pattern: &str, name: &str) -> bool {
     pattern[p..].iter().all(|c| *c == b'*')
 }
 
-/// Temporary file in the same folder, `fsync`, rename.
-fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    // Follow a symbolic link, so that it is not replaced by a plain file.
-    let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let mode = fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o777);
-    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let temporary = folder.join(format!(".known_hosts.ropewalk-{}", std::process::id()));
-    let result = (|| {
-        let _ = fs::remove_file(&temporary);
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)?;
-        file.write_all(bytes)?;
-        file.set_permissions(Permissions::from_mode(mode))?;
-        file.sync_all()?;
-        fs::rename(&temporary, path)?;
-        File::open(folder)?.sync_all()
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     // Throwaway public keys.

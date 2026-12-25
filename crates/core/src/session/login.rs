@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 use super::client::Client;
 use super::error::plain_reason;
 use super::{Context, LOGIN_REPLY_TIMEOUT, Options, Prompt, Question, SecretKind, SessionError};
+use crate::address::{AddressError, Target, check_user};
 use crate::text::clean;
 
 const ATTEMPTS: u32 = 3;
@@ -131,6 +132,8 @@ struct Login<'a> {
     handle: &'a mut Handle<Client>,
     user: &'a str,
     target: String,
+    /// Typed together with the user name. Used once.
+    given: Option<SecretString>,
     context: &'a Context,
 }
 
@@ -140,13 +143,49 @@ pub(super) async fn login(
     key: Option<KeyFile>,
     context: &Context,
 ) -> Result<(), SessionError> {
+    let mut target = options.target.clone();
+    let mut given = None;
+    let user = match target.user.clone() {
+        Some(user) => user,
+        None => {
+            let (user, password) = ask_user(&target, context).await?;
+            given = Some(password);
+            target.user = Some(user.clone());
+            user
+        }
+    };
     let mut login = Login {
         handle,
-        user: &options.target.user,
-        target: options.target.to_string(),
+        user: &user,
+        target: target.to_string(),
+        given,
         context,
     };
     login.run(key).await
+}
+
+/// The password is asked for at once as well, to save a second dialog.
+async fn ask_user(
+    target: &Target,
+    context: &Context,
+) -> Result<(String, SecretString), SessionError> {
+    let mut note = None;
+    loop {
+        let address = target.address();
+        let (user, password) = context
+            .ask(|reply| Prompt::Login {
+                address,
+                note: note.take(),
+                reply,
+            })
+            .await
+            .ok_or(SessionError::Cancelled)?;
+        match check_user(&user) {
+            Ok(()) => return Ok((user, password)),
+            Err(AddressError::MissingUser) => note = Some("Enter a user name.".to_owned()),
+            Err(error) => note = Some(error.to_string()),
+        }
+    }
 }
 
 impl Login<'_> {
@@ -236,14 +275,18 @@ impl Login<'_> {
     }
 
     async fn with_password(&mut self, note: Option<String>) -> Result<Outcome, SessionError> {
-        let kind = SecretKind::Password {
-            target: self.target.clone(),
+        let password = match self.given.take() {
+            Some(password) => password,
+            None => {
+                let kind = SecretKind::Password {
+                    target: self.target.clone(),
+                };
+                self.context
+                    .ask(|reply| Prompt::Secret { kind, note, reply })
+                    .await
+                    .ok_or(SessionError::Cancelled)?
+            }
         };
-        let password = self
-            .context
-            .ask(|reply| Prompt::Secret { kind, note, reply })
-            .await
-            .ok_or(SessionError::Cancelled)?;
         // russh takes an ordinary string. This copy cannot be wiped by us.
         let request = self
             .handle
@@ -281,6 +324,19 @@ impl Login<'_> {
                     prompts,
                 } => {
                     asked = true;
+                    if let [only] = prompts.as_slice()
+                        && !only.echo
+                        && only.prompt.to_lowercase().contains("password")
+                        && let Some(password) = self.given.take()
+                    {
+                        // Just the password, which was typed already.
+                        let answers = vec![password.expose_secret().to_owned()];
+                        let request = self
+                            .handle
+                            .authenticate_keyboard_interactive_respond(answers);
+                        response = reply(request).await?;
+                        continue;
+                    }
                     let questions = prompts
                         .into_iter()
                         .map(|p| Question {

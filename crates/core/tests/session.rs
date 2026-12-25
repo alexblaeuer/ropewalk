@@ -117,6 +117,12 @@ impl User {
                     reply.send(secret.into());
                 }
             }
+            Event::Prompt(Prompt::Login { note, reply, .. }) => {
+                self.notes.push(note);
+                if let (Some(user), Some(password)) = (self.next_secret(), self.next_secret()) {
+                    reply.send((user, password.into()));
+                }
+            }
             Event::Prompt(Prompt::Questions {
                 questions,
                 note,
@@ -668,4 +674,41 @@ async fn large_output_waits_for_a_slow_reader() {
             .enumerate()
             .all(|(i, b)| *b == server::flood_byte(i))
     );
+}
+
+#[tokio::test]
+async fn asks_for_a_missing_user_name_together_with_the_password() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    let mut options = fixture.options(server.port);
+    options.target.user = None;
+    // A bad name is asked for again before anything is sent.
+    let secrets = ["a b", "right", "", "right", "tester", "wrong", "right"];
+    let mut user = User::start(options, &secrets);
+    assert_eq!(user.connected().await, Ok(()));
+    assert_eq!(user.notes.len(), 4);
+    assert_eq!(user.notes[0], None);
+    assert!(user.notes[3].as_ref().unwrap().contains("Attempt 2"));
+    assert_eq!(server.logins.load(Ordering::SeqCst), 2);
+    assert_eq!(*server.user.lock().unwrap(), "tester");
+}
+
+#[tokio::test]
+async fn a_typed_password_answers_only_a_plain_password_question() {
+    let fixture = Fixture::new();
+    let start = async |questions, secrets: &[&'static str]| {
+        let setup = Setup {
+            questions: Some(questions),
+            ..Setup::default()
+        };
+        let server = TestServer::start(setup).await;
+        let mut options = fixture.options(server.port);
+        options.target.user = None;
+        let mut user = User::start(options, secrets);
+        assert_eq!(user.connected().await, Ok(()));
+        user.notes.len()
+    };
+    assert_eq!(start(("right", ""), &["tester", "right"]).await, 1);
+    let secrets = ["tester", "right", "right", "123"];
+    assert_eq!(start(("right", "123"), &secrets).await, 2);
 }

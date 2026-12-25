@@ -2,13 +2,19 @@
 
 mod args;
 mod dialogs;
+mod edit_dialog;
 mod icons;
+mod library;
 mod pane;
+mod side_split;
 mod split;
 mod status_bar;
 mod style;
 mod term_view;
+mod tree_panel;
+mod tree_view;
 mod window;
+mod words;
 mod workspace;
 
 use std::process::ExitCode;
@@ -16,6 +22,7 @@ use std::process::ExitCode;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use ropewalk_core::session::Sessions;
+use ropewalk_core::storage::{self, Storage};
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::prelude::*;
 
@@ -68,7 +75,8 @@ fn main() -> ExitCode {
         .build();
     app.connect_startup(|_| style::load());
     let sessions = Sessions::new(runtime.handle().clone());
-    app.connect_activate(move |app| window::open(app, &sessions, start.clone()));
+    let storage = Storage::new(runtime.handle().clone(), storage::config_folder());
+    app.connect_activate(move |app| window::open(app, &sessions, &storage, start.clone()));
     // The arguments were handled above.
     let code = app.run_with_args::<&str>(&[]);
     runtime.shutdown_background();
