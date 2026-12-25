@@ -2,15 +2,20 @@
 
 mod args;
 mod dialogs;
+mod icons;
 mod pane;
+mod split;
+mod status_bar;
 mod style;
 mod term_view;
 mod window;
+mod workspace;
 
 use std::process::ExitCode;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use ropewalk_core::session::Sessions;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::prelude::*;
 
@@ -62,8 +67,8 @@ fn main() -> ExitCode {
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
     app.connect_startup(|_| style::load());
-    let handle = runtime.handle().clone();
-    app.connect_activate(move |app| window::open(app, &handle, start.clone()));
+    let sessions = Sessions::new(runtime.handle().clone());
+    app.connect_activate(move |app| window::open(app, &sessions, start.clone()));
     // The arguments were handled above.
     let code = app.run_with_args::<&str>(&[]);
     runtime.shutdown_background();

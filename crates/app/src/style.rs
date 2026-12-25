@@ -93,8 +93,37 @@ headerbar {{ border-bottom: 1px solid {line}; }}
 .app-name {{ font-weight: bold; }}
 .secondary {{ color: {text_secondary}; }}
 .pane {{ background: {terminal}; color: {terminal_text}; }}
-.pane-header {{ min-height: 28px; padding: 0 12px; font-size: 0.87em; }}
+.pane-header {{ min-height: 28px; padding: 0 6px 0 12px; font-size: 0.87em; }}
+.pane-header .name {{ color: #A6B9BB; }}
+.pane-header.active .name {{ color: #F6F8F8; }}
 .pane-header .state {{ color: #A6B9BB; }}
+.pane-header button {{
+    min-width: 24px;
+    min-height: 22px;
+    padding: 0;
+    color: #A6B9BB;
+}}
+.pane-header button:hover {{ color: #F6F8F8; background: #24383D; }}
+.drop-mark {{ background: alpha(#74CBC3, 0.3); border: 2px solid #74CBC3; }}
+paned > separator.wide {{
+    min-width: {divider}px;
+    min-height: {divider}px;
+    background: #081012;
+    box-shadow: none;
+}}
+paned > separator.wide:hover {{ background: #35494D; }}
+paned:focus > separator.wide {{ background: #F0B429; }}
+tabbar .box {{ background: {window}; box-shadow: none; border-bottom: none; padding: 6px 4px 0 4px; }}
+tabbar tabbox {{ padding-bottom: 0; }}
+tabbar tab {{ border-radius: 6px 6px 0 0; margin-bottom: 0; }}
+tabbar tab:selected {{ background: {terminal}; color: #F6F8F8; }}
+menubar {{ background: none; box-shadow: none; }}
+.status-bar {{
+    background: {window};
+    border-top: 1px solid {line};
+    padding: 3px 12px;
+    font-size: 0.87em;
+}}
 .terminal {{ padding: 0; }}
 .terminal > vte-terminal {{ padding: 6px 12px; }}
 .pane-message {{
@@ -105,6 +134,7 @@ headerbar {{ border-bottom: 1px solid {line}; }}
 }}
 .pane-message.problem {{ color: {warning}; }}
 ",
+        divider = crate::split::DIVIDER,
         window = c.window,
         panel = c.panel,
         text = c.text,

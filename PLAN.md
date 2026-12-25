@@ -20,13 +20,13 @@ Done when:
 
 ## M2: Tabs and split panes
 Done when:
-- [ ] Tabs and nested splits open, move focus and close correctly
-- [ ] Dividers resize panes at any depth, respect the smallest size, and `vim` redraws correctly afterwards
-- [ ] The menu bar and status bar exist and show the functions built so far
-- [ ] Every pane reports its own correct size to the server
-- [ ] A pane can be dragged to another edge, another tab or its own tab, and `htop` keeps running through it
-- [ ] Closing live sessions asks first, and no connection or task is left behind
-- [ ] Enter reconnects a disconnected pane
+- [x] Tabs and nested splits open, move focus and close correctly
+- [x] Dividers resize panes at any depth, respect the smallest size, and `vim` redraws correctly afterwards
+- [x] The menu bar and status bar exist and show the functions built so far
+- [x] Every pane reports its own correct size to the server
+- [x] A pane can be dragged to another edge, another tab or its own tab, and `htop` keeps running through it
+- [x] Closing live sessions asks first, and no connection or task is left behind
+- [x] Enter reconnects a disconnected pane
 
 ## M3: Connection tree
 Credentials are still asked for at each connect. Build the general settings inheritance (SPEC section 11) here, with logging and login as its first users. The other settings follow in later milestones.
@@ -62,6 +62,7 @@ Done when:
 - [ ] The text box can be resized and remembers its height
 - [ ] Disconnected targets are skipped and reported
 - [ ] Confirmations appear as specified
+- [ ] Ctrl+Shift+F finds text in the scrollback
 
 **Checkpoint: from here Ropewalk is usable for daily work.** Use it for a few days and collect what bothers you before going on.
 

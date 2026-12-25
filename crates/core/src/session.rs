@@ -18,6 +18,7 @@ use async_channel::{Receiver, Sender};
 use russh::client::Handle;
 use russh::{Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, Pty};
 use tokio::net::TcpStream;
+use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::address::Target;
@@ -35,6 +36,9 @@ const OUTPUT_PIECE: usize = 16 * 1024;
 const INPUT_BUFFER: usize = 1024;
 /// How much the server may send before we have read it.
 const RECEIVE_WINDOW: u32 = 1024 * 1024;
+/// Shortest time between two size messages, for example while a divider is
+/// dragged.
+const SIZE_PAUSE: Duration = Duration::from_millis(100);
 const LOGIN_REPLY_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +100,45 @@ pub enum Event {
 #[error("The server does not accept more input at the moment.")]
 pub struct InputRefused;
 
+/// Starts sessions and knows how many are still busy, including those that are
+/// closing their connection.
+#[derive(Clone)]
+pub struct Sessions {
+    runtime: tokio::runtime::Handle,
+    busy: Arc<watch::Sender<usize>>,
+}
+
+impl Sessions {
+    pub fn new(runtime: tokio::runtime::Handle) -> Self {
+        Self {
+            runtime,
+            busy: Arc::new(watch::Sender::new(0)),
+        }
+    }
+
+    /// Resolves once no session has a connection or a task left.
+    pub async fn all_ended(&self) {
+        // Fails only without a sender, and we hold one.
+        let _ = self.busy.subscribe().wait_for(|busy| *busy == 0).await;
+    }
+}
+
+/// Counts a session until its task is gone, however it ends.
+struct Busy(Arc<watch::Sender<usize>>);
+
+impl Busy {
+    fn new(sessions: &Sessions) -> Self {
+        sessions.busy.send_modify(|busy| *busy += 1);
+        Self(sessions.busy.clone())
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.send_modify(|busy| *busy -= 1);
+    }
+}
+
 /// Controls a running session. Dropping it closes the connection.
 pub struct Session {
     input: Sender<Vec<u8>>,
@@ -105,7 +148,7 @@ pub struct Session {
 
 impl Session {
     /// Starts connecting. Events arrive on the returned channel.
-    pub fn start(runtime: &tokio::runtime::Handle, options: Options) -> (Self, Receiver<Event>) {
+    pub fn start(sessions: &Sessions, options: Options) -> (Self, Receiver<Event>) {
         let (events, event_receiver) = async_channel::bounded(EVENT_BUFFER);
         let (input, input_receiver) = async_channel::bounded(INPUT_BUFFER);
         let (resize, resize_receiver) = async_channel::bounded(1);
@@ -115,7 +158,9 @@ impl Session {
             closed: Closed(closed),
             waiting: Arc::new(AtomicBool::new(false)),
         };
-        runtime.spawn(async move {
+        let busy = Busy::new(sessions);
+        sessions.runtime.spawn(async move {
+            let _busy = busy;
             let end = match run(&options, &context, input_receiver, resize_receiver).await {
                 Ok(end) => end,
                 Err(error) => End::Failed(error),
@@ -407,6 +452,9 @@ async fn send_sizes(
         {
             break;
         }
+        // Newer sizes replace each other in the channel meanwhile, so the
+        // last one always arrives.
+        sleep(SIZE_PAUSE).await;
     }
     std::future::pending().await
 }

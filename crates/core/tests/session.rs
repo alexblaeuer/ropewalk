@@ -12,7 +12,8 @@ use async_channel::Receiver;
 use ropewalk_core::Target;
 use ropewalk_core::known_hosts::KnownHosts;
 use ropewalk_core::session::{
-    End, Event, HostKeyChoice, HostKeyProblem, Options, Prompt, Session, SessionError, TerminalSize,
+    End, Event, HostKeyChoice, HostKeyProblem, Options, Prompt, Session, SessionError, Sessions,
+    TerminalSize,
 };
 use russh::keys::ssh_key::LineEnding;
 use server::{Setup, TestServer, new_key};
@@ -67,7 +68,12 @@ impl Fixture {
 
 impl User {
     fn start(options: Options, secrets: &[&'static str]) -> Self {
-        let (session, events) = Session::start(&tokio::runtime::Handle::current(), options);
+        let sessions = Sessions::new(tokio::runtime::Handle::current());
+        Self::start_in(&sessions, options, secrets)
+    }
+
+    fn start_in(sessions: &Sessions, options: Options, secrets: &[&'static str]) -> Self {
+        let (session, events) = Session::start(sessions, options);
         Self {
             session: Some(session),
             events,
@@ -522,7 +528,8 @@ async fn waiting_for_the_user_does_not_count_as_timeout() {
     let server = TestServer::start(Setup::password("right")).await;
     let mut options = Fixture::new().options(server.port);
     options.connect_timeout = Duration::from_secs(1);
-    let (_session, events) = Session::start(&tokio::runtime::Handle::current(), options);
+    let (_session, events) =
+        Session::start(&Sessions::new(tokio::runtime::Handle::current()), options);
     loop {
         match timeout(PATIENCE, events.recv()).await.unwrap().unwrap() {
             Event::Prompt(Prompt::HostKey(_, reply)) => {
@@ -550,6 +557,65 @@ async fn closing_a_session_ends_the_connection() {
     })
     .await
     .expect("connection still open");
+}
+
+/// Several panes to one server, each with its own size and connection.
+#[tokio::test]
+async fn many_sessions_end_without_leaving_anything() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    let sessions = Sessions::new(tokio::runtime::Handle::current());
+    let mut users = Vec::new();
+    for columns in [80, 41, 133] {
+        let mut options = fixture.options(server.port);
+        options.size.columns = columns;
+        let mut user = User::start_in(&sessions, options, &["right"]);
+        user.connected().await.unwrap();
+        user.until_output(&format!("pty xterm-256color {columns}x24"))
+            .await;
+        users.push(user);
+    }
+    assert_eq!(server.open.load(Ordering::SeqCst), 3);
+    // One that is still asking for the password has to go as well.
+    let asking = User::start_in(&sessions, fixture.options(server.port), &[]);
+    loop {
+        let event = asking.events.recv().await.unwrap();
+        if let Event::Prompt(Prompt::HostKey(_, reply)) = event {
+            reply.send(HostKeyChoice::AcceptOnce);
+        } else if matches!(event, Event::Prompt(_)) {
+            break;
+        }
+    }
+    let waiting = timeout(Duration::from_millis(100), sessions.all_ended()).await;
+    assert!(waiting.is_err(), "sessions are still open");
+
+    drop((users, asking));
+    timeout(PATIENCE, sessions.all_ended()).await.unwrap();
+    timeout(PATIENCE, async {
+        while server.open.load(Ordering::SeqCst) > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("connection still open");
+}
+
+#[tokio::test]
+async fn many_size_changes_are_thinned_out() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let mut user = User::start(Fixture::new().options(server.port), &["right"]);
+    user.connected().await.unwrap();
+    for columns in 100..=200 {
+        let size = TerminalSize { columns, rows: 30 };
+        user.session.as_ref().unwrap().resize(size);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    user.until_output("size 200x30").await;
+    let output = String::from_utf8_lossy(&user.output);
+    let messages = output.matches("size ").count();
+    println!("{messages} size messages for 101 changes");
+    // 101 changes in at least 0.5 s. On a slow machine it takes longer.
+    assert!((2..=30).contains(&messages), "{messages} messages");
 }
 
 #[tokio::test(flavor = "multi_thread")]

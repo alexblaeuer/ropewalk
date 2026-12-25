@@ -2,6 +2,7 @@
 
 pub mod address;
 pub mod known_hosts;
+pub mod layout;
 pub mod session;
 mod text;
 

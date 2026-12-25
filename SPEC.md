@@ -302,6 +302,7 @@ Test: several levels, override, "none" below a value, after a move, top-level it
 ### Quick connect
 - A small dialog for `user@host:port`, also with IPv6 in brackets, plus the login to use: ask (default), SSH agent, or a credential. Nothing is saved.
 - `ropewalk user@host` on the command line does the same.
+- Several hosts can be given on the command line. Each opens in its own tab and connects when that tab is first shown. A key file given with `-i` applies to all of them.
 - The session's header offers "Save as connection".
 
 ### SSH agent

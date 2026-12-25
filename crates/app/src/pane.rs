@@ -9,78 +9,179 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 use ropewalk_core::Target;
 use ropewalk_core::known_hosts::KnownHosts;
-use ropewalk_core::session::{End, Event, Options, Session, TerminalSize};
+use ropewalk_core::layout::{Axis, PaneId, Side};
+use ropewalk_core::session::{End, Event, Options, Session, Sessions, TerminalSize};
 use vte4::prelude::*;
 
-use crate::dialogs;
 use crate::term_view::TermView;
+use crate::{dialogs, icons};
 
 /// After this much output the window gets time to draw and react.
 const FEED_BEFORE_PAUSE: usize = 256 * 1024;
 
+/// A server that is gone can no longer switch these off: mouse reports, bracketed
+/// paste, and a hidden cursor. Mouse reports would prevent selecting text.
+const AFTER_DISCONNECT: &[u8] =
+    b"\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?25h";
+/// Before a new session writes into the same terminal: leave the screen of a
+/// full-screen program, and reset scroll area, colours, character set and keys.
+/// Setting the scroll area moves the cursor, so its place is kept around that.
+const BEFORE_RECONNECT: &[u8] = b"\x1b[?1047l\x1b7\x1b[r\x1b8\x1b[0m\x1b(B\x0f\x1b[?1l\x1b>\r\n";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// Connects when it is first shown, because only then its size is known.
+    New,
+    Connecting,
+    Waiting,
+    Connected,
+    Disconnected,
+}
+
+impl State {
+    /// `None` for the normal state, which needs no mention.
+    pub fn text(self) -> Option<&'static str> {
+        match self {
+            Self::New => Some("not connected yet"),
+            Self::Connecting => Some("connecting"),
+            Self::Waiting => Some("waiting for you"),
+            Self::Connected => None,
+            Self::Disconnected => Some("disconnected"),
+        }
+    }
+}
+
+/// What a pane wants from the window around it.
+pub enum Request {
+    StateChanged,
+    /// Something to show in the status bar.
+    Message(String),
+    /// The pane was clicked or got the keyboard in another way.
+    Activate,
+    Split(Side),
+    Close,
+    /// Go to the pane on this side.
+    GoTo(Side),
+    /// Another pane was dropped on this one.
+    Drop(PaneId, Side),
+}
+
+/// What is dragged: a pane of this window. A type of its own, so that nothing
+/// else accepts it.
+#[derive(Debug, Clone, Copy, glib::Boxed)]
+#[boxed_type(name = "RopewalkDraggedPane")]
+pub struct DraggedPane(pub PaneId);
+
+type MakeRequest = fn() -> Request;
+type Callback = Box<dyn Fn(&Rc<Pane>, Request)>;
+
 pub struct Pane {
-    pub root: gtk::Box,
+    pub id: PaneId,
+    pub root: gtk::Overlay,
+    header: gtk::Box,
     view: TermView,
-    state: gtk::Label,
+    state_label: gtk::Label,
     message: gtk::Label,
-    target: Target,
-    key_file: Option<PathBuf>,
-    runtime: tokio::runtime::Handle,
+    /// Covers the half that a dropped pane would get.
+    drop_mark: gtk::Box,
+    pub target: Target,
+    pub key_file: Option<PathBuf>,
+    sessions: Sessions,
     session: RefCell<Option<Session>>,
-    started: Cell<bool>,
+    state: Cell<State>,
+    /// Whether to mark this pane as the active one.
+    active: Cell<bool>,
+    dragged: Cell<bool>,
+    size: Cell<Option<TerminalSize>>,
+    dialogs: Rc<dialogs::Queue>,
     dialog: RefCell<Option<adw::AlertDialog>>,
+    callback: Callback,
 }
 
 impl Pane {
     /// The session starts once the terminal knows its size.
     pub fn new(
-        runtime: &tokio::runtime::Handle,
+        id: PaneId,
+        sessions: &Sessions,
+        dialogs: &Rc<dialogs::Queue>,
         target: Target,
         key_file: Option<PathBuf>,
+        callback: impl Fn(&Rc<Self>, Request) + 'static,
     ) -> Rc<Self> {
         let name = gtk::Label::builder()
             .label(target.to_string())
             .ellipsize(gtk::pango::EllipsizeMode::Middle)
+            .css_classes(["name"])
             .build();
-        let state = gtk::Label::builder().css_classes(["state"]).build();
+        let state_label = gtk::Label::builder()
+            .hexpand(true)
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["state"])
+            .build();
         let header = gtk::Box::builder()
-            .spacing(10)
+            .spacing(8)
             .css_classes(["pane-header"])
             .build();
         header.append(&name);
-        header.append(&state);
+        header.append(&state_label);
 
         let view = TermView::new();
         let message = gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
             .selectable(true)
             .can_focus(false)
             .visible(false)
             .css_classes(["pane-message"])
             .build();
-        let root = gtk::Box::builder()
+        let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["pane"])
             .build();
-        root.append(&header);
-        root.append(&view);
-        root.append(&message);
+        content.append(&header);
+        content.append(&view);
+        content.append(&message);
+        let drop_mark = gtk::Box::builder()
+            .can_target(false)
+            .visible(false)
+            .css_classes(["drop-mark"])
+            .build();
+        let root = gtk::Overlay::builder()
+            .child(&content)
+            .overflow(gtk::Overflow::Hidden)
+            .build();
+        root.add_overlay(&drop_mark);
 
         let pane = Rc::new(Self {
+            id,
             root,
+            header,
             view,
-            state,
+            state_label,
             message,
+            drop_mark,
             target,
             key_file,
-            runtime: runtime.clone(),
+            sessions: sessions.clone(),
             session: RefCell::default(),
-            started: Cell::default(),
+            state: Cell::new(State::New),
+            active: Cell::default(),
+            dragged: Cell::default(),
+            size: Cell::default(),
+            dialogs: dialogs.clone(),
             dialog: RefCell::default(),
+            callback: Box::new(callback),
         });
+        pane.add_buttons();
         pane.connect_terminal();
-        pane.connect_clipboard();
+        pane.connect_keys();
+        pane.connect_middle_click();
+        pane.connect_focus();
+        pane.connect_drag();
+        pane.connect_drop();
+        pane.show_state();
         pane
     }
 
@@ -88,17 +189,167 @@ impl Pane {
         self.view.vte().grab_focus();
     }
 
+    pub fn state(&self) -> State {
+        self.state.get()
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.state.get() == State::Connected
+    }
+
+    /// Marks the pane that shortcuts and menus act on.
+    pub fn set_active(&self, active: bool) {
+        if self.active.replace(active) != active {
+            self.show_state();
+        }
+    }
+
     /// Ends the session and the connection.
     pub fn close(&self) {
         self.session.take();
+        self.state.set(State::Disconnected);
         self.close_dialog();
+    }
+
+    fn request(self: &Rc<Self>, request: Request) {
+        (self.callback)(self, request);
+    }
+
+    fn add_buttons(self: &Rc<Self>) {
+        let close = gtk::Image::from_icon_name("window-close-symbolic");
+        let buttons: [(gtk::Widget, &str, MakeRequest); 3] = [
+            (icons::split(Axis::Row).upcast(), "Split right", || {
+                Request::Split(Side::Right)
+            }),
+            (icons::split(Axis::Column).upcast(), "Split down", || {
+                Request::Split(Side::Bottom)
+            }),
+            (close.upcast(), "Close pane", || Request::Close),
+        ];
+        for (icon, name, request) in buttons {
+            let button = gtk::Button::builder()
+                .child(&icon)
+                .tooltip_text(name)
+                .focus_on_click(false)
+                .valign(gtk::Align::Center)
+                .css_classes(["flat"])
+                .build();
+            button.update_property(&[gtk::accessible::Property::Label(name)]);
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(pane) = weak.upgrade() {
+                    pane.request(request());
+                }
+            });
+            self.header.append(&button);
+        }
+    }
+
+    fn connect_focus(self: &Rc<Self>) {
+        let focus = gtk::EventControllerFocus::new();
+        let weak = Rc::downgrade(self);
+        focus.connect_enter(move |_| {
+            if let Some(pane) = weak.upgrade() {
+                pane.request(Request::Activate);
+            }
+        });
+        self.root.add_controller(focus);
+
+        let click = gtk::GestureClick::new();
+        let weak = Rc::downgrade(self);
+        click.connect_released(move |_, _, _, _| {
+            if let Some(pane) = weak.upgrade() {
+                pane.focus();
+            }
+        });
+        self.header.add_controller(click);
+    }
+
+    /// The header can be dragged to move the pane.
+    fn connect_drag(self: &Rc<Self>) {
+        let source = gtk::DragSource::builder()
+            .actions(gdk::DragAction::MOVE)
+            .content(&gdk::ContentProvider::for_value(
+                &DraggedPane(self.id).to_value(),
+            ))
+            .build();
+        let weak = Rc::downgrade(self);
+        source.connect_drag_begin(move |source, _| {
+            if let Some(pane) = weak.upgrade() {
+                pane.dragged.set(true);
+                // A still picture: the pane itself may move meanwhile.
+                let picture = gtk::WidgetPaintable::new(Some(&pane.header)).current_image();
+                source.set_icon(Some(&picture), 12, 12);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        source.connect_drag_end(move |_, _, _| {
+            if let Some(pane) = weak.upgrade() {
+                pane.dragged.set(false);
+            }
+        });
+        self.header.add_controller(source);
+    }
+
+    /// Another pane can be dropped here. The nearest side decides where.
+    fn connect_drop(self: &Rc<Self>) {
+        let target = gtk::DropTarget::new(DraggedPane::static_type(), gdk::DragAction::MOVE);
+        target.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        let over = move |_: &gtk::DropTarget, x: f64, y: f64| {
+            let Some(pane) = weak.upgrade().filter(|pane| !pane.dragged.get()) else {
+                return gdk::DragAction::empty();
+            };
+            pane.mark_drop(Some(pane.side_at(x, y)));
+            gdk::DragAction::MOVE
+        };
+        target.connect_enter(over.clone());
+        target.connect_motion(over);
+        let weak = Rc::downgrade(self);
+        target.connect_leave(move |_| {
+            if let Some(pane) = weak.upgrade() {
+                pane.mark_drop(None);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        target.connect_drop(move |_, value, x, y| {
+            let Some(pane) = weak.upgrade() else {
+                return false;
+            };
+            pane.mark_drop(None);
+            match value.get::<DraggedPane>() {
+                Ok(DraggedPane(id)) if id != pane.id => {
+                    pane.request(Request::Drop(id, pane.side_at(x, y)));
+                    true
+                }
+                _ => false,
+            }
+        });
+        self.root.add_controller(target);
+    }
+
+    fn side_at(&self, x: f64, y: f64) -> Side {
+        let (width, height) = (self.root.width(), self.root.height());
+        Side::nearest(x, y, width.into(), height.into())
+    }
+
+    fn mark_drop(&self, side: Option<Side>) {
+        let mark = &self.drop_mark;
+        let (width, height) = (self.root.width() / 2, self.root.height() / 2);
+        let on = |wanted: Side, size: i32| if side == Some(wanted) { size } else { 0 };
+        mark.set_margin_start(on(Side::Right, width));
+        mark.set_margin_end(on(Side::Left, width));
+        mark.set_margin_top(on(Side::Bottom, height));
+        mark.set_margin_bottom(on(Side::Top, height));
+        mark.set_visible(side.is_some());
     }
 
     fn connect_terminal(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.view.on_size(move |size| {
             let Some(pane) = weak.upgrade() else { return };
-            if !pane.started.replace(true) {
+            pane.size.set(Some(size));
+            if pane.state.get() == State::New {
                 pane.start(size);
             } else if let Some(session) = &*pane.session.borrow() {
                 session.resize(size);
@@ -117,9 +368,18 @@ impl Pane {
         });
     }
 
+    fn reconnect(self: &Rc<Self>) {
+        let Some(size) = self.size.get() else { return };
+        self.view.vte().feed(BEFORE_RECONNECT);
+        self.message.set_visible(false);
+        self.start(size);
+    }
+
     fn start(self: &Rc<Self>, size: TerminalSize) {
+        // Set before anything else, so that Enter cannot start a second one.
+        self.set_state(State::Connecting);
         let Some(path) = KnownHosts::default_path() else {
-            self.set_state("disconnected");
+            self.set_state(State::Disconnected);
             self.show_message(
                 "Your home folder was not found, so host keys cannot be checked.",
                 true,
@@ -128,51 +388,66 @@ impl Pane {
         };
         let mut options = Options::new(self.target.clone(), KnownHosts::new(path), size);
         options.key_file.clone_from(&self.key_file);
-        let (session, events) = Session::start(&self.runtime, options);
+        let (session, events) = Session::start(&self.sessions, options);
         self.session.replace(Some(session));
         glib::spawn_future_local(follow(Rc::downgrade(self), events));
     }
 
     fn handle(self: &Rc<Self>, event: Event) {
         match event {
-            Event::Connecting => self.set_state("connecting"),
-            Event::WaitingForUser => self.set_state("waiting for you"),
+            Event::Connecting => self.set_state(State::Connecting),
+            Event::WaitingForUser => self.set_state(State::Waiting),
             Event::Connected => {
-                self.set_state("connected");
-                self.focus();
+                self.set_state(State::Connected);
+                self.request(Request::Message(format!("{}: connected.", self.target)));
             }
             Event::Output(bytes) => self.view.vte().feed(&bytes),
             Event::Prompt(prompt) => self.show_dialog(dialogs::for_prompt(prompt)),
             Event::Notice(text) => self.show_message(&text, false),
             Event::Disconnected(end) => {
                 self.session.take();
+                self.view.vte().feed(AFTER_DISCONNECT);
                 self.close_dialog();
-                self.set_state("disconnected");
-                match end {
+                self.set_state(State::Disconnected);
+                let (text, problem) = match end {
                     End::Finished {
                         exit_status: None | Some(0),
-                    } => {
-                        self.show_message("The session has ended.", false);
-                    }
+                    } => ("The session has ended.".to_owned(), false),
                     End::Finished {
                         exit_status: Some(status),
-                    } => {
-                        self.show_message(
-                            &format!("The session has ended with status {status}."),
-                            false,
-                        );
-                    }
-                    End::Failed(error) => self.show_message(&error.to_string(), true),
-                }
+                    } => (
+                        format!("The session has ended with status {status}."),
+                        false,
+                    ),
+                    End::Failed(error) => (error.to_string(), true),
+                };
+                self.show_message(&text, problem);
+                self.message
+                    .set_label(&format!("{text}\nPress Enter to connect again."));
             }
         }
     }
 
-    fn set_state(&self, text: &str) {
-        self.state.set_label(text);
+    fn set_state(self: &Rc<Self>, state: State) {
+        if self.state.replace(state) != state {
+            self.show_state();
+            self.request(Request::StateChanged);
+        }
     }
 
-    fn show_message(&self, text: &str, problem: bool) {
+    fn show_state(&self) {
+        let mut parts = Vec::new();
+        if self.active.get() {
+            parts.push("active");
+            self.header.add_css_class("active");
+        } else {
+            self.header.remove_css_class("active");
+        }
+        parts.extend(self.state.get().text());
+        self.state_label.set_label(&parts.join(", "));
+    }
+
+    fn show_message(self: &Rc<Self>, text: &str, problem: bool) {
         self.message.set_label(text);
         if problem {
             self.message.add_css_class("problem");
@@ -180,6 +455,7 @@ impl Pane {
             self.message.remove_css_class("problem");
         }
         self.message.set_visible(true);
+        self.request(Request::Message(format!("{}: {text}", self.target)));
     }
 
     fn show_dialog(self: &Rc<Self>, dialog: adw::AlertDialog) {
@@ -191,24 +467,23 @@ impl Pane {
             let current = pane.dialog.borrow().as_ref() == Some(closed);
             if current {
                 pane.dialog.take();
-                pane.focus();
             }
         });
-        dialog.present(Some(&self.root));
-        self.dialog.replace(Some(dialog));
+        self.dialog.replace(Some(dialog.clone()));
+        self.dialogs.show(dialog);
     }
 
     fn close_dialog(&self) {
         // Taken out first, because closing runs the handler above.
         let dialog = self.dialog.take();
         if let Some(dialog) = dialog {
-            dialog.force_close();
+            self.dialogs.dismiss(&dialog);
         }
     }
 
-    /// Copy and paste. All ways to paste come through here, so that text with
+    /// Copy, paste, reconnect and going to another pane. All ways to paste come through here, so that text with
     /// a line break is always shown first.
-    fn connect_clipboard(self: &Rc<Self>) {
+    fn connect_keys(self: &Rc<Self>) {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
@@ -219,7 +494,30 @@ impl Pane {
             };
             let shift = modifiers.contains(M::SHIFT_MASK);
             let control = modifiers.contains(M::CONTROL_MASK);
-            if modifiers.contains(M::ALT_MASK) || !shift {
+            let alt = modifiers.contains(M::ALT_MASK);
+            if alt && !shift && !control {
+                let side = match key {
+                    gdk::Key::Left => Side::Left,
+                    gdk::Key::Right => Side::Right,
+                    gdk::Key::Up => Side::Top,
+                    gdk::Key::Down => Side::Bottom,
+                    _ => return glib::Propagation::Proceed,
+                };
+                // With a single pane, the keys belong to the program inside.
+                if !pane.active.get() {
+                    return glib::Propagation::Proceed;
+                }
+                pane.request(Request::GoTo(side));
+                return glib::Propagation::Stop;
+            }
+            if !alt && !shift && !control {
+                let enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
+                if enter && pane.state.get() == State::Disconnected {
+                    pane.reconnect();
+                    return glib::Propagation::Stop;
+                }
+            }
+            if alt || !shift {
                 return glib::Propagation::Proceed;
             }
             match (key, control) {
@@ -237,7 +535,9 @@ impl Pane {
             glib::Propagation::Stop
         });
         self.view.add_controller(keys);
+    }
 
+    fn connect_middle_click(self: &Rc<Self>) {
         let middle_click = gtk::GestureClick::builder()
             .button(gdk::BUTTON_MIDDLE)
             .propagation_phase(gtk::PropagationPhase::Capture)

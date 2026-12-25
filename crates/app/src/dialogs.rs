@@ -1,14 +1,117 @@
 //! Questions to the user. Closing a dialog in any other way means "cancel".
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::pango;
+use gtk::{glib, pango};
 use ropewalk_core::session::{HostKeyChoice, HostKeyProblem, HostKeyPrompt, Prompt, SecretKind};
 use secrecy::SecretString;
 
 const CANCEL: &str = "cancel";
 const CONTINUE: &str = "continue";
+
+/// Shows one dialog after the other. Otherwise the question of one session
+/// could appear while a password for another one is being typed.
+pub struct Queue {
+    window: glib::WeakRef<adw::ApplicationWindow>,
+    showing: RefCell<Option<adw::AlertDialog>>,
+    waiting: RefCell<VecDeque<adw::AlertDialog>>,
+    /// Called when no dialog is left.
+    empty: Box<dyn Fn()>,
+}
+
+impl Queue {
+    pub fn new(window: &adw::ApplicationWindow, empty: impl Fn() + 'static) -> Rc<Self> {
+        Rc::new(Self {
+            window: window.downgrade(),
+            showing: RefCell::default(),
+            waiting: RefCell::default(),
+            empty: Box::new(empty),
+        })
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.showing.borrow().is_some()
+    }
+
+    pub fn show(self: &Rc<Self>, dialog: adw::AlertDialog) {
+        if self.is_busy() {
+            self.waiting.borrow_mut().push_back(dialog);
+            return;
+        }
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        self.showing.replace(Some(dialog.clone()));
+        let queue = Rc::downgrade(self);
+        dialog.connect_closed(move |_| {
+            let Some(queue) = queue.upgrade() else { return };
+            queue.showing.take();
+            let next = queue.waiting.borrow_mut().pop_front();
+            match next {
+                Some(next) => queue.show(next),
+                None => (queue.empty)(),
+            }
+        });
+        dialog.present(Some(&window));
+    }
+
+    /// Closes a dialog, or forgets it if its turn has not come.
+    pub fn dismiss(&self, dialog: &adw::AlertDialog) {
+        self.waiting.borrow_mut().retain(|other| other != dialog);
+        let showing = self.showing.borrow().as_ref() == Some(dialog);
+        if showing {
+            dialog.force_close();
+        }
+    }
+}
+
+/// Asks before connected sessions are closed. `answered` always gets called.
+pub fn close_sessions(names: &[String], answered: impl FnOnce(bool) + 'static) -> adw::AlertDialog {
+    const SHOWN: usize = 8;
+    let heading = match names.len() {
+        1 => "Close this session?".to_owned(),
+        count => format!("Close {count} sessions?"),
+    };
+    let mut body = names
+        .iter()
+        .take(SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+    if names.len() > SHOWN {
+        body += &format!("\nand {} more", names.len() - SHOWN);
+    }
+    body += "\n\nPrograms that are running there may be stopped.";
+    let dialog = adw::AlertDialog::new(Some(&heading), Some(&body));
+    dialog.add_responses(&[(CANCEL, "Cancel"), (CONTINUE, "Close")]);
+    dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some(CONTINUE));
+    dialog.set_close_response(CANCEL);
+    answer(&dialog, move |response| answered(response == CONTINUE));
+    dialog
+}
+
+/// Asks for the name of a tab. An empty one brings the automatic name back.
+pub fn rename_tab(current: &str, renamed: impl FnOnce(&str) + 'static) -> adw::AlertDialog {
+    let form = Form::new(
+        "Rename tab",
+        "Leave the field empty to show the name of the session.",
+        None,
+        "Rename",
+    );
+    let entry = form.add("Name", true);
+    entry.set_text(current);
+    entry.select_region(0, -1);
+    answer(&form.dialog, move |response| {
+        if response == CONTINUE {
+            renamed(entry.text().trim());
+        }
+    });
+    form.dialog
+}
 
 /// Builds the dialog for a prompt. It answers by itself when closed.
 pub fn for_prompt(prompt: Prompt) -> adw::AlertDialog {

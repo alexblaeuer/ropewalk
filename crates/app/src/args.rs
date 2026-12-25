@@ -6,16 +6,18 @@ use std::path::PathBuf;
 use ropewalk_core::Target;
 
 pub const HELP: &str = "\
-Usage: ropewalk [-i KEY_FILE] [USER@HOST[:PORT]]
+Usage: ropewalk [-i KEY_FILE] [USER@HOST[:PORT]]...
 
-  -i KEY_FILE   log in with this private key
+Each host opens in its own tab.
+
+  -i KEY_FILE   log in with this private key, on every host given
   -h, --help    show this text
 
 Without -i, Ropewalk asks for a password. It does not look for keys by itself.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Start {
-    pub target: Option<Target>,
+    pub targets: Vec<Target>,
     pub key_file: Option<PathBuf>,
 }
 
@@ -38,14 +40,13 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
             Some(text) if text.starts_with('-') => {
                 return Err(format!("unknown or repeated option {text}"));
             }
-            Some(text) if start.target.is_none() => {
-                start.target = Some(text.parse().map_err(|e| format!("{e}"))?);
-            }
-            Some(_) => return Err("only one host can be given.".into()),
+            Some(text) => start
+                .targets
+                .push(text.parse().map_err(|e| format!("{text}: {e}"))?),
             None => return Err("the host is not valid text.".into()),
         }
     }
-    if start.key_file.is_some() && start.target.is_none() {
+    if start.key_file.is_some() && start.targets.is_empty() {
         return Err("-i needs a host as well.".into());
     }
     Ok(Command::Start(start))
@@ -62,7 +63,7 @@ mod tests {
     #[test]
     fn accepts_host_and_key_in_any_order() {
         let expected = Command::Start(Start {
-            target: Some("a@h:2222".parse().unwrap()),
+            targets: vec!["a@h:2222".parse().unwrap()],
             key_file: Some("/k".into()),
         });
         assert_eq!(run(&["-i", "/k", "a@h:2222"]).as_ref(), Ok(&expected));
@@ -72,12 +73,21 @@ mod tests {
     }
 
     #[test]
+    fn accepts_several_hosts_in_order() {
+        let Ok(Command::Start(start)) = run(&["a@h", "-i", "/k", "b@h", "a@h"]) else {
+            panic!("refused");
+        };
+        let targets: Vec<_> = start.targets.iter().map(ToString::to_string).collect();
+        assert_eq!(targets, ["a@h", "b@h", "a@h"]);
+    }
+
+    #[test]
     fn refuses_mistakes() {
         for args in [
             &["h"][..],
             &["-i"],
             &["-i", "/k"],
-            &["a@h", "b@h"],
+            &["a@h", "b"],
             &["-x", "a@h"],
         ] {
             assert!(run(args).is_err(), "{args:?}");
