@@ -367,7 +367,10 @@ impl TreePanel {
                 let login = tree.effective(id, |s| &s.login);
                 let origin = words::origin(&tree, &login);
                 add(
-                    &format!("Login: {}{origin}", words::login(&login.value)),
+                    &format!(
+                        "Login: {}{origin}",
+                        words::login(&login.value, &self.workspace.safe.vault)
+                    ),
                     "",
                 );
                 let logging = tree.effective(id, |s| &s.logging);
@@ -601,7 +604,7 @@ impl TreePanel {
             kind,
         };
         let weak = Rc::downgrade(self);
-        let dialog = edit_dialog::new(&tree, None, item, move |item| {
+        let dialog = edit_dialog::new(&tree, &self.workspace.safe, None, item, move |item| {
             let Some(panel) = weak.upgrade() else { return };
             let what = format!("creating {}", item.name);
             match panel.library.change(what, |tree| tree.add(item)) {
@@ -621,7 +624,7 @@ impl TreePanel {
             return;
         };
         let weak = Rc::downgrade(self);
-        let dialog = edit_dialog::new(&tree, Some(id), item, move |item| {
+        let dialog = edit_dialog::new(&tree, &self.workspace.safe, Some(id), item, move |item| {
             let Some(panel) = weak.upgrade() else { return };
             let what = format!("editing {}", item.name);
             match panel.library.change(what, |tree| tree.edit(id, item)) {

@@ -1,11 +1,13 @@
 //! Ropewalk: SSH sessions in a GTK window.
 
 mod args;
+mod credentials;
 mod dialogs;
 mod edit_dialog;
 mod icons;
 mod library;
 mod pane;
+mod safe;
 mod side_split;
 mod split;
 mod status_bar;
@@ -23,6 +25,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use ropewalk_core::session::Sessions;
 use ropewalk_core::storage::{self, Storage};
+use ropewalk_core::vault::Vault;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::prelude::*;
 
@@ -76,7 +79,10 @@ fn main() -> ExitCode {
     app.connect_startup(|_| style::load());
     let sessions = Sessions::new(runtime.handle().clone());
     let storage = Storage::new(runtime.handle().clone(), storage::config_folder());
-    app.connect_activate(move |app| window::open(app, &sessions, &storage, start.clone()));
+    let vault = Vault::new(runtime.handle().clone(), storage::data_folder());
+    app.connect_activate(move |app| {
+        window::open(app, &sessions, &storage, &vault, start.clone());
+    });
     // The arguments were handled above.
     let code = app.run_with_args::<&str>(&[]);
     runtime.shutdown_background();

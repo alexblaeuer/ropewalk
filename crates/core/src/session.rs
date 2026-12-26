@@ -17,12 +17,14 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use russh::client::Handle;
 use russh::{Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, Pty};
+use secrecy::SecretString;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::address::Target;
 use crate::known_hosts::KnownHosts;
+use crate::vault::{Credential, Secret};
 use client::Client;
 pub use error::SessionError;
 pub use prompt::{HostKeyChoice, HostKeyProblem, HostKeyPrompt, Prompt, Question, SecretKind};
@@ -53,6 +55,8 @@ pub struct Options {
     /// Private key to log in with. Only this file is used, there is no search
     /// for keys in the usual places.
     pub key_file: Option<PathBuf>,
+    /// Password or passphrase from the vault, tried once before asking.
+    pub saved: Option<Saved>,
     pub known_hosts: KnownHosts,
     pub size: TerminalSize,
     pub connect_timeout: Duration,
@@ -64,10 +68,35 @@ impl Options {
         Self {
             target,
             key_file: None,
+            saved: None,
             known_hosts,
             size,
             connect_timeout: Duration::from_secs(15),
             keepalive_interval: Duration::from_secs(30),
+        }
+    }
+}
+
+/// A secret that does not have to be asked for.
+#[derive(Debug, Clone)]
+pub enum Saved {
+    Password(SecretString),
+    Passphrase(SecretString),
+}
+
+impl Options {
+    /// Logs in with a credential from the vault.
+    pub fn use_credential(&mut self, credential: &Credential) {
+        self.target.user = Some(credential.user.clone());
+        match &credential.secret {
+            Secret::Password(password) => {
+                self.key_file = None;
+                self.saved = Some(Saved::Password(password.clone()));
+            }
+            Secret::KeyFile { path, passphrase } => {
+                self.key_file = Some(path.into());
+                self.saved = passphrase.clone().map(Saved::Passphrase);
+            }
         }
     }
 }
@@ -148,7 +177,7 @@ pub struct Session {
 
 impl Session {
     /// Starts connecting. Events arrive on the returned channel.
-    pub fn start(sessions: &Sessions, options: Options) -> (Self, Receiver<Event>) {
+    pub fn start(sessions: &Sessions, mut options: Options) -> (Self, Receiver<Event>) {
         let (events, event_receiver) = async_channel::bounded(EVENT_BUFFER);
         let (input, input_receiver) = async_channel::bounded(INPUT_BUFFER);
         let (resize, resize_receiver) = async_channel::bounded(1);
@@ -161,7 +190,9 @@ impl Session {
         let busy = Busy::new(sessions);
         sessions.runtime.spawn(async move {
             let _busy = busy;
-            let end = match run(&options, &context, input_receiver, resize_receiver).await {
+            // Taken out, so that it is gone after the login.
+            let saved = options.saved.take();
+            let end = match run(&options, saved, &context, input_receiver, resize_receiver).await {
                 Ok(end) => end,
                 Err(error) => End::Failed(error),
             };
@@ -269,6 +300,7 @@ impl Context {
 
 async fn run(
     options: &Options,
+    saved: Option<Saved>,
     context: &Context,
     input: Receiver<Vec<u8>>,
     resize: Receiver<TerminalSize>,
@@ -276,7 +308,7 @@ async fn run(
     context.emit(Event::Connecting).await;
     let mut connection: Option<Handle<Client>> = None;
     let result = tokio::select! {
-        result = work(options, context, &mut connection, input, resize) => result,
+        result = work(options, saved, context, &mut connection, input, resize) => result,
         () = context.closed.wait() => Err(SessionError::Cancelled),
     };
     if let Some(connection) = connection {
@@ -288,6 +320,7 @@ async fn run(
 
 async fn work(
     options: &Options,
+    saved: Option<Saved>,
     context: &Context,
     connection: &mut Option<Handle<Client>>,
     input: Receiver<Vec<u8>>,
@@ -306,7 +339,7 @@ async fn work(
     };
     let handle = connection.insert(context.limit(options.connect_timeout, connect).await?);
 
-    if let Err(error) = login::login(handle, options, key, context).await {
+    if let Err(error) = login::login(handle, options, key, saved, context).await {
         // The reason sent by the server says more than "connection closed".
         return Err(match error {
             SessionError::ConnectionLost => ended

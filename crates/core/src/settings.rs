@@ -15,6 +15,8 @@ pub enum Login {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         user: Option<String>,
     },
+    /// User name and password or key from the vault. Only the ID is stored here.
+    Credential { id: Id },
 }
 
 impl Default for Login {
@@ -27,13 +29,22 @@ impl Login {
     pub fn check(&self) -> Result<(), AddressError> {
         match self {
             Self::Ask { user: Some(user) } => check_user(user),
-            Self::Ask { user: None } => Ok(()),
+            Self::Ask { user: None } | Self::Credential { .. } => Ok(()),
         }
     }
 
+    /// The user name, if it is known without the vault.
     pub fn user(&self) -> Option<&str> {
         match self {
             Self::Ask { user } => user.as_deref(),
+            Self::Credential { .. } => None,
+        }
+    }
+
+    pub fn credential(&self) -> Option<Id> {
+        match self {
+            Self::Ask { .. } => None,
+            Self::Credential { id } => Some(*id),
         }
     }
 }

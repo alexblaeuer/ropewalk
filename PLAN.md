@@ -43,10 +43,10 @@ Done when:
 
 ## M4: Vault and shared credentials
 Done when:
-- [ ] One credential works for several connections, directly and through a folder
-- [ ] Changing the credential takes effect at the next connect everywhere
-- [ ] Wrong master password, automatic lock and password change work
-- [ ] No secret appears in config files, app logs or error messages (shown by a test)
+- [x] One credential works for several connections, directly and through a folder
+- [x] Changing the credential takes effect at the next connect everywhere
+- [x] Wrong master password, automatic lock and password change work
+- [x] No secret appears in config files, app logs or error messages (shown by a test)
 
 ## M5: Session logging
 Done when:

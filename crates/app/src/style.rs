@@ -165,6 +165,17 @@ menubar {{ background: none; box-shadow: none; }}
     padding: 3px 12px;
     font-size: 0.87em;
 }}
+.status-bar button {{
+    min-height: 0;
+    padding: 0 6px;
+    margin: 0 -6px 0 0;
+    font-weight: normal;
+    font-size: 1em;
+}}
+list.credentials > row {{ padding: 6px 10px; }}
+list.credentials > row:selected {{ background: {selection}; color: {text}; }}
+list.credentials .title {{ font-weight: bold; }}
+list.credentials .secondary {{ font-size: 0.87em; }}
 .terminal {{ padding: 0; }}
 .terminal > vte-terminal {{ padding: 6px 12px; }}
 .pane-message {{

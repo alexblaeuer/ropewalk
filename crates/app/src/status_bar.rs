@@ -1,11 +1,13 @@
 //! One line at the bottom: the last message and the number of connections.
 
 use gtk::prelude::*;
+use ropewalk_core::vault::Status;
 
 pub struct StatusBar {
     pub root: gtk::Box,
     message: gtk::Label,
     connected: gtk::Label,
+    vault: gtk::Button,
 }
 
 impl StatusBar {
@@ -22,11 +24,19 @@ impl StatusBar {
             .build();
         root.append(&message);
         root.append(&connected);
+        let vault = gtk::Button::builder()
+            .action_name("win.switch-vault")
+            .focus_on_click(false)
+            .css_classes(["flat"])
+            .build();
+        root.append(&vault);
         let bar = Self {
             root,
             message,
             connected,
+            vault,
         };
+        bar.set_vault(Status::Missing);
         bar.set_connected(0, 0);
         bar
     }
@@ -34,6 +44,16 @@ impl StatusBar {
     pub fn show(&self, text: &str) {
         self.message.set_label(&text.replace('\n', " "));
         self.message.set_tooltip_text(Some(text));
+    }
+
+    pub fn set_vault(&self, status: Status) {
+        let (text, tooltip) = match status {
+            Status::Missing => ("No vault", "Create the vault"),
+            Status::Locked => ("Vault locked", "Unlock the vault"),
+            Status::Open => ("Vault open", "Lock the vault"),
+        };
+        self.vault.set_label(text);
+        self.vault.set_tooltip_text(Some(tooltip));
     }
 
     pub fn set_connected(&self, connected: usize, all: usize) {

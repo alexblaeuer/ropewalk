@@ -12,13 +12,16 @@ publish = false
 [workspace.dependencies]
 ropewalk-core = { path = "crates/core" }
 adw = { package = "libadwaita", version = "0.9.2", features = ["v1_5"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 async-channel = "2.5"
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 data-encoding = "2.11"
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_12"] }
 hmac = "0.13"
 russh = "0.67.1"
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 sha1 = "0.11"
 tempfile = "3"
 thiserror = "2"
@@ -30,8 +33,10 @@ uuid = { version = "1", features = ["serde", "v4"] }
 vte4 = { version = "0.10.0", features = ["v0_76"] }
 zeroize = "1.9"
 
-# Unlocking a key with a passphrase takes many seconds without optimisation.
+# Unlocking a key or the vault takes many seconds without optimisation.
 [profile.dev.package]
+argon2.opt-level = 3
 bcrypt-pbkdf.opt-level = 3
+blake2.opt-level = 3
 blowfish.opt-level = 3
 sha2.opt-level = 3

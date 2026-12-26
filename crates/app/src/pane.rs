@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adw::prelude::*;
@@ -12,9 +13,11 @@ use ropewalk_core::known_hosts::KnownHosts;
 use ropewalk_core::layout::{Axis, PaneId, Side};
 use ropewalk_core::session::{End, Event, Options, Session, Sessions, TerminalSize};
 use ropewalk_core::tree::Id;
+use ropewalk_core::vault::{Credential, Status};
 use vte4::prelude::*;
 
 use crate::library::Library;
+use crate::safe::{Found, Safe};
 use crate::term_view::TermView;
 use crate::tree_view::DraggedItems;
 use crate::{dialogs, icons};
@@ -107,6 +110,7 @@ pub struct Pane {
     /// deleted, they stay.
     current: RefCell<(String, Target)>,
     library: Rc<Library>,
+    safe: Rc<Safe>,
     sessions: Sessions,
     session: RefCell<Option<Session>>,
     state: Cell<State>,
@@ -127,6 +131,7 @@ impl Pane {
         sessions: &Sessions,
         dialogs: &Rc<dialogs::Queue>,
         library: &Rc<Library>,
+        safe: &Rc<Safe>,
         source: Source,
         callback: impl Fn(&Rc<Self>, Request) + 'static,
     ) -> Option<Rc<Self>> {
@@ -191,6 +196,7 @@ impl Pane {
             source,
             current: RefCell::new(current),
             library: library.clone(),
+            safe: safe.clone(),
             sessions: sessions.clone(),
             session: RefCell::default(),
             state: Cell::new(State::New),
@@ -443,6 +449,56 @@ impl Pane {
             self.current.replace(current);
             self.show_name();
         }
+        let login = self.saved().and_then(|id| self.library.login(id));
+        let Some(credential) = login.and_then(|login| login.credential()) else {
+            self.connect(size, None);
+            return;
+        };
+        let vault = &self.safe.vault;
+        if vault.status() == Status::Open {
+            self.connect_with(size, vault.get(credential).ok());
+            return;
+        }
+        self.set_state(State::Waiting);
+        let (weak, safe) = (Rc::downgrade(self), self.safe.clone());
+        glib::spawn_future_local(async move {
+            let found = safe.credential(credential).await;
+            // It may have been closed in the meantime.
+            let Some(pane) = weak.upgrade().filter(|p| p.state.get() == State::Waiting) else {
+                return;
+            };
+            let size = pane.size.get().unwrap_or(size);
+            match found {
+                Found::Credential(credential) => pane.connect_with(size, Some(credential)),
+                Found::Gone => pane.connect_with(size, None),
+                Found::Refused => pane.ended(
+                    "The vault is locked, so the saved login cannot be used.",
+                    true,
+                ),
+            }
+        });
+    }
+
+    /// `None` if the credential does not exist.
+    fn connect_with(self: &Rc<Self>, size: TerminalSize, credential: Option<Arc<Credential>>) {
+        match credential {
+            Some(credential) => {
+                self.current.borrow_mut().1.user = Some(credential.user.clone());
+                self.show_name();
+                self.connect(size, Some(&credential));
+            }
+            None => {
+                self.connect(size, None);
+                self.show_message(
+                    "The credential for this connection no longer exists. Edit the connection to \
+                     choose another one.",
+                    false,
+                );
+            }
+        }
+    }
+
+    fn connect(self: &Rc<Self>, size: TerminalSize, credential: Option<&Credential>) {
         self.set_state(State::Connecting);
         let Some(path) = KnownHosts::default_path() else {
             self.set_state(State::Disconnected);
@@ -456,6 +512,9 @@ impl Pane {
         let mut options = Options::new(target, KnownHosts::new(path), size);
         if let Source::Address { key_file, .. } = &self.source {
             options.key_file.clone_from(key_file);
+        }
+        if let Some(credential) = credential {
+            options.use_credential(credential);
         }
         let (session, events) = Session::start(&self.sessions, options);
         self.session.replace(Some(session));
@@ -477,7 +536,6 @@ impl Pane {
                 self.session.take();
                 self.view.vte().feed(AFTER_DISCONNECT);
                 self.close_dialog();
-                self.set_state(State::Disconnected);
                 let (text, problem) = match end {
                     End::Finished {
                         exit_status: None | Some(0),
@@ -490,11 +548,16 @@ impl Pane {
                     ),
                     End::Failed(error) => (error.to_string(), true),
                 };
-                self.show_message(&text, problem);
-                self.message
-                    .set_label(&format!("{text}\nPress Enter to connect again."));
+                self.ended(&text, problem);
             }
         }
+    }
+
+    fn ended(self: &Rc<Self>, text: &str, problem: bool) {
+        self.set_state(State::Disconnected);
+        self.show_message(text, problem);
+        self.message
+            .set_label(&format!("{text}\nPress Enter to connect again."));
     }
 
     fn set_state(self: &Rc<Self>, state: State) {

@@ -2,14 +2,24 @@
 
 use ropewalk_core::settings::{Effective, Logging, Login, Origin};
 use ropewalk_core::tree::Tree;
+use ropewalk_core::vault::{Vault, VaultError};
 
 /// To be shown wherever logging can be switched on. Goes away with M5.
 pub const NO_LOGS_YET: &str = "Logs are not written yet";
 
-pub fn login(login: &Login) -> String {
+pub const NO_CREDENTIAL: &str = "credential that no longer exists";
+pub const LOCKED_CREDENTIAL: &str = "saved credential (vault locked)";
+
+/// The names of credentials are secret too, so they need an open vault.
+pub fn login(login: &Login, vault: &Vault) -> String {
     match login {
         Login::Ask { user: Some(user) } => format!("{user}, asks for the password"),
         Login::Ask { user: None } => "asks for user name and password".into(),
+        Login::Credential { id } => match vault.get(*id) {
+            Ok(credential) => format!("credential {} ({})", credential.name, credential.user),
+            Err(VaultError::NoCredential) => NO_CREDENTIAL.into(),
+            Err(_) => LOCKED_CREDENTIAL.into(),
+        },
     }
 }
 

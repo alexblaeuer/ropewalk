@@ -14,7 +14,9 @@ use zeroize::Zeroizing;
 
 use super::client::Client;
 use super::error::plain_reason;
-use super::{Context, LOGIN_REPLY_TIMEOUT, Options, Prompt, Question, SecretKind, SessionError};
+use super::{
+    Context, LOGIN_REPLY_TIMEOUT, Options, Prompt, Question, Saved, SecretKind, SessionError,
+};
 use crate::address::{AddressError, Target, check_user};
 use crate::text::clean;
 
@@ -60,21 +62,31 @@ impl KeyFile {
         }
     }
 
-    async fn unlock(self, context: &Context) -> Result<PrivateKey, SessionError> {
+    /// `saved` is the passphrase from the vault. It counts as an attempt.
+    async fn unlock(
+        self,
+        mut saved: Option<SecretString>,
+        context: &Context,
+    ) -> Result<PrivateKey, SessionError> {
         match self.decode(None).await {
             Ok(key) => return Ok(key),
             Err(russh::keys::Error::KeyIsEncrypted) => {}
             Err(_) => return Err(SessionError::KeyFileInvalid { path: self.path }),
         }
         for attempt in 1..=ATTEMPTS {
-            let kind = SecretKind::Passphrase {
-                key_file: self.path.clone(),
+            let passphrase = match saved.take() {
+                Some(passphrase) => passphrase,
+                None => {
+                    let kind = SecretKind::Passphrase {
+                        key_file: self.path.clone(),
+                    };
+                    let note = again("The passphrase was wrong.", attempt);
+                    context
+                        .ask(|reply| Prompt::Secret { kind, note, reply })
+                        .await
+                        .ok_or(SessionError::Cancelled)?
+                }
             };
-            let note = again("The passphrase was wrong.", attempt);
-            let passphrase = context
-                .ask(|reply| Prompt::Secret { kind, note, reply })
-                .await
-                .ok_or(SessionError::Cancelled)?;
             if let Ok(key) = self.decode(Some(passphrase)).await {
                 return Ok(key);
             }
@@ -132,7 +144,7 @@ struct Login<'a> {
     handle: &'a mut Handle<Client>,
     user: &'a str,
     target: String,
-    /// Typed together with the user name. Used once.
+    /// From the vault, or typed together with the user name. Used once.
     given: Option<SecretString>,
     context: &'a Context,
 }
@@ -141,10 +153,15 @@ pub(super) async fn login(
     handle: &mut Handle<Client>,
     options: &Options,
     key: Option<KeyFile>,
+    saved: Option<Saved>,
     context: &Context,
 ) -> Result<(), SessionError> {
     let mut target = options.target.clone();
-    let mut given = None;
+    let (mut given, passphrase) = match saved {
+        Some(Saved::Password(password)) => (Some(password), None),
+        Some(Saved::Passphrase(passphrase)) => (None, Some(passphrase)),
+        None => (None, None),
+    };
     let user = match target.user.clone() {
         Some(user) => user,
         None => {
@@ -161,7 +178,7 @@ pub(super) async fn login(
         given,
         context,
     };
-    login.run(key).await
+    login.run(key, passphrase).await
 }
 
 /// The password is asked for at once as well, to save a second dialog.
@@ -189,7 +206,11 @@ async fn ask_user(
 }
 
 impl Login<'_> {
-    async fn run(&mut self, key: Option<KeyFile>) -> Result<(), SessionError> {
+    async fn run(
+        &mut self,
+        key: Option<KeyFile>,
+        passphrase: Option<SecretString>,
+    ) -> Result<(), SessionError> {
         // Asking for "none" is how a client learns which methods there are.
         let first = reply(self.handle.authenticate_none(self.user)).await?;
         let Outcome::Refused {
@@ -204,7 +225,7 @@ impl Login<'_> {
         let key_given = key.is_some();
         if let Some(key) = key {
             let path = key.path.display().to_string();
-            match self.with_key(key).await? {
+            match self.with_key(key, passphrase).await? {
                 Outcome::Success => return Ok(()),
                 Outcome::Refused {
                     remaining, partial, ..
@@ -259,8 +280,12 @@ impl Login<'_> {
         Err(SessionError::LoginFailed { attempts: failed })
     }
 
-    async fn with_key(&mut self, key: KeyFile) -> Result<Outcome, SessionError> {
-        let key = Arc::new(key.unlock(self.context).await?);
+    async fn with_key(
+        &mut self,
+        key: KeyFile,
+        passphrase: Option<SecretString>,
+    ) -> Result<Outcome, SessionError> {
+        let key = Arc::new(key.unlock(passphrase, self.context).await?);
         let hash = if key.algorithm().is_rsa() {
             // If the server does not say what it supports, do not fall back to SHA-1.
             reply(self.handle.best_supported_rsa_hash())

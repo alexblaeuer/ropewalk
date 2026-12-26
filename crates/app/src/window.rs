@@ -9,11 +9,13 @@ use gtk::{gio, glib};
 use ropewalk_core::layout::Side;
 use ropewalk_core::session::Sessions;
 use ropewalk_core::storage::Storage;
+use ropewalk_core::vault::{Status, Vault};
 
 use crate::args::Start;
 use crate::dialogs;
 use crate::library::Library;
 use crate::pane::Source;
+use crate::safe::Safe;
 use crate::side_split::SMALLEST_WINDOW;
 use crate::tree_panel::TreePanel;
 use crate::workspace::Workspace;
@@ -55,7 +57,20 @@ const TREE_ACTIONS: [(&str, Run<TreePanel>); 11] = [
     ("reload", TreePanel::reload),
 ];
 
-pub fn open(app: &adw::Application, sessions: &Sessions, storage: &Storage, start: Start) {
+const VAULT_ACTIONS: [(&str, Run<Safe>); 4] = [
+    ("credentials", Safe::show_credentials),
+    ("lock-vault", Safe::lock_now),
+    ("unlock-vault", Safe::unlock),
+    ("switch-vault", Safe::switch),
+];
+
+pub fn open(
+    app: &adw::Application,
+    sessions: &Sessions,
+    storage: &Storage,
+    vault: &Vault,
+    start: Start,
+) {
     let header = adw::HeaderBar::builder().show_title(false).build();
     header.pack_start(&logo());
     header.pack_start(
@@ -87,7 +102,7 @@ pub fn open(app: &adw::Application, sessions: &Sessions, storage: &Storage, star
     let actions = window.downgrade();
     let tree: Rc<RefCell<Weak<TreePanel>>> = Rc::default();
     let shown = tree.clone();
-    let workspace = Workspace::new(&window, sessions, &library, move |workspace| {
+    let workspace = Workspace::new(&window, sessions, &library, vault, move |workspace| {
         if let Some(window) = actions.upgrade() {
             enable(&window, &PANE_ACTIONS.map(|a| a.0), workspace.has_pane());
         }
@@ -106,6 +121,9 @@ pub fn open(app: &adw::Application, sessions: &Sessions, storage: &Storage, star
     });
     tree.replace(Rc::downgrade(&panel));
     add_actions(app, &window, &workspace, &panel);
+    let safe = workspace.safe.clone();
+    show_vault_state(&window, &workspace, &panel);
+    safe.watch(&window);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.append(&header);
@@ -119,6 +137,7 @@ pub fn open(app: &adw::Application, sessions: &Sessions, storage: &Storage, star
     }
     // Shown once the tree is there, so that it does not jump.
     glib::spawn_future_local(async move {
+        safe.load().await;
         panel.load().await;
         window.present();
         if !workspace.has_pane() {
@@ -167,6 +186,17 @@ fn menu_bar() -> gtk::PopoverMenuBar {
     ] {
         bar.append_submenu(Some(name), &menu(entries));
     }
+    let vault = menu(&[("Credentials…", "win.credentials", "")]);
+    // Only the one that is possible is shown.
+    for (label, action) in [
+        ("Lock now", "win.lock-vault"),
+        ("Unlock…", "win.unlock-vault"),
+    ] {
+        let item = gio::MenuItem::new(Some(label), Some(action));
+        item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+        vault.append_item(&item);
+    }
+    bar.append_submenu(Some("Vault"), &vault);
     gtk::PopoverMenuBar::from_model(Some(&bar))
 }
 
@@ -224,11 +254,40 @@ fn add_actions(
         add_action(window, dialogs, panel, name, run);
         enable(window, &[name], false);
     }
+    for (name, run) in VAULT_ACTIONS {
+        add_action(window, dialogs, &workspace.safe, name, run);
+    }
     app.set_accels_for_action("win.open-selected", &["<Control><Shift>t"]);
     let theme = gio::SimpleAction::new("switch-theme", None);
     theme.connect_activate(|_, _| switch_theme());
     window.add_action(&theme);
     enable(window, &PANE_ACTIONS.map(|a| a.0), false);
+}
+
+/// Menu, status bar and tree follow the state of the vault.
+fn show_vault_state(
+    window: &adw::ApplicationWindow,
+    workspace: &Rc<Workspace>,
+    panel: &Rc<TreePanel>,
+) {
+    let window = window.downgrade();
+    let safe = workspace.safe.clone();
+    let (workspace, panel) = (Rc::downgrade(workspace), Rc::downgrade(panel));
+    let show = move || {
+        let (Some(window), Some(workspace), Some(panel)) =
+            (window.upgrade(), workspace.upgrade(), panel.upgrade())
+        else {
+            return false;
+        };
+        let status = workspace.safe.vault.status();
+        enable(&window, &["lock-vault"], status == Status::Open);
+        enable(&window, &["unlock-vault"], status != Status::Open);
+        workspace.status.set_vault(status);
+        panel.refresh();
+        true
+    };
+    show();
+    safe.on_change(show);
 }
 
 fn enable(window: &adw::ApplicationWindow, names: &[&str], enabled: bool) {
@@ -271,6 +330,7 @@ fn close_with_care(
             return glib::Propagation::Stop;
         }
         workspace.close_all();
+        let safe = workspace.safe.clone();
         let (hold, sessions, panel) = (app.hold(), sessions.clone(), panel.clone());
         glib::spawn_future_local(async move {
             if glib::future_with_timeout(GOODBYE, panel.save_all())
@@ -279,6 +339,14 @@ fn close_with_care(
             {
                 tracing::warn!("the connections could not be saved in time");
             }
+            let vault = &safe.vault;
+            if glib::future_with_timeout(GOODBYE, vault.finished())
+                .await
+                .is_err()
+            {
+                tracing::warn!("the vault could not be saved in time");
+            }
+            vault.lock();
             let ended = glib::future_with_timeout(GOODBYE, sessions.all_ended()).await;
             if ended.is_err() {
                 tracing::warn!("some connections did not end in time");

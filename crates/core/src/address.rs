@@ -18,7 +18,7 @@ pub struct Target {
     pub port: u16,
 }
 
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum AddressError {
     #[error("The user name is missing. Use the form user@host.")]
     MissingUser,

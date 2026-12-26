@@ -9,10 +9,12 @@ use gtk::{gdk, gio, glib};
 use ropewalk_core::layout::{Layout, Node, PaneId, Side, Size};
 use ropewalk_core::session::Sessions;
 use ropewalk_core::tree::Id;
+use ropewalk_core::vault::Vault;
 
 use crate::dialogs;
 use crate::library::Library;
 use crate::pane::{DraggedPane, Pane, Request, Source, State};
+use crate::safe::Safe;
 use crate::split::{Change, DIVIDER, SplitView};
 use crate::status_bar::StatusBar;
 use crate::tree_view::DraggedItems;
@@ -26,6 +28,7 @@ pub struct Workspace {
     pub root: gtk::Stack,
     pub status: StatusBar,
     pub dialogs: Rc<dialogs::Queue>,
+    pub safe: Rc<Safe>,
     view: adw::TabView,
     sessions: Sessions,
     library: Rc<Library>,
@@ -178,6 +181,7 @@ impl Workspace {
         window: &adw::ApplicationWindow,
         sessions: &Sessions,
         library: &Rc<Library>,
+        vault: &Vault,
         changed: impl Fn(&Self) + 'static,
     ) -> Rc<Self> {
         let view = adw::TabView::new();
@@ -210,15 +214,23 @@ impl Workspace {
         let status = StatusBar::new();
 
         let workspace = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
-            let weak = weak.clone();
+            let this = weak.clone();
+            let dialogs = dialogs::Queue::new(window, move |before| {
+                if let Some(workspace) = this.upgrade() {
+                    workspace.focus_after_dialog(before);
+                }
+            });
+            let this = weak.clone();
+            let safe = Safe::new(vault.clone(), library, &dialogs, move |text| {
+                if let Some(workspace) = this.upgrade() {
+                    workspace.status.show(text);
+                }
+            });
             Self {
                 root,
                 status,
-                dialogs: dialogs::Queue::new(window, move |before| {
-                    if let Some(workspace) = weak.upgrade() {
-                        workspace.focus_after_dialog(before);
-                    }
-                }),
+                dialogs,
+                safe,
                 view,
                 sessions: sessions.clone(),
                 library: library.clone(),
@@ -444,6 +456,7 @@ impl Workspace {
             &self.sessions,
             &self.dialogs,
             &self.library,
+            &self.safe,
             source,
             move |pane, request| {
                 if let Some(workspace) = weak.upgrade() {

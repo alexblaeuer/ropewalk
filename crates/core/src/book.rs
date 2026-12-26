@@ -44,6 +44,15 @@ impl Book {
         Ok(result)
     }
 
+    /// Changes the tree and all earlier ones, so that undoing something else
+    /// does not bring the old state back. This is not a step itself.
+    pub fn change_for_good(&mut self, change: impl Fn(&mut Tree)) {
+        change(Arc::make_mut(&mut self.tree));
+        for (_, tree) in &mut self.undo {
+            change(Arc::make_mut(tree));
+        }
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -59,8 +68,9 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tree::Place;
+    use crate::settings::Login;
     use crate::tree::tests::{folder, sample};
+    use crate::tree::{Id, Place};
 
     #[test]
     fn undoes_steps_in_reverse_order() {
@@ -87,6 +97,30 @@ mod tests {
         assert_eq!(book.undo().as_deref(), Some("move"));
         assert_eq!(**book.tree(), tree);
         assert_eq!(book.undo(), None);
+    }
+
+    #[test]
+    fn a_forgotten_credential_does_not_come_back() {
+        let (tree, ids) = sample();
+        let mut book = Book::new(tree);
+        let credential = Id::new_v4();
+        let mut item = book.tree().get(ids["a"]).unwrap().clone();
+        item.settings.login = Some(Login::Credential { id: credential });
+        book.change("edit", |tree| tree.edit(ids["a"], item))
+            .unwrap();
+        assert_eq!(book.tree().uses_of_credential(credential), [ids["a"]]);
+        book.change("delete", |tree| {
+            tree.remove(&[ids["a"]]);
+            Ok(())
+        })
+        .unwrap();
+        book.change_for_good(|tree| tree.forget_credential(credential));
+        assert_eq!(book.undo().as_deref(), Some("delete"));
+        assert!(book.tree().uses_of_credential(credential).is_empty());
+        let login = &book.tree().get(ids["a"]).unwrap().settings.login;
+        assert_eq!(*login, Some(Login::Ask { user: None }));
+        // The steps themselves are still there.
+        assert_eq!(book.undo().as_deref(), Some("edit"));
     }
 
     #[test]

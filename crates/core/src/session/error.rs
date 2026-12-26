@@ -57,7 +57,10 @@ pub enum SessionError {
     LoginFailed { attempts: u32 },
     #[error("The server did not accept the key, and offers no login with a password.")]
     KeyRefused,
-    #[error("The server only accepts a key. Start Ropewalk with -i and the path of your key file.")]
+    #[error(
+        "The server only accepts a key. Use a credential with a key file, or start Ropewalk with -i \
+         and the path of the file."
+    )]
     KeyNeeded,
     #[error("The server offers no login method that Ropewalk supports.")]
     NoLoginMethod,

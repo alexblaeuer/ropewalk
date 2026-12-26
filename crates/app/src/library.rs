@@ -9,6 +9,7 @@ use std::time::Duration;
 use gtk::glib;
 use ropewalk_core::Target;
 use ropewalk_core::book::Book;
+use ropewalk_core::settings::Login;
 use ropewalk_core::storage::{Storage, StorageError};
 use ropewalk_core::tree::{Id, Tree, TreeError};
 
@@ -74,6 +75,13 @@ impl Library {
         Some((tree.get(id)?.name.clone(), tree.target(id)?))
     }
 
+    /// How a connection logs in.
+    pub fn login(&self, id: Id) -> Option<Login> {
+        let tree = self.tree();
+        tree.get(id)?;
+        Some(tree.effective(id, |s| &s.login).value)
+    }
+
     /// Reads the file, also again after a problem. Forgets what could be undone.
     pub async fn load(&self) {
         self.saved().await;
@@ -97,6 +105,20 @@ impl Library {
         self.save();
         self.tell(Notice::Changed);
         Ok(result)
+    }
+
+    /// Whatever uses this credential asks for the login from now on, also after
+    /// undoing something. Returns whether that was saved.
+    pub async fn forget_credential(self: &Rc<Self>, id: Id) -> bool {
+        self.saved().await;
+        self.book
+            .borrow_mut()
+            .change_for_good(|tree| tree.forget_credential(id));
+        self.save();
+        self.tell(Notice::Changed);
+        self.saved().await;
+        // Otherwise the change was taken back.
+        self.tree().uses_of_credential(id).is_empty()
     }
 
     /// Returns what was undone.

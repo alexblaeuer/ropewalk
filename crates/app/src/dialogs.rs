@@ -68,11 +68,32 @@ impl Queue {
         dialog.present(Some(&window));
     }
 
+    /// Shows a dialog on top of the current one, which needs its answer.
+    pub fn show_over(self: &Rc<Self>, dialog: adw::AlertDialog) {
+        if !self.is_busy() {
+            self.show(dialog);
+        } else if let Some(window) = self.window.upgrade() {
+            dialog.present(Some(&window));
+        }
+    }
+
+    /// Shows a waiting dialog now, on top of the current one.
+    pub fn raise(self: &Rc<Self>, dialog: &adw::AlertDialog) {
+        let mut waiting = self.waiting.borrow_mut();
+        let before = waiting.len();
+        waiting.retain(|other| other != dialog);
+        let was_waiting = waiting.len() < before;
+        drop(waiting);
+        if was_waiting {
+            self.show_over(dialog.clone());
+        }
+    }
+
     /// Closes a dialog, or forgets it if its turn has not come.
     pub fn dismiss(&self, dialog: &adw::AlertDialog) {
         self.waiting.borrow_mut().retain(|other| other != dialog);
-        let showing = self.showing.borrow().as_ref() == Some(dialog);
-        if showing {
+        // Not only the current one: there may be others on top of it.
+        if dialog.is_mapped() {
             dialog.force_close();
         }
     }
@@ -125,6 +146,14 @@ pub fn not_saved(error: &str, reload: impl FnOnce() + 'static) -> adw::AlertDial
          what it contains now."
     );
     confirm("The change was not saved", &body, "Load again", reload)
+}
+
+/// Says what went wrong.
+pub fn problem(heading: &str, body: &str) -> adw::AlertDialog {
+    let dialog = adw::AlertDialog::new(Some(heading), Some(body));
+    dialog.add_responses(&[(CANCEL, "Close")]);
+    dialog.set_close_response(CANCEL);
+    dialog
 }
 
 fn confirm(
@@ -382,13 +411,13 @@ fn host_key(prompt: &HostKeyPrompt) -> adw::AlertDialog {
 }
 
 /// A dialog with labelled text fields.
-struct Form {
-    dialog: adw::AlertDialog,
+pub struct Form {
+    pub dialog: adw::AlertDialog,
     fields: gtk::Box,
 }
 
 impl Form {
-    fn new(heading: &str, body: &str, note: Option<&str>, button: &str) -> Self {
+    pub fn new(heading: &str, body: &str, note: Option<&str>, button: &str) -> Self {
         let dialog = adw::AlertDialog::new(Some(heading), Some(body));
         let fields = gtk::Box::new(gtk::Orientation::Vertical, 6);
         if let Some(note) = note {
@@ -407,7 +436,7 @@ impl Form {
         Self { dialog, fields }
     }
 
-    fn add(&self, label: &str, visible: bool) -> gtk::Editable {
+    pub fn add(&self, label: &str, visible: bool) -> gtk::Editable {
         let entry: gtk::Editable = if visible {
             gtk::Entry::builder()
                 .activates_default(true)
@@ -435,8 +464,12 @@ impl Form {
     }
 }
 
-fn take_text(entry: &gtk::Editable) -> SecretString {
-    let secret = SecretString::from(entry.text().as_str());
+pub fn secret_text(entry: &gtk::Editable) -> SecretString {
+    SecretString::from(entry.text().as_str())
+}
+
+pub fn take_text(entry: &gtk::Editable) -> SecretString {
+    let secret = secret_text(entry);
     entry.set_text("");
     secret
 }

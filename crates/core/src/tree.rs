@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 use crate::address::{AddressError, Target, check_host};
-use crate::settings::{Effective, Origin, Settings, nearest};
+use crate::settings::{Effective, Login, Origin, Settings, nearest};
 use crate::text::is_plain;
 
 pub type Id = uuid::Uuid;
@@ -70,6 +70,8 @@ pub enum TreeError {
     LongNotes,
     #[error("{0}")]
     Address(#[from] AddressError),
+    #[error("Choose a credential.")]
+    NoCredential,
     #[error("A folder cannot be moved into itself.")]
     IntoItself,
     #[error("This folder no longer exists.")]
@@ -252,7 +254,30 @@ impl Tree {
         })
     }
 
+    /// Folders and connections that have this credential set themselves, in
+    /// the order of the tree.
+    pub fn uses_of_credential(&self, credential: Id) -> Vec<Id> {
+        let uses = |id: &Id| {
+            let login = self.get(*id).and_then(|item| item.settings.login.as_ref());
+            login.and_then(Login::credential) == Some(credential)
+        };
+        self.walk(None)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(uses)
+            .collect()
+    }
+
     // Changes
+
+    /// Everything that uses this credential asks for the login instead.
+    pub fn forget_credential(&mut self, credential: Id) {
+        for id in self.uses_of_credential(credential) {
+            if let Some(item) = self.items.get_mut(&id) {
+                item.settings.login = Some(Login::default());
+            }
+        }
+    }
 
     fn check_parent(&self, parent: Option<Id>) -> Result<(), TreeError> {
         match parent {

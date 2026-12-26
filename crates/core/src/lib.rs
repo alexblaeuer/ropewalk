@@ -6,10 +6,12 @@ mod files;
 pub mod known_hosts;
 pub mod layout;
 pub mod rows;
+mod sealed;
 pub mod session;
 pub mod settings;
 pub mod storage;
 mod text;
 pub mod tree;
+pub mod vault;
 
 pub use address::{AddressError, Target, check_host, check_user};

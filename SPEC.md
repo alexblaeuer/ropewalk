@@ -94,7 +94,7 @@ If `connections.toml` was changed by something else since it was read (for examp
 
 **Credential** (in the vault): id, name, user name, and either a password or a key file path with an optional passphrase. The private key itself stays in its file.
 
-Deleting a credential that is in use shows where it is used and asks first. Affected entries change to `ask`. The same applies to deleting a connection used as a jump host (changes to none) and a highlight set in use (changes to none).
+Deleting a credential that is in use shows where it is used and asks first. Affected entries change to `ask`, and undo does not bring the credential back. A connection whose credential does not exist says so and asks for the login. The same applies to deleting a connection used as a jump host (changes to none) and a highlight set in use (changes to none).
 
 ## 4. Connection tree
 
@@ -117,12 +117,14 @@ Deleting a credential that is in use shows where it is used and asks first. Affe
 
 ## 5. Vault
 
-- Created on first use of a saved credential or NetBox token. The master password is entered twice and needs at least 10 characters **[assumed]**. State clearly that it cannot be recovered.
+- Created on first use of a saved credential or NetBox token. The master password is entered twice and needs at least 10 characters. State clearly that it cannot be recovered.
 - Key derivation: Argon2id, 64 MiB memory, 3 passes, 4 lanes, 16-byte random salt. Parameters are stored in the file header so they can be raised later. Reject header values outside sane limits before allocating memory.
 - Encryption: XChaCha20-Poly1305 over the whole credential list, with a new 24-byte random nonce on every save. The header is authenticated as associated data.
-- Changing the master password re-encrypts with a new salt.
+- Changing the master password asks for the current one and re-encrypts with a new salt. Once the new file is written and verified, the `.bak` is deleted, because it would still open with the old password.
 - Asked for at the first connection that needs it. A wrong password and a damaged file both fail to decrypt, so the message mentions both.
-- Locks after 15 minutes without app activity (configurable, can be turned off) and through a menu item **[assumed]**. Locking wipes the key and credentials from memory and leaves open sessions running.
+- Locks after 15 minutes without app activity (5, 15, 30, 60 minutes or never, chosen in the Credentials dialog) and through a menu item. Keys, clicks and scrolling in Ropewalk count as activity, server output does not. Time in suspend counts as idle. Locking wipes the key and credentials from memory and leaves open sessions running.
+- The names of credentials are only shown while the vault is open.
+- If the vault was changed by something else since it was read, it is not overwritten: it is locked, and the change has to be made again.
 - Passwords are hidden in dialogs. Copying one to the clipboard is not offered in v1.
 
 Known limit: `russh` takes passwords as ordinary strings, so a short-lived copy cannot be wiped by us. Keep our own copies wiped and the hand-over as late as possible.
@@ -147,7 +149,7 @@ Offer the key types already stored for a host first. Do not offer host certifica
 - Request `xterm-256color` and a shell. Pass the terminal size at start and after each change.
 - After a disconnect the text stays readable. Enter reconnects in the same pane **[assumed]**.
 - Key login needs the exact path of the key file (on the command line: `-i <file>`). Ropewalk never looks for keys in the usual places and does not read `~/.ssh/config`.
-- Failed login: up to 3 attempts with a prompt, then stop. A stored password is tried only once, so accounts do not get locked.
+- Failed login: up to 3 attempts with a prompt, then stop. A stored password is tried only once and counts as an attempt, so accounts do not get locked. A password typed after that is not saved.
 - Fast output (`cat` on a large file) must not freeze the window or grow memory without limit. Use bounded channels so the SSH window slows the server down.
 
 ### Terminal widget

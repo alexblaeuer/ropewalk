@@ -45,11 +45,20 @@ pub enum StorageError {
 
 /// `$XDG_CONFIG_HOME/ropewalk`
 pub fn config_folder() -> Option<PathBuf> {
-    let set = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    our_folder("XDG_CONFIG_HOME", ".config")
+}
+
+/// `$XDG_DATA_HOME/ropewalk`
+pub fn data_folder() -> Option<PathBuf> {
+    our_folder("XDG_DATA_HOME", ".local/share")
+}
+
+fn our_folder(variable: &str, in_home: &str) -> Option<PathBuf> {
+    let set = std::env::var_os(variable).map(PathBuf::from);
     // The standard says to ignore relative paths.
     let base = set
         .filter(|path| path.is_absolute())
-        .or_else(|| Some(std::env::home_dir()?.join(".config")))?;
+        .or_else(|| Some(std::env::home_dir()?.join(in_home)))?;
     Some(base.join("ropewalk"))
 }
 
@@ -61,7 +70,7 @@ struct Header {
 }
 
 /// `None` if there is no file.
-fn read(path: &Path) -> Result<Option<Vec<u8>>, StorageError> {
+pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>, StorageError> {
     let unreadable = |reason| StorageError::Unreadable {
         path: path.to_owned(),
         reason,
@@ -112,7 +121,7 @@ fn parse<T: DeserializeOwned>(path: &Path, bytes: &[u8]) -> Result<T, StorageErr
 
 /// Writes a file and keeps the previous content as `.bak`. `check` sees the
 /// current content and can refuse. Other instances of Ropewalk wait meanwhile.
-fn replace(
+pub(crate) fn replace(
     path: &Path,
     new: &[u8],
     check: impl FnOnce(Option<&[u8]>) -> Result<(), StorageError>,
@@ -145,7 +154,7 @@ fn replace(
     write_atomically(path, new).map_err(unwritable)
 }
 
-fn plain_reason(error: &io::Error) -> String {
+pub(crate) fn plain_reason(error: &io::Error) -> String {
     let text = error.to_string();
     text.split(" (os error")
         .next()
@@ -341,32 +350,68 @@ pub struct WindowState {
     pub open_folders: BTreeSet<Id>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VaultSettings {
+    /// Lock after this time without activity. 0 means never.
+    pub lock_after_minutes: u32,
+}
+
+impl Default for VaultSettings {
+    fn default() -> Self {
+        Self {
+            lock_after_minutes: 15,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SettingsContent {
     version: u32,
     #[serde(default)]
     window: WindowState,
+    #[serde(default)]
+    vault: VaultSettings,
 }
 
-fn load_settings(path: &Path) -> Result<WindowState, StorageError> {
-    match read(path)? {
-        Some(bytes) => parse::<SettingsContent>(path, &bytes).map(|content| content.window),
-        None => Ok(WindowState::default()),
+impl Default for SettingsContent {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            window: WindowState::default(),
+            vault: VaultSettings::default(),
+        }
     }
 }
 
-/// With several instances, the last one wins: this is only about the looks.
-fn save_settings(path: &Path, window: &WindowState) -> Result<(), StorageError> {
-    let content = SettingsContent {
-        version: VERSION,
-        window: window.clone(),
+fn load_settings(path: &Path) -> Result<SettingsContent, StorageError> {
+    match read(path)? {
+        Some(bytes) => parse(path, &bytes),
+        None => Ok(SettingsContent::default()),
+    }
+}
+
+/// Changes one part and keeps the others as they are in the file. With several
+/// instances, the last one wins.
+fn change_settings(
+    path: &Path,
+    change: impl FnOnce(&mut SettingsContent),
+) -> Result<(), StorageError> {
+    let before = read(path)?;
+    let mut content = match &before {
+        Some(bytes) => parse(path, bytes)?,
+        None => SettingsContent::default(),
     };
+    change(&mut content);
     replace(path, &write_text(path, &content)?, |current| {
-        let Some(current) = current else {
-            return Ok(());
-        };
-        parse::<SettingsContent>(path, current).map(|_| ())
+        if current == before.as_deref() {
+            Ok(())
+        } else {
+            Err(StorageError::ChangedOnDisk {
+                path: path.to_owned(),
+            })
+        }
     })
 }
 
@@ -381,7 +426,9 @@ pub struct Storage {
 
 struct Files {
     tree: Mutex<TreeFile>,
-    settings: PathBuf,
+    folder: PathBuf,
+    /// Locked while the file is read, changed and written.
+    settings: Mutex<PathBuf>,
 }
 
 impl Storage {
@@ -393,7 +440,8 @@ impl Storage {
                     path: folder.join("connections.toml"),
                     known: Known::Nothing,
                 }),
-                settings: folder.join("settings.toml"),
+                settings: Mutex::new(folder.join("settings.toml")),
+                folder,
             })
         });
         Self { runtime, files }
@@ -404,7 +452,7 @@ impl Storage {
         work: impl FnOnce(&Files) -> Result<T, StorageError> + Send + 'static,
     ) -> Result<T, StorageError> {
         let files = self.files.clone().ok_or(StorageError::NoHome)?;
-        let path = files.settings.with_file_name("");
+        let path = files.folder.clone();
         self.runtime
             .spawn_blocking(move || work(&files))
             .await
@@ -433,12 +481,47 @@ impl Storage {
     }
 
     pub async fn load_window(&self) -> Result<WindowState, StorageError> {
-        self.run(|files| load_settings(&files.settings)).await
+        self.load_part(|content| content.window).await
     }
 
     pub async fn save_window(&self, state: WindowState) -> Result<(), StorageError> {
-        self.run(move |files| save_settings(&files.settings, &state))
-            .await
+        self.save_part(move |content| content.window = state).await
+    }
+
+    pub async fn load_vault_settings(&self) -> Result<VaultSettings, StorageError> {
+        self.load_part(|content| content.vault).await
+    }
+
+    pub async fn save_vault_settings(&self, vault: VaultSettings) -> Result<(), StorageError> {
+        self.save_part(move |content| content.vault = vault).await
+    }
+
+    async fn load_part<T: Send + 'static>(
+        &self,
+        part: impl FnOnce(SettingsContent) -> T + Send + 'static,
+    ) -> Result<T, StorageError> {
+        self.run(|files| {
+            let path = files
+                .settings
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            load_settings(&path).map(part)
+        })
+        .await
+    }
+
+    async fn save_part(
+        &self,
+        change: impl FnOnce(&mut SettingsContent) + Send + 'static,
+    ) -> Result<(), StorageError> {
+        self.run(|files| {
+            let path = files
+                .settings
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            change_settings(&path, change)
+        })
+        .await
     }
 }
 
@@ -489,7 +572,7 @@ mod tests {
         });
         tree.edit(ids["b"], item).unwrap();
         let mut item = connection("v6", None);
-        item.settings.login = Some(Login::Ask { user: None });
+        item.settings.login = Some(Login::Credential { id: Id::new_v4() });
         item.kind = Kind::Connection {
             host: "2001:db8::1".into(),
             port: 2222,
@@ -636,6 +719,18 @@ mod tests {
         };
         storage.save_window(state.clone()).await.unwrap();
         assert_eq!(storage.load_window().await, Ok(state.clone()));
+        // The parts do not overwrite each other.
+        let vault = VaultSettings {
+            lock_after_minutes: 0,
+        };
+        assert_eq!(
+            storage.load_vault_settings().await,
+            Ok(VaultSettings::default())
+        );
+        storage.save_vault_settings(vault.clone()).await.unwrap();
+        assert_eq!(storage.load_window().await, Ok(state.clone()));
+        storage.save_window(state.clone()).await.unwrap();
+        assert_eq!(storage.load_vault_settings().await, Ok(vault));
         fs::write(folder.join("settings.toml"), "version = 9\n").unwrap();
         assert!(storage.save_window(state).await.is_err());
         let none = Storage::new(tokio::runtime::Handle::current(), None);
