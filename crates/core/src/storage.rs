@@ -576,6 +576,11 @@ fn save_inventory(path: &Path, inventory: &Inventory) -> Result<(), StorageError
 
 // settings.toml
 
+pub const MAX_SCROLLBACK: u32 = 1_000_000;
+/// In characters.
+const MAX_FILE_NAME: usize = 200;
+const MAX_FONT: usize = 200;
+
 /// The settings that an export can contain. How the window looks belongs to
 /// this computer.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -584,6 +589,46 @@ pub struct AppSettings {
     pub vault: VaultSettings,
     pub log: LogSettings,
     pub terminal: TerminalSettings,
+    pub appearance: AppearanceSettings,
+}
+
+impl AppSettings {
+    /// What is wrong with a value, if anything is.
+    pub fn problem(&self) -> Option<&'static str> {
+        let is_plain = |text: &str, max: usize| {
+            text.chars().count() <= max && !text.chars().any(char::is_control)
+        };
+        if !is_plain(&self.log.file_name, MAX_FILE_NAME) {
+            Some("the file name for logs is too long or has special characters")
+        } else if self.terminal.scrollback_lines > MAX_SCROLLBACK {
+            Some("there are too many scrollback lines")
+        } else if !is_plain(self.terminal.font.as_deref().unwrap_or_default(), MAX_FONT) {
+            Some("the name of the font is too long or has special characters")
+        } else {
+            None
+        }
+    }
+}
+
+/// Which colours the window has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Theme {
+    /// Like the desktop.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AppearanceSettings {
+    pub theme: Theme,
 }
 
 /// How the window looked last time.
@@ -645,14 +690,32 @@ impl Default for LogSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TerminalSettings {
     /// For sessions where neither the connection nor a folder says otherwise.
     pub color_scheme: Scheme,
+    /// Name and size, for example "Monospace 11". `None` means the monospace
+    /// font of the system.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    pub scrollback_lines: u32,
+    /// Ask before text with a line break is pasted.
+    pub confirm_paste: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+impl Default for TerminalSettings {
+    fn default() -> Self {
+        Self {
+            color_scheme: Scheme::default(),
+            font: None,
+            scrollback_lines: 10_000,
+            confirm_paste: true,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SettingsContent {
     version: u32,
@@ -666,6 +729,8 @@ struct SettingsContent {
     command_bar: CommandBarSettings,
     #[serde(default)]
     terminal: TerminalSettings,
+    #[serde(default)]
+    appearance: AppearanceSettings,
 }
 
 impl Default for SettingsContent {
@@ -677,14 +742,26 @@ impl Default for SettingsContent {
             log: LogSettings::default(),
             command_bar: CommandBarSettings::default(),
             terminal: TerminalSettings::default(),
+            appearance: AppearanceSettings::default(),
         }
     }
 }
 
 fn load_settings(path: &Path) -> Result<SettingsContent, StorageError> {
     match read(path)? {
-        Some(bytes) => parse(path, &bytes),
+        Some(bytes) => parse_settings(path, &bytes),
         None => Ok(SettingsContent::default()),
+    }
+}
+
+fn parse_settings(path: &Path, bytes: &[u8]) -> Result<SettingsContent, StorageError> {
+    let content: SettingsContent = parse(path, bytes)?;
+    match AppSettings::from(content.clone()).problem() {
+        Some(problem) => Err(StorageError::Damaged {
+            path: path.to_owned(),
+            reason: problem.into(),
+        }),
+        None => Ok(content),
     }
 }
 
@@ -694,6 +771,7 @@ impl From<SettingsContent> for AppSettings {
             vault: content.vault,
             log: content.log,
             terminal: content.terminal,
+            appearance: content.appearance,
         }
     }
 }
@@ -707,6 +785,7 @@ pub(crate) fn change_app_settings(path: &Path, settings: AppSettings) -> Result<
         content.vault = settings.vault;
         content.log = settings.log;
         content.terminal = settings.terminal;
+        content.appearance = settings.appearance;
     })
 }
 
@@ -718,7 +797,7 @@ fn change_settings(
 ) -> Result<(), StorageError> {
     let before = read(path)?;
     let mut content = match &before {
-        Some(bytes) => parse(path, bytes)?,
+        Some(bytes) => parse_settings(path, bytes)?,
         None => SettingsContent::default(),
     };
     change(&mut content);
@@ -917,14 +996,6 @@ impl Storage {
         self.save_part(move |content| content.vault = vault).await
     }
 
-    pub async fn load_log_settings(&self) -> Result<LogSettings, StorageError> {
-        self.load_part(|content| content.log).await
-    }
-
-    pub async fn load_terminal_settings(&self) -> Result<TerminalSettings, StorageError> {
-        self.load_part(|content| content.terminal).await
-    }
-
     pub async fn load_command_bar(&self) -> Result<CommandBarSettings, StorageError> {
         self.load_part(|content| content.command_bar).await
     }
@@ -935,7 +1006,38 @@ impl Storage {
     }
 
     pub async fn load_app_settings(&self) -> Result<AppSettings, StorageError> {
-        self.load_part(Into::into).await
+        self.run(|files| {
+            let path = files
+                .settings
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            load_app_settings(&path)
+        })
+        .await
+    }
+
+    /// Changes some of the settings and returns all of them as they are now.
+    pub async fn edit_app_settings(
+        &self,
+        change: impl FnOnce(&mut AppSettings) + Send + 'static,
+    ) -> Result<AppSettings, StorageError> {
+        self.run(|files| {
+            let path = files
+                .settings
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let mut settings = load_app_settings(&path)?;
+            change(&mut settings);
+            if let Some(problem) = settings.problem() {
+                return Err(StorageError::Unwritable {
+                    path: path.clone(),
+                    reason: problem.into(),
+                });
+            }
+            change_app_settings(&path, settings.clone())?;
+            Ok(settings)
+        })
+        .await
     }
 
     pub(crate) async fn save_app_settings(
@@ -1245,10 +1347,6 @@ mod tests {
         assert_eq!(storage.load_window().await, Ok(state.clone()));
         storage.save_window(state.clone()).await.unwrap();
         assert_eq!(storage.load_vault_settings().await, Ok(vault));
-        assert_eq!(
-            storage.load_log_settings().await,
-            Ok(LogSettings::default())
-        );
         let bar = CommandBarSettings { height: Some(150) };
         storage.save_command_bar(bar.clone()).await.unwrap();
         storage.save_window(state.clone()).await.unwrap();
@@ -1257,13 +1355,73 @@ mod tests {
         let text = "version = 1\n[log]\ntimestamps = true\n";
         fs::write(folder.join("settings.toml"), text).unwrap();
         storage.save_window(state.clone()).await.unwrap();
-        let log = storage.load_log_settings().await.unwrap();
+        let log = storage.load_app_settings().await.unwrap().log;
         assert!(log.timestamps);
         assert_eq!(log.file_name, "{folder}/{name}_{date}_{time}.log");
         fs::write(folder.join("settings.toml"), "version = 9\n").unwrap();
         assert!(storage.save_window(state).await.is_err());
         let none = Storage::new(tokio::runtime::Handle::current(), None, None);
         assert_eq!(none.load_tree().await, Err(StorageError::NoHome));
+    }
+
+    #[tokio::test]
+    async fn app_settings_are_checked_and_leave_the_rest_alone() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.toml");
+        let handle = tokio::runtime::Handle::current();
+        let storage = Storage::new(handle, Some(folder.path().into()), None);
+        let settings = storage.load_app_settings().await.unwrap();
+        assert_eq!(settings, AppSettings::default());
+        assert_eq!(settings.terminal.scrollback_lines, 10_000);
+        assert!(settings.terminal.confirm_paste);
+
+        // A file from before these settings existed
+        let old = "version = 1\n[window]\ntree_width = 300\n[vault]\nlock_after_minutes = 5\n\
+                   [terminal]\ncolor_scheme = \"high-contrast\"\n";
+        fs::write(&path, old).unwrap();
+        let mut expected = storage.load_app_settings().await.unwrap();
+        assert_eq!(expected.terminal.color_scheme, Scheme::HighContrast);
+        assert_eq!(expected.appearance.theme, Theme::System);
+        let changed = storage
+            .edit_app_settings(|settings| {
+                settings.appearance.theme = Theme::Dark;
+                settings.terminal.font = Some("Monospace 14".into());
+                settings.terminal.confirm_paste = false;
+            })
+            .await;
+        expected.appearance.theme = Theme::Dark;
+        expected.terminal.font = Some("Monospace 14".into());
+        expected.terminal.confirm_paste = false;
+        assert_eq!(changed, Ok(expected.clone()));
+        assert_eq!(storage.load_app_settings().await, Ok(expected.clone()));
+        assert_eq!(expected.vault.lock_after_minutes, 5);
+        assert_eq!(storage.load_window().await.unwrap().tree_width, Some(300));
+
+        // Values outside the limits are neither saved nor used
+        let before = fs::read_to_string(&path).unwrap();
+        let bad: [fn(&mut AppSettings); 4] = [
+            |s| s.terminal.scrollback_lines = MAX_SCROLLBACK + 1,
+            |s| s.terminal.font = Some("x".repeat(MAX_FONT + 1)),
+            |s| s.log.file_name = "a\nb".into(),
+            |s| s.log.file_name = "x".repeat(MAX_FILE_NAME + 1),
+        ];
+        for change in bad {
+            let result = storage.edit_app_settings(change).await;
+            assert!(matches!(result, Err(StorageError::Unwritable { .. })));
+            assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        }
+        for text in [
+            "version = 1\n[terminal]\nscrollback_lines = 4000000000\n",
+            "version = 1\n[terminal]\nscrollback_lines = -1\n",
+            "version = 1\n[appearance]\ntheme = \"pink\"\n",
+        ] {
+            fs::write(&path, text).unwrap();
+            let result = storage.load_app_settings().await;
+            assert!(matches!(result, Err(StorageError::Damaged { .. })));
+            assert!(storage.edit_app_settings(|_| {}).await.is_err());
+            assert!(storage.save_window(WindowState::default()).await.is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
     }
 
     #[test]

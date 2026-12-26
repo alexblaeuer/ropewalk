@@ -8,6 +8,9 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.92"
 publish = false
+authors = ["Alex Bläuer <alex.blaeuer@bluewin.ch>"]
+license = "GPL-3.0-or-later"
+repository = "https://github.com/alexblaeuer/ropewalk"
 
 [workspace.dependencies]
 ropewalk-core = { path = "crates/core" }
@@ -50,3 +53,7 @@ memchr.opt-level = 3
 regex.opt-level = 3
 regex-automata.opt-level = 3
 sha2.opt-level = 3
+
+[profile.release]
+lto = "thin"
+strip = true

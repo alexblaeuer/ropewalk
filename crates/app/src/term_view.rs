@@ -7,14 +7,13 @@ use std::cell::{Cell, RefCell};
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{gdk, glib};
+use gtk::{gdk, glib, pango};
 use ropewalk_core::session::TerminalSize;
 use ropewalk_core::settings::Scheme;
+use ropewalk_core::storage::TerminalSettings;
 use vte4::prelude::*;
 
 use crate::style;
-
-const SCROLLBACK_LINES: i64 = 10_000;
 
 mod imp {
     use super::*;
@@ -28,6 +27,7 @@ mod imp {
         last: Cell<(i64, i64)>,
         pub vte: vte4::Terminal,
         pub on_size: RefCell<Option<SizeCallback>>,
+        pub settings: RefCell<Option<TerminalSettings>>,
     }
 
     #[glib::object_subclass]
@@ -89,10 +89,25 @@ impl TermView {
             .build();
         view.add_css_class("terminal");
         let vte = view.vte();
-        vte.set_scrollback_lines(SCROLLBACK_LINES);
         vte.set_mouse_autohide(true);
         vte.set_audible_bell(false);
         view
+    }
+
+    /// Font and scrollback. Fewer lines remove the oldest text at once.
+    pub fn use_settings(&self, settings: TerminalSettings) {
+        let old = self.imp().settings.borrow().clone();
+        let vte = self.vte();
+        let font = &settings.font;
+        if old.as_ref().is_none_or(|old| old.font != *font) {
+            let font = font.as_deref().map(pango::FontDescription::from_string);
+            vte.set_font(font.as_ref());
+        }
+        let lines = settings.scrollback_lines;
+        if old.is_none_or(|old| old.scrollback_lines != lines) {
+            vte.set_scrollback_lines(lines.into());
+        }
+        self.imp().settings.replace(Some(settings));
     }
 
     /// Also changes the text that is there already.

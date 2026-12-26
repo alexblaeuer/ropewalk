@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.alexblaeuer.Ropewalk</id>
+  <name>Ropewalk</name>
+  <summary>SSH sessions in tabs and split panes</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.alexblaeuer">
+    <name>Alex Bläuer</name>
+  </developer>
+  <description>
+    <p>Ropewalk keeps your SSH connections in a tree of folders and opens them in tabs and split panes.</p>
+    <ul>
+      <li>Settings such as login and logging are inherited from folders</li>
+      <li>Shared credentials in an encrypted vault</li>
+      <li>One command for many sessions</li>
+      <li>Session logs, jump hosts and highlighted words</li>
+      <li>Devices from NetBox, read-only</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.alexblaeuer.Ropewalk.desktop</launchable>
+  <provides>
+    <binary>ropewalk</binary>
+  </provides>
+  <url type="homepage">https://github.com/alexblaeuer/ropewalk</url>
+  <url type="bugtracker">https://github.com/alexblaeuer/ropewalk/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-26"/>
+  </releases>
+</component>

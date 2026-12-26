@@ -12,6 +12,7 @@ Each host opens in its own tab.
 
   -i KEY_FILE   log in with this private key, on every host given
   -h, --help    show this text
+  --version     show the version
 
 Nothing is saved. Without -i, Ropewalk asks for a password. It does not look for
 keys by itself.";
@@ -26,6 +27,7 @@ pub struct Start {
 pub enum Command {
     Start(Start),
     Help,
+    Version,
 }
 
 pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
@@ -34,6 +36,7 @@ pub fn parse(args: impl Iterator<Item = OsString>) -> Result<Command, String> {
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("-h" | "--help") => return Ok(Command::Help),
+            Some("--version") => return Ok(Command::Version),
             Some("-i") if start.key_file.is_none() => match args.next() {
                 Some(path) if !path.is_empty() => start.key_file = Some(path.into()),
                 _ => return Err("-i needs the path of a key file.".into()),
@@ -71,6 +74,7 @@ mod tests {
         assert_eq!(run(&["a@h:2222", "-i", "/k"]), Ok(expected));
         assert_eq!(run(&[]), Ok(Command::Start(Start::default())));
         assert_eq!(run(&["--help"]), Ok(Command::Help));
+        assert_eq!(run(&["--version"]), Ok(Command::Version));
     }
 
     #[test]

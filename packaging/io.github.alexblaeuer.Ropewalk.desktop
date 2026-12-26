@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Ropewalk
+GenericName=SSH session manager
+Comment=SSH sessions in tabs and split panes
+Exec=ropewalk
+Icon=io.github.alexblaeuer.Ropewalk
+Terminal=false
+Categories=Network;RemoteAccess;GTK;
+Keywords=ssh;terminal;server;remote;netbox;
+StartupNotify=true
+StartupWMClass=io.github.alexblaeuer.Ropewalk

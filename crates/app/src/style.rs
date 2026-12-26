@@ -3,6 +3,7 @@
 use gtk::gdk;
 use gtk::prelude::*;
 use ropewalk_core::settings::{LabelColor, Scheme};
+use ropewalk_core::storage::Theme;
 
 /// How a terminal and its header look.
 pub struct Terminal {
@@ -168,6 +169,14 @@ const DARK: Colors = Colors {
 /// For the constants in this file, which the test below checks.
 pub fn color(text: &str) -> gdk::RGBA {
     text.parse().unwrap_or(gdk::RGBA::BLACK)
+}
+
+pub fn set_theme(theme: Theme) {
+    adw::StyleManager::default().set_color_scheme(match theme {
+        Theme::System => adw::ColorScheme::Default,
+        Theme::Light => adw::ColorScheme::ForceLight,
+        Theme::Dark => adw::ColorScheme::ForceDark,
+    });
 }
 
 pub fn load() {

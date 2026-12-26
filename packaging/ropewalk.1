@@ -1,0 +1,37 @@
+.TH ROPEWALK 1
+.SH NAME
+ropewalk \- SSH session manager with tabs and split panes
+.SH SYNOPSIS
+.B ropewalk
+[\fB\-i\fR \fIKEY_FILE\fR]
+[\fIUSER\fR@\fIHOST\fR[:\fIPORT\fR]]...
+.SH DESCRIPTION
+Opens the main window. Each host that is given opens in its own tab. Nothing
+about it is saved.
+.SH OPTIONS
+.TP
+.BI \-i " KEY_FILE"
+Log in with this private key, on every host given. Without it, Ropewalk asks for
+a password. It does not look for keys by itself.
+.TP
+.BR \-h ", " \-\-help
+Show a short help text.
+.TP
+.B \-\-version
+Show the version.
+.SH FILES
+.TP
+.I ~/.config/ropewalk/
+Connections, templates, highlight sets, inventory servers and settings. No
+passwords or tokens.
+.TP
+.I ~/.local/share/ropewalk/vault.bin
+Credentials and tokens, encrypted.
+.TP
+.I ~/.local/share/ropewalk/logs/
+Session logs, not encrypted.
+.TP
+.I ~/.ssh/known_hosts
+Host keys, shared with OpenSSH.
+.SH SEE ALSO
+.BR ssh (1)

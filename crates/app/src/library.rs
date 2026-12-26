@@ -17,12 +17,14 @@ use ropewalk_core::log::{self, LocalTime};
 use ropewalk_core::rows::ConnectionId;
 use ropewalk_core::session::{Hop, Sessions};
 use ropewalk_core::settings::{Label, Logging, Login, Origin, Scheme, Settings};
-use ropewalk_core::storage::{self, LogSettings, Storage, StorageError};
+use ropewalk_core::storage::{self, AppSettings, Storage, StorageError, TerminalSettings, Theme};
 use ropewalk_core::template::Template;
 use ropewalk_core::transfer::{
     CommandsPlace, Current, Decisions, Package, Plan, Transfer, TransferError, Undo,
 };
 use ropewalk_core::tree::{Id, Tree, TreeError};
+
+use crate::style;
 
 pub enum Notice {
     Changed,
@@ -104,9 +106,9 @@ pub struct Library {
     again: Cell<bool>,
     /// Why nothing can be changed.
     problem: RefCell<Option<String>>,
-    log_settings: RefCell<LogSettings>,
-    /// For sessions where nothing else is set.
-    scheme: Cell<Scheme>,
+    /// Without those of the vault, which `Safe` has.
+    settings: RefCell<AppSettings>,
+    saving_theme: Cell<bool>,
     highlights: RefCell<Vec<ReadySet>>,
     /// Why the highlight sets cannot be used or changed.
     highlight_problem: RefCell<Option<String>>,
@@ -145,8 +147,8 @@ impl Library {
             saving: Cell::default(),
             again: Cell::default(),
             problem: RefCell::new(Some("The connections are being read.".into())),
-            log_settings: RefCell::default(),
-            scheme: Cell::default(),
+            settings: RefCell::default(),
+            saving_theme: Cell::default(),
             highlights: RefCell::default(),
             highlight_problem: RefCell::default(),
             templates: RefCell::default(),
@@ -230,7 +232,7 @@ impl Library {
         let (label, colors, highlight) = match id {
             None => {
                 return Some(Look {
-                    scheme: self.scheme.get(),
+                    scheme: self.default_scheme(),
                     ..Look::default()
                 });
             }
@@ -256,7 +258,7 @@ impl Library {
         Some(Look {
             label: label.value,
             scheme: match colors.origin {
-                Origin::Default => self.scheme.get(),
+                Origin::Default => self.default_scheme(),
                 _ => colors.value,
             },
             highlighter: highlight.set().and_then(|id| self.highlighter(id)),
@@ -265,7 +267,58 @@ impl Library {
 
     /// The scheme for sessions where nothing else is set.
     pub fn default_scheme(&self) -> Scheme {
-        self.scheme.get()
+        self.settings.borrow().terminal.color_scheme
+    }
+
+    // Settings of the app
+
+    pub fn terminal(&self) -> TerminalSettings {
+        self.settings.borrow().terminal.clone()
+    }
+
+    fn use_settings(&self, settings: AppSettings) {
+        style::set_theme(settings.appearance.theme);
+        self.settings.replace(settings);
+    }
+
+    /// Reads the file, also again after a problem.
+    pub async fn load_settings(&self) -> Result<AppSettings, StorageError> {
+        let settings = self.storage.load_app_settings().await?;
+        self.use_settings(settings.clone());
+        Ok(settings)
+    }
+
+    /// Saves everything but the settings of the vault. Open sessions use the
+    /// new ones at once.
+    pub async fn save_settings(&self, new: AppSettings) -> Result<(), StorageError> {
+        let change = move |settings: &mut AppSettings| {
+            settings.appearance = new.appearance;
+            settings.terminal = new.terminal;
+            settings.log = new.log;
+        };
+        self.use_settings(self.storage.edit_app_settings(change).await?);
+        self.tell(Notice::Changed);
+        Ok(())
+    }
+
+    /// Changes the theme at once and remembers it.
+    pub async fn set_theme(&self, theme: Theme) -> Result<(), StorageError> {
+        self.settings.borrow_mut().appearance.theme = theme;
+        style::set_theme(theme);
+        if self.saving_theme.replace(true) {
+            return Ok(());
+        }
+        let result = loop {
+            let theme = self.settings.borrow().appearance.theme;
+            let change = move |settings: &mut AppSettings| settings.appearance.theme = theme;
+            let result = self.storage.edit_app_settings(change).await;
+            // It may have been changed again meanwhile.
+            if result.is_err() || self.settings.borrow().appearance.theme == theme {
+                break result;
+            }
+        };
+        self.saving_theme.set(false);
+        result.map(|_| ())
     }
 
     // Highlight sets
@@ -660,7 +713,7 @@ impl Library {
             logging,
             // Without a home folder, no session can start at all.
             root: storage::data_folder()?.join("logs"),
-            settings: self.log_settings.borrow().clone(),
+            settings: self.settings.borrow().log.clone(),
             folders,
             name,
             now: local_time,
@@ -671,12 +724,7 @@ impl Library {
     pub async fn load(&self) {
         self.saved().await;
         // A problem with this file is reported by those who read it first.
-        if let Ok(settings) = self.storage.load_log_settings().await {
-            self.log_settings.replace(settings);
-        }
-        if let Ok(settings) = self.storage.load_terminal_settings().await {
-            self.scheme.set(settings.color_scheme);
-        }
+        let _ = self.load_settings().await;
         self.load_highlights().await;
         self.load_templates().await;
         self.load_servers().await;
@@ -768,7 +816,7 @@ impl Library {
     }
 }
 
-fn local_time() -> LocalTime {
+pub fn local_time() -> LocalTime {
     // Fails only if the clock of the computer is far outside of any calendar.
     let Ok(now) = glib::DateTime::now_local().or_else(|_| glib::DateTime::now_utc()) else {
         return LocalTime {

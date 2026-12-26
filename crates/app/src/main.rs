@@ -1,5 +1,6 @@
 //! Ropewalk: SSH sessions in a GTK window.
 
+mod about;
 mod args;
 mod bar_split;
 mod bulk_dialog;
@@ -19,7 +20,9 @@ mod pickers;
 mod quick_connect;
 mod safe;
 mod server_dialog;
+mod settings_dialog;
 mod settings_fields;
+mod shortcuts;
 mod side_split;
 mod split;
 mod status_bar;
@@ -48,13 +51,17 @@ use ropewalk_core::vault::Vault;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::prelude::*;
 
-const APP_ID: &str = "org.ropewalk.Ropewalk";
+const APP_ID: &str = "io.github.alexblaeuer.Ropewalk";
 
 fn main() -> ExitCode {
     let start = match args::parse(std::env::args_os().skip(1)) {
         Ok(args::Command::Start(start)) => start,
         Ok(args::Command::Help) => {
             println!("{}", args::HELP);
+            return ExitCode::SUCCESS;
+        }
+        Ok(args::Command::Version) => {
+            println!("Ropewalk {}", about::VERSION);
             return ExitCode::SUCCESS;
         }
         Err(message) => {
@@ -95,7 +102,10 @@ fn main() -> ExitCode {
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
-    app.connect_startup(|_| style::load());
+    app.connect_startup(|_| {
+        style::load();
+        gtk::Window::set_default_icon_name(APP_ID);
+    });
     let sessions = Sessions::new(runtime.handle().clone());
     let storage = Storage::new(
         runtime.handle().clone(),

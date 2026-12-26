@@ -221,6 +221,9 @@ impl FileContent {
         template::check_all(&self.templates).map_err(|error| error.to_string())?;
         compile_sets(self.sets.clone()).map_err(|error| error.to_string())?;
         inventory::check_all(&self.servers).map_err(|error| error.to_string())?;
+        if let Some(problem) = self.settings.as_ref().and_then(AppSettings::problem) {
+            return Err(problem.into());
+        }
         let [connections, templates, sets, servers] = [
             Included::Connections,
             Included::Templates,

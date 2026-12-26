@@ -7,7 +7,7 @@ use tokio::runtime::Handle;
 
 use super::*;
 use crate::settings::{Commands, Highlight, Logging, Scheme};
-use crate::storage::{Storage, WindowState};
+use crate::storage::{Storage, Theme, WindowState};
 use crate::tree::tests::{connection, folder, sample};
 use crate::tree::{Item, Kind, TreeError};
 use crate::vault::tests::CHEAP;
@@ -448,6 +448,7 @@ fn each_choice_for_conflicts() {
         .unwrap()
         .terminal
         .color_scheme = Scheme::HighContrast;
+    mine.package.settings.as_mut().unwrap().appearance.theme = Theme::Dark;
     let secrets = mine.secrets.as_mut().unwrap();
     let old = Arc::new(credential("Shared", "mine"));
     secrets.credentials.insert(ids["login"], old);
@@ -877,4 +878,22 @@ async fn undo_does_not_touch_files_of_a_newer_version() {
     ));
     assert_eq!(fs::read_to_string(&path).unwrap(), "version = 9\n");
     assert!(computer.transfer.can_undo().await.is_some());
+}
+
+#[test]
+fn settings_outside_the_limits_are_refused() {
+    let mut settings = AppSettings::default();
+    settings.appearance.theme = Theme::Light;
+    settings.terminal.font = Some("Monospace 14".into());
+    let package = |settings: &AppSettings| Package {
+        settings: Some(settings.clone()),
+        ..Package::default()
+    };
+    let good = write_package(&package(&settings)).unwrap();
+    let read = read_package(&good).unwrap();
+    assert_eq!(read.settings.as_ref(), Some(&settings));
+    settings.terminal.scrollback_lines = u32::MAX;
+    let bad = write_package(&package(&settings)).unwrap();
+    let result = read_package(&bad);
+    assert!(matches!(result, Err(TransferError::Damaged(_))));
 }

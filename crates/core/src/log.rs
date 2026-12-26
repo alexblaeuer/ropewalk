@@ -149,6 +149,24 @@ impl Options {
     }
 }
 
+/// Where the log of a connection "web-01" in two folders would be, below the
+/// folder for logs. For the settings page.
+pub fn example(file_name: &str, now: fn() -> LocalTime) -> String {
+    let options = Options {
+        logging: Logging::Plain,
+        root: PathBuf::new(),
+        settings: LogSettings {
+            file_name: file_name.into(),
+            timestamps: false,
+        },
+        folders: vec!["Production".into(), "Zurich".into()],
+        name: "web-01".into(),
+        now,
+    };
+    let (path, ending) = options.path();
+    format!("{}{ending}", path.display())
+}
+
 /// A name from the tree. It stays a single part of the path.
 fn clean_value(value: &str) -> String {
     clean_part(&value.replace('/', "_"), MAX_VALUE)
@@ -380,6 +398,24 @@ mod tests {
             path("{folder}/x.log", &["{name}"], "a"),
             "/logs/{name}/x.log"
         );
+    }
+
+    #[test]
+    fn example_for_the_settings_page() {
+        let now = || LocalTime {
+            year: 2026,
+            month: 1,
+            day: 2,
+            hour: 3,
+            minute: 4,
+            second: 5,
+        };
+        assert_eq!(
+            example(DEFAULT_FILE_NAME, now),
+            "Production/Zurich/web-01_2026-01-02_03-04-05.log"
+        );
+        assert_eq!(example("/../{name}", now), "_./web-01");
+        assert_eq!(example("", now), "session");
     }
 
     #[test]

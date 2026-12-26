@@ -304,6 +304,7 @@ impl Pane {
     /// Label, colours and highlighting follow the settings at once, unlike
     /// everything else.
     pub fn refresh_look(&self) {
+        self.view.use_settings(self.library.terminal());
         // A connection that was deleted keeps the look it had.
         let Some(look) = self.library.look(self.saved().as_ref()) else {
             return;
@@ -842,7 +843,7 @@ impl Pane {
     }
 
     /// Copy, paste, reconnect and going to another pane. All ways to paste come through here, so that text with
-    /// a line break is always shown first.
+    /// a line break is shown first, unless that is switched off.
     fn connect_keys(self: &Rc<Self>) {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -924,7 +925,8 @@ impl Pane {
             if pane.session.borrow().is_none() || pane.dialog.borrow().is_some() {
                 return;
             }
-            if text.contains(['\n', '\r']) {
+            let ask = pane.library.terminal().confirm_paste;
+            if ask && text.contains(['\n', '\r']) {
                 let vte = pane.view.vte().clone();
                 let pasted = text.clone();
                 pane.show_dialog(dialogs::paste(&text, move || vte.paste_text(&pasted)));

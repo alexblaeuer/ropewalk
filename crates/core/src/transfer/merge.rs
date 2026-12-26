@@ -30,6 +30,7 @@ pub enum Part {
     Vault,
     Log,
     Terminal,
+    Appearance,
 }
 
 /// Something that can be decided on its own.
@@ -385,8 +386,13 @@ fn compare(contents: &Contents, current: &Current) -> Vec<Entry> {
             (Part::Log, "Session logs", mine.log == settings.log),
             (
                 Part::Terminal,
-                "Terminal colours",
+                "Terminal",
                 mine.terminal == settings.terminal,
+            ),
+            (
+                Part::Appearance,
+                "Light or dark theme",
+                mine.appearance == settings.appearance,
             ),
         ] {
             let changes = if is_same {
@@ -425,7 +431,21 @@ fn setting_changes(
             let differs = mine.log.timestamps != imported.log.timestamps;
             what("times", differs, &mut changes);
         }
-        Part::Terminal => changes.push(Change::What("colour scheme")),
+        Part::Terminal => {
+            let (mine, imported) = (&mine.terminal, &imported.terminal);
+            let differs = mine.color_scheme != imported.color_scheme;
+            what("colour scheme", differs, &mut changes);
+            what("font", mine.font != imported.font, &mut changes);
+            value(
+                "scrollback lines",
+                &mine.scrollback_lines.to_string(),
+                &imported.scrollback_lines.to_string(),
+                &mut changes,
+            );
+            let differs = mine.confirm_paste != imported.confirm_paste;
+            what("question before pasting", differs, &mut changes);
+        }
+        Part::Appearance => what("theme", true, &mut changes),
     }
     changes
 }
@@ -817,6 +837,9 @@ impl Merge<'_> {
         }
         if takes(Part::Terminal) {
             settings.terminal = imported.terminal.clone();
+        }
+        if takes(Part::Appearance) {
+            settings.appearance = imported.appearance.clone();
         }
         settings
     }

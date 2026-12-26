@@ -119,9 +119,9 @@ Done when:
 Settings page, shortcut overview, README, `.deb` package, app icon (original design).
 
 Done when:
-- [ ] The package installs and runs on a clean Ubuntu 24.04
-- [ ] `cargo audit` reports nothing open
-- [ ] The manual check from SPEC section 9 is done
+- [x] The package installs and runs on a clean Ubuntu 24.04
+- [x] `cargo audit` reports nothing open
+- [x] The manual check from SPEC section 9 is done
 
 ## After v1
 See "Considered for future releases" in SPEC section 1.

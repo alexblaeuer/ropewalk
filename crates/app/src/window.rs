@@ -9,6 +9,7 @@ use gtk::{gio, glib};
 use ropewalk_core::layout::Side;
 use ropewalk_core::session::Sessions;
 use ropewalk_core::settings::Login;
+use ropewalk_core::storage::Theme;
 use ropewalk_core::vault::{Status, Vault};
 
 use crate::args::Start;
@@ -18,21 +19,23 @@ use crate::safe::Safe;
 use crate::side_split::SMALLEST_WINDOW;
 use crate::tree_panel::TreePanel;
 use crate::workspace::Workspace;
-use crate::{dialogs, highlights, inventories, templates, transfers};
+use crate::{
+    about, dialogs, highlights, inventories, settings_dialog, shortcuts, templates, transfers,
+};
 
 /// How long closed connections may take to say goodbye.
 const GOODBYE: Duration = Duration::from_secs(3);
 
 type Run<T> = fn(&Rc<T>);
 
-/// Actions that need a pane to act on, with their shortcuts.
-const PANE_ACTIONS: [(&str, &str, Run<Workspace>); 4] = [
-    ("find", "<Control><Shift>f", Workspace::find),
-    ("close-pane", "<Control><Shift>w", Workspace::close_active),
-    ("split-right", "<Control><Shift>e", |workspace| {
+/// Actions that need a pane to act on.
+const PANE_ACTIONS: [(&str, Run<Workspace>); 4] = [
+    ("find", Workspace::find),
+    ("close-pane", Workspace::close_active),
+    ("split-right", |workspace| {
         workspace.split_active(Side::Right);
     }),
-    ("split-down", "<Control><Shift>o", |workspace| {
+    ("split-down", |workspace| {
         workspace.split_active(Side::Bottom);
     }),
 ];
@@ -65,7 +68,7 @@ const TREE_ACTIONS: [(&str, Run<TreePanel>); 15] = [
     ("sync-server", TreePanel::sync_server),
 ];
 
-const VAULT_ACTIONS: [(&str, Run<Safe>); 8] = [
+const VAULT_ACTIONS: [(&str, Run<Safe>); 13] = [
     ("credentials", Safe::show_credentials),
     ("lock-vault", Safe::lock_now),
     ("unlock-vault", Safe::unlock),
@@ -74,6 +77,11 @@ const VAULT_ACTIONS: [(&str, Run<Safe>); 8] = [
     ("import", transfers::import),
     ("export", transfers::export),
     ("undo-import", transfers::undo),
+    ("highlight-sets", highlights::show),
+    ("templates", templates::show),
+    ("settings", settings_dialog::show),
+    ("shortcuts", shortcuts::show),
+    ("about", about::show),
 ];
 
 pub fn open(
@@ -84,7 +92,7 @@ pub fn open(
     start: Start,
 ) {
     let header = adw::HeaderBar::builder().show_title(false).build();
-    header.pack_start(&logo());
+    header.pack_start(&logo(20));
     header.pack_start(
         &gtk::Label::builder()
             .label("Ropewalk")
@@ -177,7 +185,6 @@ pub fn open(
     });
 }
 
-/// Only what works so far. Each milestone adds its entries.
 fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
     // Keys that only work in the tree are shown here, but are no shortcuts of
     // the window: Ctrl+Z in a terminal belongs to the program inside.
@@ -203,6 +210,7 @@ fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
                 ("Edit selected…", "win.edit-selected", "F2"),
                 ("Templates…", "win.templates", ""),
                 ("Highlight sets…", "win.highlight-sets", ""),
+                ("Settings…", "win.settings", ""),
             ],
         ),
         (
@@ -244,6 +252,11 @@ fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
         vault.append_item(&item);
     }
     bar.append_submenu(Some("Vault"), &vault);
+    let help = menu(&[
+        ("Keyboard shortcuts", "win.shortcuts", ""),
+        ("About Ropewalk", "win.about", ""),
+    ]);
+    bar.append_submenu(Some("Help"), &help);
     gtk::PopoverMenuBar::from_model(Some(&bar))
 }
 
@@ -290,9 +303,8 @@ fn add_actions(
     panel: &Rc<TreePanel>,
 ) {
     let dialogs = &workspace.dialogs;
-    for (name, keys, run) in PANE_ACTIONS {
+    for (name, run) in PANE_ACTIONS {
         add_action(window, dialogs, workspace, name, run);
-        app.set_accels_for_action(&format!("win.{name}"), &[keys]);
     }
     for (name, run) in TAB_ACTIONS {
         add_action(window, dialogs, workspace, name, run);
@@ -312,26 +324,10 @@ fn add_actions(
     add_action(
         window,
         dialogs,
-        &workspace.safe,
-        "highlight-sets",
-        highlights::show,
-    );
-    add_action(
-        window,
-        dialogs,
-        &workspace.safe,
-        "templates",
-        templates::show,
-    );
-    app.set_accels_for_action("win.open-selected", &["<Control><Shift>t"]);
-    add_action(
-        window,
-        dialogs,
         workspace,
         "command-bar",
         Workspace::toggle_command_bar,
     );
-    app.set_accels_for_action("win.command-bar", &["<Control><Shift>b"]);
     add_action(
         window,
         dialogs,
@@ -339,10 +335,17 @@ fn add_actions(
         "quick-connect",
         Workspace::quick_connect,
     );
-    app.set_accels_for_action("win.quick-connect", &["<Control><Shift>n"]);
     let theme = gio::SimpleAction::new("switch-theme", None);
-    theme.connect_activate(|_, _| switch_theme());
+    let weak = Rc::downgrade(workspace);
+    theme.connect_activate(move |_, _| {
+        if let Some(workspace) = weak.upgrade() {
+            switch_theme(&workspace);
+        }
+    });
     window.add_action(&theme);
+    for (action, key, _) in shortcuts::OF_THE_WINDOW {
+        app.set_accels_for_action(&format!("win.{action}"), &[key]);
+    }
     enable(window, &PANE_ACTIONS.map(|a| a.0), false);
 }
 
@@ -451,10 +454,10 @@ fn close_with_care(
 }
 
 /// Two crossing strands, one teal and one yellow.
-fn logo() -> gtk::DrawingArea {
+pub fn logo(size: i32) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::builder()
-        .content_width(20)
-        .content_height(20)
+        .content_width(size)
+        .content_height(size)
         .valign(gtk::Align::Center)
         .margin_start(6)
         .accessible_role(gtk::AccessibleRole::Presentation)
@@ -492,6 +495,7 @@ fn logo() -> gtk::DrawingArea {
 fn theme_button() -> gtk::Button {
     let button = gtk::Button::builder()
         .tooltip_text("Switch between light and dark")
+        .action_name("win.switch-theme")
         .focus_on_click(false)
         .build();
     button.update_property(&[gtk::accessible::Property::Label(
@@ -511,15 +515,19 @@ fn theme_button() -> gtk::Button {
         button,
         move |manager| show(&button, manager.is_dark())
     ));
-    button.connect_clicked(|_| switch_theme());
     button
 }
 
-fn switch_theme() {
-    let manager = adw::StyleManager::default();
-    manager.set_color_scheme(if manager.is_dark() {
-        adw::ColorScheme::ForceLight
+fn switch_theme(workspace: &Rc<Workspace>) {
+    let theme = if adw::StyleManager::default().is_dark() {
+        Theme::Light
     } else {
-        adw::ColorScheme::ForceDark
+        Theme::Dark
+    };
+    let safe = workspace.safe.clone();
+    glib::spawn_future_local(async move {
+        if let Err(error) = safe.library.set_theme(theme).await {
+            safe.say(&error.to_string());
+        }
     });
 }

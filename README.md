@@ -1,0 +1,100 @@
+# Ropewalk
+
+An SSH session manager for the Linux desktop. Connections live in a tree of folders and open in tabs and split panes.
+
+![The main window](design/main-window.png)
+
+*Design picture. The real window follows it closely.*
+
+- **Tree with inherited settings:** set login, logging, jump host, label or colours once on a folder.
+- **Encrypted vault:** one credential for many connections, protected by a master password.
+- **Tabs and split panes:** rearrange them by dragging while the sessions keep running.
+- **Command bar:** send one or more lines to several sessions, and always see which ones.
+- **Session logs:** as plain text or as the exact bytes.
+- **Jump hosts, SSH agent, commands after login, quick connect.**
+- **Labels, colour schemes and highlighted words.**
+- **Templates, and editing many connections at once.**
+- **NetBox:** shows devices and virtual machines from one or more servers. Ropewalk only reads and never changes anything there.
+- **Import and export**, encrypted whenever secrets are included.
+
+## Install
+
+Ropewalk needs Ubuntu 24.04 or newer, or another distribution with GTK 4.12, libadwaita 1.5 and VTE 0.76 (GTK 4 version).
+
+```
+sudo apt install ./ropewalk_0.1.0_amd64.deb
+```
+
+To remove it, run `sudo apt remove ropewalk`. Your connections, vault and logs stay.
+
+## First steps
+
+1. **New connection** at the top right, or Ctrl+Shift+N to connect without saving anything.
+2. On the first connect, compare the fingerprint of the host key with that of the server before you accept it.
+3. To save a login, open **Vault > Credentials**. The first credential creates the vault. **The master password cannot be recovered.**
+4. Set the credential on a folder, and everything inside uses it.
+
+From the command line:
+
+```
+ropewalk admin@server.example.net
+ropewalk -i ~/.ssh/id_ed25519 admin@web-01 admin@web-02:2222
+```
+
+**Help > Keyboard shortcuts** lists all keys.
+
+## Where things are kept
+
+| Place | Content |
+|---|---|
+| `~/.config/ropewalk/` | Connections, templates, highlight sets, NetBox servers and settings. No passwords or tokens |
+| `~/.local/share/ropewalk/vault.bin` | Credentials and NetBox tokens, encrypted |
+| `~/.local/share/ropewalk/logs/` | Session logs, not encrypted |
+| `~/.cache/ropewalk/` | Last state of the NetBox servers |
+| `~/.ssh/known_hosts` | Host keys, shared with OpenSSH |
+
+For a backup, copy the first two, or use **File > Export**.
+
+## Security
+
+- The vault uses Argon2id and XChaCha20-Poly1305. It locks after 15 minutes without activity, unless you choose another time.
+- Every host key is checked before any login data is sent, also on jump hosts. A changed key stops the connection until you decide.
+- Files with a password, passphrase or token are always encrypted.
+- Logs contain what servers send. That can be sensitive.
+- Commands after login are stored unencrypted. Do not put passwords there.
+
+## Not included
+
+Ropewalk does not read `~/.ssh/config` and does not look for key files by itself. This version has no port forwarding, file transfer, agent forwarding or SSH certificates.
+
+## Build
+
+Rust 1.92 or newer, and on Ubuntu 24.04:
+
+```
+sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libvte-2.91-gtk4-dev
+cargo run
+```
+
+Tests and checks:
+
+```
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+cargo audit
+```
+
+The package, written to `target/deb/`, also needs `dpkg-dev` and `python3`:
+
+```
+packaging/build-deb.sh
+```
+
+[SPEC.md](SPEC.md) describes in detail what Ropewalk does.
+
+## Licence
+
+Copyright © 2026 Alex Bläuer
+
+Ropewalk is free software under the [GNU General Public License](LICENSE), version 3 or later. It comes with no warranty.

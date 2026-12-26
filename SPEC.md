@@ -270,6 +270,7 @@ Top row, in one line: logo and name, menu bar (`gtk::PopoverMenuBar`), then Comm
 | Session | Split right, Split down, Find in scrollback |
 | Inventory | Add NetBox server, Sync now, Manage servers |
 | Vault | Credentials, Lock now or Unlock |
+| Help | Keyboard shortcuts, About Ropewalk |
 
 Menus show the keyboard shortcut next to each entry. Entries that cannot be used right now are greyed out.
 
