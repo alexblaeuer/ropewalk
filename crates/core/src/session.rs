@@ -26,6 +26,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 use zeroize::Zeroizing;
 
 use crate::address::Target;
+use crate::algorithms::Algorithms;
 use crate::highlight::Highlighter;
 use crate::known_hosts::KnownHosts;
 use crate::log::{self, Log};
@@ -75,6 +76,8 @@ pub struct Options {
     pub agent: Option<AgentLogin>,
     /// Hosts to go through, starting with the first one to connect to.
     pub jumps: Vec<Hop>,
+    /// What to offer to the host itself. Each jump host has its own.
+    pub algorithms: Algorithms,
     /// Lines to send once the shell is ready.
     pub commands: Vec<String>,
     pub known_hosts: KnownHosts,
@@ -95,6 +98,7 @@ impl Options {
             saved: None,
             agent: None,
             jumps: Vec::new(),
+            algorithms: Algorithms::default(),
             commands: Vec::new(),
             known_hosts,
             log: None,
@@ -567,6 +571,7 @@ async fn open_target<'a>(
     let connect = async {
         let host = client::Host {
             target: &options.target,
+            algorithms: &options.algorithms,
             options,
             speaker: Speaker::new(context.clone()),
             ended: ended.clone(),
@@ -578,7 +583,8 @@ async fn open_target<'a>(
     };
     let (handle, _) = context.limit(options.connect_timeout, connect).await?;
     let handle = connection.insert(handle);
-    login::login(handle, options.target.clone(), auth, ended, context).await?;
+    let target = options.target.clone();
+    login::login(handle, target, auth, &options.algorithms, ended, context).await?;
     Ok(handle)
 }
 

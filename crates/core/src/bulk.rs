@@ -83,6 +83,7 @@ impl BulkEdit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::algorithms::{Algorithms, Selection};
     use crate::book::Book;
     use crate::settings::{Highlight, Jump, Label, LabelColor, Logging, Login, Scheme};
     use crate::tree::tests::{connection, folder, sample};
@@ -102,6 +103,7 @@ mod tests {
             login: Some(Login::Ask {
                 user: Some(format!("user{number}")),
             }),
+            algorithms: Some(Algorithms::Own(Selection::new(|_| true))),
         }
     }
 
@@ -134,6 +136,7 @@ mod tests {
             label: Some(Label::None),
             jump: None,
             login: None,
+            algorithms: Some(Algorithms::Secure),
         };
         for field in Field::ALL {
             let (mut book, ids) = fifty();

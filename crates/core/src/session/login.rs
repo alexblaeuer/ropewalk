@@ -20,6 +20,7 @@ use super::{
     AgentLogin, Context, LOGIN_REPLY_TIMEOUT, Prompt, Question, Saved, SecretKind, SessionError,
 };
 use crate::address::{AddressError, Target, check_user};
+use crate::algorithms::{Algorithms, SSH_RSA};
 use crate::text::clean;
 
 const ATTEMPTS: u32 = 3;
@@ -177,12 +178,25 @@ impl Outcome {
     }
 }
 
+/// The hash for a login with an RSA key. `best` is the best one that the server
+/// supports, if it says so, and `None` in it stands for SHA-1. Servers that say
+/// nothing are often old ones that know only SHA-1.
+fn rsa_hash(best: Option<Option<HashAlg>>, allows_sha1: bool) -> Option<HashAlg> {
+    match best {
+        Some(Some(hash)) => Some(hash),
+        Some(None) | None if allows_sha1 => None,
+        Some(None) | None => Some(HashAlg::Sha256),
+    }
+}
+
 struct Login<'a> {
     handle: &'a mut Handle<Client>,
     user: &'a str,
     target: String,
     /// From the vault, or typed together with the user name. Used once.
     given: Option<SecretString>,
+    /// Whether an RSA key may sign with SHA-1.
+    allows_sha1: bool,
     context: &'a Context,
 }
 
@@ -190,10 +204,11 @@ pub(super) async fn login(
     handle: &mut Handle<Client>,
     target: Target,
     auth: Auth,
+    algorithms: &Algorithms,
     ended: &EndReason,
     context: &Context,
 ) -> Result<(), SessionError> {
-    match log_in(handle, target, auth, context).await {
+    match log_in(handle, target, auth, algorithms, context).await {
         // The reason sent by the server says more than "connection closed".
         Err(SessionError::ConnectionLost) => Err(ended
             .wait()
@@ -207,6 +222,7 @@ async fn log_in(
     handle: &mut Handle<Client>,
     mut target: Target,
     auth: Auth,
+    algorithms: &Algorithms,
     context: &Context,
 ) -> Result<(), SessionError> {
     let Auth { key, saved, agent } = auth;
@@ -229,6 +245,7 @@ async fn log_in(
         user: &user,
         target: target.to_string(),
         given,
+        allows_sha1: algorithms.allows(SSH_RSA),
         context,
     };
     login.run(key, passphrase, agent).await
@@ -366,9 +383,8 @@ impl Login<'_> {
         if !algorithm.is_rsa() {
             return Ok(None);
         }
-        // If the server does not say what it supports, do not fall back to SHA-1.
         let best = reply(self.handle.best_supported_rsa_hash()).await?;
-        Ok(best.unwrap_or(Some(HashAlg::Sha256)))
+        Ok(rsa_hash(best, self.allows_sha1))
     }
 
     /// Tries one key after the other.
@@ -528,5 +544,22 @@ async fn reply<T>(
     match timeout(LOGIN_REPLY_TIMEOUT, request).await {
         Ok(result) => result.map_err(SessionError::from),
         Err(_) => Err(SessionError::LoginTimeout),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rsa_keys_sign_with_sha1_only_if_allowed() {
+        let (sha256, sha512) = (Some(HashAlg::Sha256), Some(HashAlg::Sha512));
+        for allows_sha1 in [false, true] {
+            assert_eq!(rsa_hash(Some(sha512), allows_sha1), sha512);
+        }
+        for best in [None, Some(None)] {
+            assert_eq!(rsa_hash(best, false), sha256);
+            assert_eq!(rsa_hash(best, true), None);
+        }
     }
 }

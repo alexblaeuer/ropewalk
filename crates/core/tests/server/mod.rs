@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
 use russh::server::{self, Auth, ChannelOpenHandle, Msg, Response, Session};
-use russh::{Channel, ChannelId, ChannelOpenFailure, Disconnect, MethodKind, MethodSet, Pty};
+use russh::{
+    Channel, ChannelId, ChannelOpenFailure, Disconnect, MethodKind, MethodSet, Preferred, Pty,
+};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 
@@ -33,6 +35,10 @@ pub struct Setup {
     pub greeting: Option<&'static str>,
     /// Shows nothing by itself.
     pub silent: bool,
+    /// The SSH methods that it supports, if not the usual ones.
+    pub preferred: Option<Preferred>,
+    /// Otherwise a new Ed25519 key.
+    pub host_key: Option<PrivateKey>,
 }
 
 impl Setup {
@@ -96,11 +102,14 @@ impl TestServer {
     }
 
     pub async fn start(setup: Setup) -> Self {
-        let host_key = new_key();
+        let host_key = setup.host_key.clone().unwrap_or_else(new_key);
         let public = host_key.public_key().clone();
         let mut config = server::Config::default();
         config.keys = vec![host_key];
         config.methods = setup.methods();
+        if let Some(preferred) = &setup.preferred {
+            config.preferred = preferred.clone();
+        }
         config.auth_rejection_time = Duration::from_millis(5);
         let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

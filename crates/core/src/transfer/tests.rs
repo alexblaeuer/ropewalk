@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tokio::runtime::Handle;
 
 use super::*;
+use crate::algorithms::{Algorithms, Selection};
 use crate::settings::{Commands, Highlight, Logging, Scheme};
 use crate::storage::{Storage, Theme, WindowState};
 use crate::tree::tests::{connection, folder, sample};
@@ -108,6 +109,7 @@ fn full() -> (Contents, BTreeMap<&'static str, Id>) {
     let mut x = tree.get(ids["x-a"]).unwrap().clone();
     x.settings.jump = Some(Jump::Via(ids["top"]));
     x.settings.commands = Some(vec!["cd /srv".to_owned()].into());
+    x.settings.algorithms = Some(Algorithms::Own(Selection::new(|_| true)));
     if let Kind::Connection { origin, .. } = &mut x.kind {
         *origin = Some(inventory::ObjectRef {
             server,
@@ -427,6 +429,7 @@ fn an_import_is_compared() {
     let token = find(EntryKey::Token(ids["server"]));
     assert_eq!(token.changes, [Change::What("token")]);
     assert_eq!(plan.missing_key_files(), ["/nowhere/id_ed25519"]);
+    assert_eq!(plan.weak_places(), ["x-a"]);
 }
 
 #[test]

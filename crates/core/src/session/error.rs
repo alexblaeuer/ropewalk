@@ -4,7 +4,12 @@ use std::path::PathBuf;
 use thiserror::Error;
 
 use crate::address::Target;
+use crate::algorithms::{self, Purpose};
 use crate::text::clean;
+
+/// How much of a server's list of methods is shown.
+const MAX_METHODS: usize = 20;
+const MAX_METHOD_CHARS: usize = 64;
 
 /// Why a session could not start or ended early. The texts are shown to the
 /// user as they are and never contain a secret.
@@ -28,8 +33,13 @@ pub enum SessionError {
     ClosedBeforeLogin,
     #[error("The server closed the connection during login.")]
     ClosedDuringLogin,
-    #[error("Ropewalk and the server have no {what} in common. The server may be too old.")]
-    NothingInCommon { what: &'static str },
+    #[error("{}", nothing_in_common(*.purpose, .offered))]
+    NothingInCommon {
+        /// `None` for compression, which is not a setting.
+        purpose: Option<Purpose>,
+        /// What the server supports, already cleaned.
+        offered: Vec<String>,
+    },
 
     #[error("{0}")]
     KnownHosts(String),
@@ -131,6 +141,41 @@ impl SessionError {
     }
 }
 
+/// Names as the server sent them, so they can contain anything.
+fn offered(names: &[String]) -> Vec<String> {
+    let names = names.iter().map(|name| {
+        let printable = name.chars().filter(char::is_ascii_graphic);
+        printable.take(MAX_METHOD_CHARS).collect::<String>()
+    });
+    let names = names.filter(|name| !name.is_empty());
+    names.take(MAX_METHODS).collect()
+}
+
+fn nothing_in_common(purpose: Option<Purpose>, offered: &[String]) -> String {
+    let what = purpose.map_or("compression method", Purpose::name);
+    let mut text = format!("Ropewalk and the server have no {what} in common.");
+    if offered.is_empty() {
+        return text + " The server offers none.";
+    }
+    let mut can_be_allowed = false;
+    let names = offered.iter().map(|name| {
+        let known = purpose.and_then(|purpose| algorithms::find(purpose, name));
+        can_be_allowed |= known.is_some();
+        let strength = known.map_or("not supported by Ropewalk", |m| m.strength.name());
+        format!("{name} ({strength})")
+    });
+    let names: Vec<_> = names.collect();
+    text += &format!(" The server offers: {}.", names.join(", "));
+    text += if can_be_allowed {
+        " To connect anyway, allow one of them under “Algorithms” in the settings of the \
+         connection, its folder or its group. An update of the server is the better solution if \
+         it offers nothing secure."
+    } else {
+        " The server needs an update or other settings."
+    };
+    text
+}
+
 /// The system's text without the "(os error 13)" at the end.
 pub(super) fn plain_reason(error: &io::Error) -> String {
     let text = error.to_string();
@@ -152,16 +197,64 @@ impl From<russh::Error> for SessionError {
             }
             Error::Version => Self::NotSsh,
             Error::NoAuthMethod => Self::NoLoginMethod,
-            Error::NoCommonAlgo { kind, .. } => Self::NothingInCommon {
-                what: match kind {
-                    AlgorithmKind::Kex => "key exchange method",
-                    AlgorithmKind::Key => "host key type",
-                    AlgorithmKind::Cipher => "encryption method",
-                    AlgorithmKind::Compression => "compression method",
-                    AlgorithmKind::Mac => "integrity check method",
+            Error::NoCommonAlgo { kind, theirs, .. } => Self::NothingInCommon {
+                purpose: match kind {
+                    AlgorithmKind::Kex => Some(Purpose::KeyExchange),
+                    AlgorithmKind::Key => Some(Purpose::HostKey),
+                    AlgorithmKind::Cipher => Some(Purpose::Encryption),
+                    AlgorithmKind::Mac => Some(Purpose::Integrity),
+                    AlgorithmKind::Compression => None,
                 },
+                offered: offered(&theirs),
             },
             other => Self::Protocol(clean(&other.to_string(), 200)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use russh::{AlgorithmKind, Error};
+
+    use super::*;
+
+    fn message(kind: AlgorithmKind, theirs: &[&str]) -> String {
+        let theirs = theirs.iter().map(|name| (*name).to_owned()).collect();
+        let ours = Vec::new();
+        SessionError::from(Error::NoCommonAlgo { kind, ours, theirs }).to_string()
+    }
+
+    #[test]
+    fn says_what_the_server_offers_and_how_secure_it_is() {
+        let text = message(
+            AlgorithmKind::Kex,
+            &[
+                "diffie-hellman-group14-sha1",
+                "diffie-hellman-group1-sha1",
+                "new",
+            ],
+        );
+        assert!(text.contains("no key exchange method in common"), "{text}");
+        for part in [
+            "group14-sha1 (weak)",
+            "group1-sha1 (insecure)",
+            "new (not supported",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+        assert!(text.contains("“Algorithms”"), "{text}");
+        // There is nothing to allow.
+        let text = message(AlgorithmKind::Cipher, &["3des-cbc"]);
+        assert!(!text.contains("“Algorithms”"), "{text}");
+        assert!(message(AlgorithmKind::Mac, &[]).contains("offers none"));
+    }
+
+    #[test]
+    fn names_from_the_server_are_cleaned_and_limited() {
+        let text = message(AlgorithmKind::Key, &["a\x1b[31m\nb\u{202e}", "\n"]);
+        assert!(text.contains(" a[31mb (not supported"), "{text}");
+        assert!(!text.contains(char::is_control), "{text}");
+        let long = "x".repeat(10_000);
+        assert!(message(AlgorithmKind::Key, &[long.as_str(); 500]).len() < 3000);
     }
 }

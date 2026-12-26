@@ -1127,6 +1127,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+    use crate::algorithms::{Algorithms, Selection};
     use crate::settings::{Commands, Highlight, Jump, Label, LabelColor, Logging, Login};
     use crate::tree::tests::{connection, folder, sample};
 
@@ -1196,6 +1197,10 @@ mod tests {
                 login: Some(Login::Agent {
                     user: "me".into(),
                     key: Some("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU".into()),
+                }),
+                algorithms: Some(match jump {
+                    Jump::None => Algorithms::Secure,
+                    Jump::Via(_) => Algorithms::Own(Selection::new(|_| true)),
                 }),
                 colors: Some(Scheme::HighContrast),
                 highlight: Some(match jump {

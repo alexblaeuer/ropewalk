@@ -22,6 +22,7 @@ use super::{
     open_stream,
 };
 use crate::address::Target;
+use crate::algorithms::Algorithms;
 use crate::settings::Login;
 use crate::tree::{Id, Tree, TreeError};
 use crate::vault::Secret;
@@ -46,6 +47,7 @@ pub struct Hop {
     pub name: String,
     pub target: Target,
     pub login: JumpLogin,
+    pub algorithms: Algorithms,
 }
 
 impl Hop {
@@ -77,6 +79,7 @@ impl Hop {
                     name: item.name.clone(),
                     target,
                     login,
+                    algorithms: tree.effective(id, |s| &s.algorithms).value,
                 })
             })
             .collect()
@@ -88,13 +91,14 @@ impl Hop {
 }
 
 /// What makes two connections to a jump host the same: where it is, how to log
-/// in, and the way there. A new name does not matter.
-type Key = (Vec<(Id, Target, JumpLogin)>, PathBuf);
+/// in, what is allowed, and the way there. A new name does not matter.
+type Key = (Vec<(Id, Target, JumpLogin, Algorithms)>, PathBuf);
 
 fn key(way: &[Hop], options: &Options) -> Key {
-    let hops = way
-        .iter()
-        .map(|hop| (hop.id, hop.target.clone(), hop.login.clone()));
+    let hops = way.iter().map(|hop| {
+        let (target, login) = (hop.target.clone(), hop.login.clone());
+        (hop.id, target, login, hop.algorithms.clone())
+    });
     (hops.collect(), options.known_hosts.path().to_owned())
 }
 
@@ -427,6 +431,7 @@ async fn connect_hop(
     let connect = async {
         let host = client::Host {
             target: &target,
+            algorithms: &hop.algorithms,
             options,
             speaker: speaker.clone(),
             ended: ended.clone(),
@@ -442,7 +447,7 @@ async fn connect_hop(
         handle: Some(handle),
     };
     if let Some(handle) = &mut goodbye.handle {
-        login::login(handle, target, auth, &ended, context).await?;
+        login::login(handle, target, auth, &hop.algorithms, &ended, context).await?;
     }
     // From here on it belongs to nobody in particular.
     speaker.release();

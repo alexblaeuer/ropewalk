@@ -9,6 +9,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use ropewalk_core::Target;
+use ropewalk_core::algorithms::Algorithms;
 use ropewalk_core::known_hosts::KnownHosts;
 use ropewalk_core::layout::{Axis, PaneId, Side};
 use ropewalk_core::rows::ConnectionId;
@@ -175,6 +176,7 @@ impl Pane {
                 login: login.clone(),
                 jumps: Ok(Vec::new()),
                 commands: Vec::new(),
+                algorithms: Algorithms::default(),
             },
             Source::Saved(id) => library.route(id)?,
         };
@@ -685,12 +687,14 @@ impl Pane {
             login,
             jumps,
             commands,
+            algorithms,
             ..
         } = self.route.borrow().clone();
         let mut options = Options::new(target, KnownHosts::new(path), size);
         // Checked before.
         options.jumps = jumps.unwrap_or_default();
         options.commands = commands;
+        options.algorithms = algorithms;
         if let Login::Agent { key, .. } = login {
             options.agent = Some(AgentLogin {
                 socket: agent_socket(),

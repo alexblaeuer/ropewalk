@@ -1,6 +1,7 @@
 //! Everything in Ropewalk that does not need a window.
 
 pub mod address;
+pub mod algorithms;
 pub mod book;
 pub mod broadcast;
 pub mod bulk;

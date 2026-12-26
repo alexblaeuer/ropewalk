@@ -277,6 +277,7 @@ impl Remote {
             label: get(self, above, |s| &s.label),
             jump: get(self, above, |s| &s.jump),
             login: get(self, above, |s| &s.login),
+            algorithms: get(self, above, |s| &s.algorithms),
         }
     }
 }

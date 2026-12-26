@@ -85,6 +85,7 @@ Every file has a `version` number. If the version is newer than the app knows, r
 | Login | a vault credential; SSH agent with user name and optional key fingerprint; ask at each connect, with an optional user name | ask, without a user name |
 | Logging | off, plain, raw | off |
 | Jump host | none, or a local connection | none |
+| Algorithms | secure only, or an own selection of SSH methods (section 12) | secure only |
 | Commands after login | none, or a list of lines. Lines from an import can be switched off (section 16) | none |
 | Label | none, or text and colour | none |
 | Terminal colours | name of a colour scheme | the scheme from the settings |
@@ -104,7 +105,7 @@ Deleting a credential that is in use shows where it is used and asks first. Affe
 - Create, rename, edit, duplicate and delete folders and connections.
 - Drag and drop: onto a folder moves the item into it; between items changes the order; onto free space moves it to the top level. A line or outline shows where the item will land. A folder cannot be moved into itself or anything inside it.
 - The edit dialog can also change the folder, so nothing depends on dragging.
-- Moving an item can change its inherited settings. The panel below the tree always shows login and logging, plus jump host and label if there are any, as they apply and with the folder each comes from. Open sessions are not affected.
+- Moving an item can change its inherited settings. The panel below the tree always shows login and logging, plus jump host and label if there are any and algorithms if weak ones are allowed, as they apply and with the folder each comes from. Open sessions are not affected.
 - The selected item's panel shows name, folder path, address, login and logging, with Open, Open in split and Edit.
 - Deleting a folder that is not empty states how many connections go with it and asks first.
 - The tree has one section "Local" and one per NetBox server (section 15). Local folders and connections behave as described here.
@@ -330,11 +331,21 @@ Test: several levels, override, "none" below a value, after a move, top-level it
 - If the jump host drops, all sessions behind it report that as the reason.
 - Error messages name the hop that failed.
 
+### Algorithms
+- Key exchange, host key types, encryption and integrity checks. Ropewalk lists every method that its build of `russh` supports, except "none", and each can be allowed on its own.
+- Each is marked as secure, weak (outdated, such as SHA-1 and CBC mode) or insecure (`diffie-hellman-group1-sha1`), as text and not only by colour, with a short reason.
+- "Secure only" is the default and allows exactly those marked as secure, also ones that later versions add. An own selection is a fixed list and replaces an inherited one as a whole, like every setting. It needs at least one method of each kind.
+- Stronger methods are offered first, so a weak one is used only if the server supports nothing better.
+- `ssh-rsa` also decides whether an RSA key may sign a login with SHA-1.
+- Each jump host uses its own setting. Quick connect uses "secure only".
+- If there is nothing in common, the message names what the server offers, how secure each is, and where to allow it. The names come from the server, so they are cleaned and limited.
+- The dialog warns when weak or insecure methods are selected, and the import names the entries that allow them.
+
 ### Commands after login
 - Lines sent as if typed, once the shell is ready: after its first output followed by 500 ms of silence, at the latest after 5 seconds. Also after a reconnect.
 - The dialog warns that these lines are stored unencrypted and must not contain passwords.
 
-Test: address parsing, loop detection, chain of two hops against the test server, wrong host key on the second hop, dropped jump host, agent without keys.
+Test: every algorithm on its own against the test server, allowed and not allowed, nothing outdated by default, address parsing, loop detection, chain of two hops against the test server, wrong host key on the second hop, dropped jump host, agent without keys.
 
 ## 13. Appearance
 

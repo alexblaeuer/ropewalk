@@ -509,6 +509,32 @@ impl Plan {
         files
     }
 
+    /// Names of what allows weak or insecure SSH methods in the file.
+    pub fn weak_places(&self) -> Vec<String> {
+        let is_weak = |settings: &Settings| {
+            let algorithms = settings.algorithms.as_ref();
+            algorithms.is_some_and(|algorithms| !algorithms.is_secure())
+        };
+        let package = &self.contents.package;
+        let mut names = Vec::new();
+        if let Some(tree) = &package.tree {
+            let items = tree.walk(None).into_iter();
+            let items = items.filter_map(|(id, _)| tree.get(id));
+            let items = items.filter(|item| is_weak(&item.settings));
+            names.extend(items.map(|item| item.name.clone()));
+        }
+        let templates = package.templates.iter().flatten();
+        let templates = templates.filter(|template| is_weak(&template.settings));
+        names.extend(templates.map(|template| template.name.clone()));
+        for server in package.servers.iter().flatten() {
+            let mut groups = server.groups.iter();
+            if is_weak(&server.settings) || groups.any(|group| is_weak(&group.settings)) {
+                names.push(server.name.clone());
+            }
+        }
+        names
+    }
+
     /// Puts everything together and checks the result. `current` may be newer
     /// than the one that the plan was made with.
     pub fn merge(&self, decisions: &Decisions, current: &Current) -> Result<Merged, TransferError> {

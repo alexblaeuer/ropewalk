@@ -602,6 +602,13 @@ impl ImportFields {
                 words::list(&shorten(missing))
             )));
         }
+        let weak = self.plan.weak_places();
+        if !weak.is_empty() {
+            all.append(&note(&format!(
+                "Weak or insecure SSH methods are allowed in: {}. Check whether you want that.",
+                words::list(&shorten(weak))
+            )));
+        }
         let of = |state| entries.iter().filter(move |entry| entry.state == state);
         let conflicts = of(State::Conflict).count();
         if conflicts > 0 {
