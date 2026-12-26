@@ -6,7 +6,7 @@ use thiserror::Error;
 
 use crate::address::{AddressError, Target, check_host};
 use crate::settings::{
-    Effective, Highlight, Jump, Login, MAX_LABEL_CHARS, Origin, Settings, are_commands, nearest,
+    Effective, Highlight, Jump, Login, MAX_LABEL_CHARS, Origin, Settings, nearest,
 };
 use crate::text::is_plain;
 
@@ -42,39 +42,37 @@ impl Item {
     }
 
     pub fn check(&self) -> Result<(), TreeError> {
-        if self.name.trim().is_empty() {
-            return Err(TreeError::NoName);
-        }
-        if self.name.chars().count() > MAX_NAME || !is_plain(&self.name) {
-            return Err(TreeError::BadName);
-        }
-        if let Some(login) = &self.settings.login {
-            login.check()?;
-        }
-        if let Some(commands) = &self.settings.commands
-            && !are_commands(commands)
-        {
-            return Err(TreeError::BadCommands);
-        }
-        if let Some(label) = &self.settings.label
-            && !label.is_valid()
-        {
-            return Err(TreeError::BadLabel);
-        }
+        check_name(&self.name)?;
+        self.settings.check()?;
         if let Kind::Connection { host, port, notes } = &self.kind {
             check_host(host)?;
             if *port == 0 {
                 return Err(AddressError::BadPort.into());
             }
-            if notes.len() > MAX_NOTES {
-                return Err(TreeError::LongNotes);
-            }
+            check_notes(notes)?;
         }
         Ok(())
     }
 }
 
-#[derive(Debug, Error, PartialEq, Eq)]
+pub(crate) fn check_name(name: &str) -> Result<(), TreeError> {
+    if name.trim().is_empty() {
+        return Err(TreeError::NoName);
+    }
+    if name.chars().count() > MAX_NAME || !is_plain(name) {
+        return Err(TreeError::BadName);
+    }
+    Ok(())
+}
+
+pub(crate) fn check_notes(notes: &str) -> Result<(), TreeError> {
+    if notes.len() > MAX_NOTES {
+        return Err(TreeError::LongNotes);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum TreeError {
     #[error("Enter a name.")]
     NoName,

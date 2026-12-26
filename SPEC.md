@@ -360,6 +360,7 @@ Test: match across two chunks, match inside coloured text, alternate screen unto
 - A template stores a name, port, connection settings and notes. New connection offers "Start from template".
 - The values are copied. Later changes to the template do not affect existing connections.
 - "Save as template" is available on each connection.
+- Deleting a credential or highlight set in use changes templates like connections. A deleted jump host stays in a template, because undo does not cover templates: a connection made from it cannot be saved until another jump host is chosen.
 
 ### Editing many
 - "Edit selected" works on several connections and folders. It offers folder, port and all connection settings.

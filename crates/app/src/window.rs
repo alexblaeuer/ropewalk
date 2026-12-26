@@ -19,7 +19,7 @@ use crate::safe::Safe;
 use crate::side_split::SMALLEST_WINDOW;
 use crate::tree_panel::TreePanel;
 use crate::workspace::Workspace;
-use crate::{dialogs, highlights};
+use crate::{dialogs, highlights, templates};
 
 /// How long closed connections may take to say goodbye.
 const GOODBYE: Duration = Duration::from_secs(3);
@@ -48,13 +48,14 @@ const TAB_ACTIONS: [(&str, Run<Workspace>); 3] = [
 ];
 
 /// What can be done in the tree. The panel says which of these are possible.
-const TREE_ACTIONS: [(&str, Run<TreePanel>); 11] = [
+const TREE_ACTIONS: [(&str, Run<TreePanel>); 12] = [
     ("new-connection", TreePanel::new_connection),
     ("new-folder", TreePanel::new_folder),
     ("open-selected", TreePanel::open_selected),
     ("open-in-split", TreePanel::open_in_split),
     ("edit-selected", TreePanel::edit_selected),
     ("duplicate", TreePanel::duplicate),
+    ("save-as-template", TreePanel::save_as_template),
     ("delete", TreePanel::delete),
     ("undo", TreePanel::undo),
     ("expand-all", |panel| panel.open_all_folders(true)),
@@ -191,6 +192,7 @@ fn menu_bar() -> gtk::PopoverMenuBar {
             &[
                 ("Undo", "win.undo", "<Control>z"),
                 ("Edit selected…", "win.edit-selected", "F2"),
+                ("Templates…", "win.templates", ""),
                 ("Highlight sets…", "win.highlight-sets", ""),
             ],
         ),
@@ -291,6 +293,13 @@ fn add_actions(
         &workspace.safe,
         "highlight-sets",
         highlights::show,
+    );
+    add_action(
+        window,
+        dialogs,
+        &workspace.safe,
+        "templates",
+        templates::show,
     );
     app.set_accels_for_action("win.open-selected", &["<Control><Shift>t"]);
     add_action(

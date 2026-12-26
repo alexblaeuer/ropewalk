@@ -18,6 +18,7 @@ use crate::address::DEFAULT_PORT;
 use crate::files::write_atomically;
 use crate::highlight::{HighlightSet, ReadySet, compile_sets};
 use crate::settings::{Scheme, Settings};
+use crate::template::{Template, check_all};
 use crate::tree::{Id, Item, Kind, Tree};
 
 const VERSION: u32 = 1;
@@ -412,6 +413,47 @@ impl SetsFile {
     }
 }
 
+// templates.toml
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TemplatesContent {
+    version: u32,
+    #[serde(default, rename = "template", skip_serializing_if = "Vec::is_empty")]
+    templates: Vec<Template>,
+}
+
+struct TemplatesFile(GuardedFile);
+
+impl TemplatesFile {
+    fn new(path: PathBuf) -> Self {
+        Self(GuardedFile {
+            path,
+            known: Known::Nothing,
+        })
+    }
+
+    fn load(&mut self) -> Result<Vec<Template>, StorageError> {
+        let templates = self.0.load(|content: TemplatesContent| {
+            check_all(&content.templates).map_err(|error| error.to_string())?;
+            Ok(content.templates)
+        })?;
+        Ok(templates.unwrap_or_default())
+    }
+
+    fn save(&mut self, templates: Vec<Template>) -> Result<(), StorageError> {
+        // What could not be read again is not written.
+        check_all(&templates).map_err(|error| StorageError::Unwritable {
+            path: self.0.path.clone(),
+            reason: error.to_string().trim_end_matches('.').to_owned(),
+        })?;
+        self.0.save(&TemplatesContent {
+            version: VERSION,
+            templates,
+        })
+    }
+}
+
 // settings.toml
 
 /// How the window looked last time.
@@ -546,6 +588,7 @@ pub struct Storage {
 struct Files {
     tree: Mutex<TreeFile>,
     sets: Mutex<SetsFile>,
+    templates: Mutex<TemplatesFile>,
     folder: PathBuf,
     /// Locked while the file is read, changed and written.
     settings: Mutex<PathBuf>,
@@ -558,6 +601,7 @@ impl Storage {
             Arc::new(Files {
                 tree: Mutex::new(TreeFile::new(folder.join("connections.toml"))),
                 sets: Mutex::new(SetsFile::new(folder.join("highlights.toml"))),
+                templates: Mutex::new(TemplatesFile::new(folder.join("templates.toml"))),
                 settings: Mutex::new(folder.join("settings.toml")),
                 folder,
             })
@@ -614,6 +658,28 @@ impl Storage {
         self.run(move |files| {
             let mut file = files.sets.lock().unwrap_or_else(PoisonError::into_inner);
             file.save(sets)
+        })
+        .await
+    }
+
+    pub async fn load_templates(&self) -> Result<Vec<Template>, StorageError> {
+        self.run(|files| {
+            let mut file = files
+                .templates
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            file.load()
+        })
+        .await
+    }
+
+    pub async fn save_templates(&self, templates: Vec<Template>) -> Result<(), StorageError> {
+        self.run(move |files| {
+            let mut file = files
+                .templates
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            file.save(templates)
         })
         .await
     }
@@ -979,6 +1045,57 @@ mod tests {
                 newer,
                 "{error}"
             );
+            assert!(file.save(vec![]).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn templates_survive_and_are_protected() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("ropewalk/templates.toml");
+        let mut file = TemplatesFile::new(path.clone());
+        assert!(matches!(
+            file.save(vec![]),
+            Err(StorageError::NotLoaded { .. })
+        ));
+        assert_eq!(file.load(), Ok(vec![]));
+        let tree = full_tree();
+        let templates: Vec<_> = tree
+            .walk(None)
+            .into_iter()
+            .filter_map(|(id, _)| Template::from_connection(tree.get(id)?))
+            .collect();
+        assert!(templates.len() > 5);
+        file.save(templates.clone()).unwrap();
+        assert_eq!(TemplatesFile::new(path.clone()).load(), Ok(templates));
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let good = fs::read_to_string(&path).unwrap();
+        let same = vec![Template::empty(), Template::empty()];
+        assert!(matches!(
+            file.save(same),
+            Err(StorageError::Unwritable { .. })
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), good);
+        let id = "id = \"8f0c52d1-6b1e-4c37-9a44-1d5e70c3b2a6\"";
+        for (text, newer) in [
+            ("version = 2\nother = 1".to_owned(), true),
+            ("version = 1\n[[template]]\nname = \"x\"".to_owned(), false),
+            (
+                format!("version = 1\n[[template]]\n{id}\nname = \"x\"\nport = 0"),
+                false,
+            ),
+        ] {
+            fs::write(&path, &text).unwrap();
+            assert!(matches!(
+                file.save(vec![]),
+                Err(StorageError::ChangedOnDisk { .. } | StorageError::NotLoaded { .. })
+            ));
+            let error = file.load().unwrap_err();
+            let is_newer = matches!(error, StorageError::Newer { .. });
+            assert_eq!(is_newer, newer, "{error}");
             assert!(file.save(vec![]).is_err());
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
         }

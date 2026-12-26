@@ -2,6 +2,7 @@
 
 mod args;
 mod bar_split;
+mod bulk_dialog;
 mod command_bar;
 mod credentials;
 mod dialogs;
@@ -14,10 +15,12 @@ mod pane;
 mod pickers;
 mod quick_connect;
 mod safe;
+mod settings_fields;
 mod side_split;
 mod split;
 mod status_bar;
 mod style;
+mod templates;
 mod term_view;
 mod tree_panel;
 mod tree_view;

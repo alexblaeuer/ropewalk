@@ -3,6 +3,7 @@
 pub mod address;
 pub mod book;
 pub mod broadcast;
+pub mod bulk;
 mod files;
 pub mod highlight;
 pub mod known_hosts;
@@ -15,6 +16,7 @@ mod sealed;
 pub mod session;
 pub mod settings;
 pub mod storage;
+pub mod template;
 mod text;
 pub mod tree;
 pub mod vault;

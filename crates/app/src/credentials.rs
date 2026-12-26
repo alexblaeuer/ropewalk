@@ -17,8 +17,6 @@ use crate::words;
 
 /// Minutes to choose from. 0 means never.
 const LOCK_AFTER: [u32; 5] = [5, 15, 30, 60, 0];
-/// So many places are named when a credential in use is deleted.
-const USES_SHOWN: usize = 8;
 
 // List
 
@@ -248,26 +246,20 @@ async fn delete(safe: &Rc<Safe>, id: Id) {
         return;
     };
     let library = &safe.library;
-    if let Some(problem) = library.problem() {
+    if let Some(problem) = library.uses_problem() {
         safe.problem(&format!(
-            "{problem}\n\nWithout the connections, it is not known where this credential is used, \
+            "{problem}\n\nWithout the connections and templates, it is not known where this credential is used, \
              so it cannot be deleted now."
         ));
         return;
     }
     let tree = library.tree();
     let uses = tree.uses_of_credential(id);
+    let templates = library.templates_where(|template| template.uses_credential(id));
     let mut body = String::new();
-    if !uses.is_empty() {
+    if !uses.is_empty() || !templates.is_empty() {
         body += "It is used by:\n";
-        for id in uses.iter().take(USES_SHOWN) {
-            let mut path = tree.path(*id);
-            path.extend(tree.get(*id).map(|item| item.name.as_str()));
-            body += &format!("{}\n", path.join(" / "));
-        }
-        if uses.len() > USES_SHOWN {
-            body += &format!("and {} more\n", uses.len() - USES_SHOWN);
-        }
+        body += &words::uses(&tree, &uses, &templates);
         body += "\nThese will ask for the login at each connect, and so will everything that \
                  inherits from them.\n";
     }

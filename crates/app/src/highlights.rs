@@ -14,8 +14,6 @@ use crate::safe::Safe;
 use crate::style::{self, Terminal};
 use crate::words;
 
-/// So many places are named when a set in use is deleted.
-const USES_SHOWN: usize = 8;
 const SAMPLE: &str = "\
 Dec 26 10:15:02 core-01: interface 0/1 is down, 3 errors
 Dec 26 10:15:09 core-01: interface 0/1 is up
@@ -175,14 +173,16 @@ impl Manager {
         while let Some(row) = self.list.row_at_index(0) {
             self.list.remove(&row);
         }
-        let sets = self.safe.library.highlight_sets();
+        let library = &self.safe.library;
+        let sets = library.highlight_sets();
         self.ids.replace(sets.iter().map(|set| set.id).collect());
-        let tree = self.safe.library.tree();
+        let tree = library.tree();
         for set in &sets {
             let row = gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
                 .build();
-            let uses = match tree.uses_of_highlight(set.id).len() {
+            let templates = library.templates_where(|template| template.uses_highlight(set.id));
+            let uses = match tree.uses_of_highlight(set.id).len() + templates.len() {
                 0 => "not used".to_owned(),
                 uses => format!("chosen in {}", words::count(uses, "place")),
             };
@@ -272,10 +272,10 @@ impl Manager {
     async fn delete_selected(&self) {
         let Some(set) = self.selected() else { return };
         let library = &self.safe.library;
-        if let Some(problem) = library.problem() {
+        if let Some(problem) = library.uses_problem() {
             let text = format!(
-                "{problem}\n\nWithout the connections, it is not known where this set is used, so \
-                 it cannot be deleted now."
+                "{problem}\n\nWithout the connections and templates, it is not known where this \
+                 set is used, so it cannot be deleted now."
             );
             let dialog = dialogs::problem("The highlight set cannot be deleted", &text);
             self.safe.ask(dialog, true).await;
@@ -283,17 +283,12 @@ impl Manager {
         }
         let tree = library.tree();
         let uses = tree.uses_of_highlight(set.id);
+        let templates = library.templates_where(|template| template.uses_highlight(set.id));
+        let used = !uses.is_empty() || !templates.is_empty();
         let mut body = String::new();
-        if !uses.is_empty() {
+        if used {
             body += "It is chosen in:\n";
-            for id in uses.iter().take(USES_SHOWN) {
-                let mut path = tree.path(*id);
-                path.extend(tree.get(*id).map(|item| item.name.as_str()));
-                body += &format!("{}\n", path.join(" / "));
-            }
-            if uses.len() > USES_SHOWN {
-                body += &format!("and {} more\n", uses.len() - USES_SHOWN);
-            }
+            body += &words::uses(&tree, &uses, &templates);
             body +=
                 "\nThese will have no highlighting, and neither will what inherits from them.\n";
         }
@@ -305,7 +300,7 @@ impl Manager {
             return;
         }
         // The connections first: if they cannot be saved, nothing is lost.
-        if !uses.is_empty() && !library.forget_highlight(set.id).await {
+        if used && !library.forget_highlight(set.id).await {
             return;
         }
         let mut sets = library.highlight_sets();

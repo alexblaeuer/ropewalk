@@ -85,6 +85,11 @@ impl CredentialPicker {
         self.chosen.get()
     }
 
+    pub fn choose(&self, id: Id) {
+        self.chosen.set(Some(id));
+        self.show();
+    }
+
     /// Only while the vault is open.
     pub fn credential(&self) -> Option<Arc<Credential>> {
         self.safe.vault.get(self.chosen.get()?).ok()
@@ -182,6 +187,20 @@ impl AgentPicker {
         self.keys.borrow().get(at).cloned().flatten()
     }
 
+    /// A key that is not in the list is added.
+    pub fn choose(&self, key: Option<String>) {
+        let at = self.keys.borrow().iter().position(|other| *other == key);
+        let at = at.unwrap_or_else(|| {
+            if let Some(texts) = self.list.model().and_downcast::<gtk::StringList>() {
+                texts.append(&absent_key(key.as_deref()));
+            }
+            let mut keys = self.keys.borrow_mut();
+            keys.push(key);
+            keys.len() - 1
+        });
+        self.list.set_selected(at as u32);
+    }
+
     fn show(&self, chosen: Option<String>, found: &[(String, String)]) {
         let mut keys = vec![None];
         let mut texts = vec!["Any key (tries up to 5)".to_owned()];
@@ -192,10 +211,7 @@ impl AgentPicker {
             texts.push(format!("{comment} ({short}…)"));
         }
         if chosen.is_some() && !keys.contains(&chosen) {
-            texts.push(format!(
-                "{} (not in the agent now)",
-                chosen.as_deref().unwrap_or_default()
-            ));
+            texts.push(absent_key(chosen.as_deref()));
             keys.push(chosen.clone());
         }
         let at = keys.iter().position(|key| *key == chosen).unwrap_or(0);
@@ -230,4 +246,8 @@ impl AgentPicker {
             picker.problem.set_label(&problem.unwrap_or_default());
         });
     }
+}
+
+fn absent_key(fingerprint: Option<&str>) -> String {
+    format!("{} (not in the agent now)", fingerprint.unwrap_or_default())
 }

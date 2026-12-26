@@ -7,9 +7,11 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
+use ropewalk_core::bulk::BulkEdit;
 use ropewalk_core::rows::{self, Row};
 use ropewalk_core::settings::{Label, Login, Settings};
 use ropewalk_core::storage::WindowState;
+use ropewalk_core::template::Template;
 use ropewalk_core::tree::{Id, Item, Kind, Place, TreeError};
 
 use crate::library::{Library, Notice};
@@ -17,7 +19,7 @@ use crate::pane::{Pane, Source};
 use crate::side_split::SideSplit;
 use crate::tree_view::{Entry, Request, TreeView};
 use crate::workspace::Workspace;
-use crate::{dialogs, edit_dialog, icons, window, words};
+use crate::{bulk_dialog, dialogs, edit_dialog, icons, templates, window, words};
 
 /// Dragging the edge changes the width many times. Only the result is saved.
 const SAVE_LOOKS_AFTER: Duration = Duration::from_millis(500);
@@ -141,6 +143,10 @@ impl TreePanel {
             let Some(panel) = weak.upgrade() else { return };
             // This refreshes the tree as well.
             panel.workspace.refresh_looks();
+            if let Notice::TemplatesNotSaved(error) = &notice {
+                let dialog = dialogs::problem(templates::NOT_SAVED, &error.to_string());
+                panel.workspace.dialogs.show_over(dialog);
+            }
             if let Notice::NotSaved(error) = notice {
                 panel.show_result("The last change was not saved.");
                 let weak = weak.clone();
@@ -183,10 +189,17 @@ impl TreePanel {
             Err(error) => self.workspace.status.show(&error.to_string()),
         }
         self.library.load().await;
-        if let Some(problem) = self.library.highlight_problem() {
-            let heading = "The highlight sets cannot be used";
-            let dialog = dialogs::problem(heading, &problem);
-            self.workspace.dialogs.show(dialog);
+        for (heading, problem) in [
+            (
+                "The highlight sets cannot be used",
+                self.library.highlight_problem(),
+            ),
+            (templates::UNUSABLE, self.library.template_problem()),
+        ] {
+            if let Some(problem) = problem {
+                let dialog = dialogs::problem(heading, &problem);
+                self.workspace.dialogs.show(dialog);
+            }
         }
     }
 
@@ -323,11 +336,13 @@ impl TreePanel {
         if self.library.problem().is_none() {
             possible.extend(["new-connection", "new-folder"]);
             if !selected.is_empty() {
-                possible.extend(["duplicate", "delete"]);
+                possible.extend(["duplicate", "delete", "edit-selected"]);
             }
-            if selected.len() == 1 {
-                possible.push("edit-selected");
-            }
+        }
+        if let [id] = selected[..]
+            && !tree.is_folder(id)
+        {
+            possible.push("save-as-template");
         }
         if connections > 0 {
             possible.extend(["open-selected", "open-in-split"]);
@@ -412,9 +427,7 @@ impl TreePanel {
         if is_connection {
             buttons.push(("Open in split", "win.open-in-split"));
         }
-        if one.is_some() {
-            buttons.push(("Edit", "win.edit-selected"));
-        }
+        buttons.push(("Edit", "win.edit-selected"));
         let row = gtk::Box::builder().spacing(6).margin_top(4).build();
         for (number, (label, action)) in buttons.into_iter().enumerate() {
             let button = gtk::Button::builder()
@@ -496,14 +509,15 @@ impl TreePanel {
             ]),
         );
         if !selected.is_empty() {
-            model.append_section(
-                None,
-                &window::menu(&[
-                    ("Edit…", "win.edit-selected", "F2"),
-                    ("Duplicate", "win.duplicate", ""),
-                    ("Delete", "win.delete", "Delete"),
-                ]),
-            );
+            let mut entries = vec![
+                ("Edit…", "win.edit-selected", "F2"),
+                ("Duplicate", "win.duplicate", ""),
+                ("Delete", "win.delete", "Delete"),
+            ];
+            if only_connections && selected.len() == 1 {
+                entries.push(("Save as template…", "win.save-as-template", ""));
+            }
+            model.append_section(None, &window::menu(&entries));
         }
         self.menu.set_menu_model(Some(&model));
         let point = gtk::graphene::Point::new(x as f32, y as f32);
@@ -705,7 +719,9 @@ impl TreePanel {
 
     pub fn edit_selected(self: &Rc<Self>) {
         let tree = self.library.tree();
-        let &[id] = &self.view.selected()[..] else {
+        let ids = self.view.selected();
+        let [id] = ids[..] else {
+            self.edit_several(ids);
             return;
         };
         let Some(item) = tree.get(id).cloned() else {
@@ -730,6 +746,42 @@ impl TreePanel {
         self.workspace.dialogs.show(dialog);
     }
 
+    fn edit_several(self: &Rc<Self>, ids: Vec<Id>) {
+        if ids.is_empty() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let items = ids.clone();
+        let done = move |edit: BulkEdit| {
+            let Some(panel) = weak.upgrade() else { return };
+            let what = format!("editing {}", panel.describe(&ids));
+            match panel.library.change(what, |tree| edit.apply(tree, &ids)) {
+                Ok(outcome) => {
+                    if outcome.folder > 0 {
+                        panel.reveal(&ids);
+                    }
+                    let count = words::count(outcome.items, "item");
+                    panel.show_result(&format!(
+                        "Changed {count}. Ctrl+Z in the tree takes it back."
+                    ));
+                }
+                Err(error) => panel.show_result(&error.to_string()),
+            }
+        };
+        let tree = self.library.tree();
+        let dialog = bulk_dialog::new(&tree, &self.workspace.safe, items, done);
+        self.workspace.dialogs.show(dialog);
+    }
+
+    pub fn save_as_template(self: &Rc<Self>) {
+        let tree = self.library.tree();
+        if let [id] = self.view.selected()[..]
+            && let Some(template) = tree.get(id).and_then(Template::from_connection)
+        {
+            templates::save_as(&self.workspace.safe, template);
+        }
+    }
+
     pub fn duplicate(self: &Rc<Self>) {
         let ids = self.view.selected();
         let what = format!("duplicating {}", self.describe(&ids));
@@ -744,16 +796,19 @@ impl TreePanel {
     /// Asks only if a folder with something inside or a jump host in use is
     /// among them: everything else is in plain sight and can be undone.
     pub fn delete(self: &Rc<Self>) {
-        const USES_SHOWN: usize = 8;
         let tree = self.library.tree();
         let ids = tree.outermost(&self.view.selected());
         let uses = tree.uses_as_jump(&ids);
+        let connections = tree.connections(&ids);
+        let templates = self
+            .library
+            .templates_where(|template| template.uses_as_jump(&connections));
         let nothing_inside = ids.iter().all(|id| tree.children(Some(*id)).is_empty());
-        if nothing_inside && uses.is_empty() {
+        if nothing_inside && uses.is_empty() && templates.is_empty() {
             self.delete_now(&ids);
             return;
         }
-        let connections = tree.connections(&ids).len();
+        let connections = connections.len();
         let inside: usize = ids.iter().map(|id| tree.walk(Some(*id)).len()).sum();
         let heading = match ids[..] {
             [id] if tree.is_folder(id) => format!("Delete the folder “{}”?", self.describe(&ids)),
@@ -771,16 +826,14 @@ impl TreePanel {
         }
         if !uses.is_empty() {
             body += "Used as jump host by:\n";
-            for id in uses.iter().take(USES_SHOWN) {
-                let mut path = tree.path(*id);
-                path.extend(tree.get(*id).map(|item| item.name.as_str()));
-                body += &format!("{}\n", path.join(" / "));
-            }
-            if uses.len() > USES_SHOWN {
-                body += &format!("and {} more\n", uses.len() - USES_SHOWN);
-            }
+            body += &words::uses(&tree, &uses, &[]);
             body += "\nThese will connect directly, and so will everything that inherits from \
                      them.\n";
+        }
+        if !templates.is_empty() {
+            body += "Used as jump host in:\n";
+            body += &words::uses(&tree, &[], &templates);
+            body += "\nNew connections from there will need another jump host.\n";
         }
         body += "Open sessions are not closed. You can undo this until Ropewalk closes.";
         let weak = Rc::downgrade(self);

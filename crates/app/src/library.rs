@@ -15,12 +15,15 @@ use ropewalk_core::log::{self, LocalTime};
 use ropewalk_core::session::{Hop, Sessions};
 use ropewalk_core::settings::{Label, Logging, Login, Origin, Scheme};
 use ropewalk_core::storage::{self, LogSettings, Storage, StorageError};
+use ropewalk_core::template::Template;
 use ropewalk_core::tree::{Id, Tree, TreeError};
 
 pub enum Notice {
     Changed,
     /// The last change was taken back.
     NotSaved(StorageError),
+    /// The templates are what the file contains now.
+    TemplatesNotSaved(StorageError),
 }
 
 /// Everything a session needs to know to connect.
@@ -69,6 +72,9 @@ pub struct Library {
     highlights: RefCell<Vec<ReadySet>>,
     /// Why the highlight sets cannot be used or changed.
     highlight_problem: RefCell<Option<String>>,
+    templates: RefCell<Vec<Template>>,
+    /// Why the templates cannot be used or changed.
+    template_problem: RefCell<Option<String>>,
     listener: RefCell<Option<Listener>>,
 }
 
@@ -86,6 +92,8 @@ impl Library {
             scheme: Cell::default(),
             highlights: RefCell::default(),
             highlight_problem: RefCell::default(),
+            templates: RefCell::default(),
+            template_problem: RefCell::default(),
             listener: RefCell::default(),
         })
     }
@@ -197,11 +205,74 @@ impl Library {
         self.highlights.replace(sets);
     }
 
+    // Templates
+
+    pub fn templates(&self) -> Vec<Template> {
+        self.templates.borrow().clone()
+    }
+
+    pub fn template_problem(&self) -> Option<String> {
+        self.template_problem.borrow().clone()
+    }
+
+    /// The names of the templates that match.
+    pub fn templates_where(&self, matches: impl Fn(&Template) -> bool) -> Vec<String> {
+        let templates = self.templates.borrow();
+        let found = templates.iter().filter(|template| matches(template));
+        found.map(|template| template.name.clone()).collect()
+    }
+
+    pub async fn load_templates(&self) {
+        let (templates, problem) = match self.storage.load_templates().await {
+            Ok(templates) => (templates, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        self.templates.replace(templates);
+        self.template_problem.replace(problem);
+        self.tell(Notice::Changed);
+    }
+
+    /// After a problem, the templates are what the file contains now.
+    pub async fn save_templates(&self, templates: Vec<Template>) -> Result<(), StorageError> {
+        match self.storage.save_templates(templates.clone()).await {
+            Ok(()) => {
+                self.templates.replace(templates);
+                Ok(())
+            }
+            Err(error) => {
+                self.load_templates().await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Returns whether it was saved. Otherwise the user is told why not.
+    async fn forget_in_templates(&self, forget: impl Fn(&mut Template)) -> bool {
+        let before = self.templates();
+        let mut templates = before.clone();
+        templates.iter_mut().for_each(forget);
+        if templates == before {
+            return true;
+        }
+        let result = self.save_templates(templates).await;
+        if let Err(error) = result {
+            self.tell(Notice::TemplatesNotSaved(error));
+            return false;
+        }
+        true
+    }
+
+    /// Why it is not known where something is used.
+    pub fn uses_problem(&self) -> Option<String> {
+        self.problem().or_else(|| self.template_problem())
+    }
+
     /// Whatever uses this set has no highlighting from now on, also after
     /// undoing something. Returns whether that was saved.
     pub async fn forget_highlight(self: &Rc<Self>, id: Id) -> bool {
         self.change_for_good(|tree| tree.forget_highlight(id)).await;
         self.tree().uses_of_highlight(id).is_empty()
+            && self.forget_in_templates(|t| t.forget_highlight(id)).await
     }
 
     /// How to log a new session. `None` if it is off.
@@ -234,6 +305,7 @@ impl Library {
             self.scheme.set(settings.color_scheme);
         }
         self.load_highlights().await;
+        self.load_templates().await;
         let result = self.storage.load_tree().await;
         let (book, problem) = match result {
             Ok(tree) => (Book::new(tree), None),
@@ -262,6 +334,7 @@ impl Library {
         self.change_for_good(|tree| tree.forget_credential(id))
             .await;
         self.tree().uses_of_credential(id).is_empty()
+            && self.forget_in_templates(|t| t.forget_credential(id)).await
     }
 
     /// If it cannot be saved, the change is taken back.

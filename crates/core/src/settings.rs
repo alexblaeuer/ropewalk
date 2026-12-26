@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::address::{AddressError, check_user};
 use crate::text::is_plain;
-use crate::tree::Id;
+use crate::tree::{Id, TreeError};
 
 const MAX_COMMANDS: usize = 100;
 const MAX_COMMAND_BYTES: usize = 4096;
@@ -97,7 +97,7 @@ impl Jump {
 
 /// Lines to send after the login. Each has to be a single line that can be
 /// typed.
-pub(crate) fn are_commands(lines: &[String]) -> bool {
+fn are_commands(lines: &[String]) -> bool {
     lines.len() <= MAX_COMMANDS
         && lines
             .iter()
@@ -152,7 +152,7 @@ pub enum Label {
 
 impl Label {
     /// The text is required, so that the meaning never depends on the colour.
-    pub(crate) fn is_valid(&self) -> bool {
+    fn is_valid(&self) -> bool {
         match self {
             Self::None => true,
             Self::Shown { text, .. } => {
@@ -219,6 +219,67 @@ pub struct Settings {
 impl Settings {
     pub(crate) fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    pub(crate) fn check(&self) -> Result<(), TreeError> {
+        if let Some(login) = &self.login {
+            login.check()?;
+        }
+        if let Some(commands) = &self.commands
+            && !are_commands(commands)
+        {
+            return Err(TreeError::BadCommands);
+        }
+        if let Some(label) = &self.label
+            && !label.is_valid()
+        {
+            return Err(TreeError::BadLabel);
+        }
+        Ok(())
+    }
+}
+
+/// One of the [`Settings`], in the order of the dialogs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Login,
+    Jump,
+    Logging,
+    Commands,
+    Label,
+    Colors,
+    Highlight,
+}
+
+impl Field {
+    pub const ALL: [Self; 7] = [
+        Self::Login,
+        Self::Jump,
+        Self::Logging,
+        Self::Commands,
+        Self::Label,
+        Self::Colors,
+        Self::Highlight,
+    ];
+
+    /// Copies only this setting. Returns whether it was different.
+    pub(crate) fn copy(self, from: &Settings, to: &mut Settings) -> bool {
+        fn set<T: Clone + PartialEq>(from: &T, to: &mut T) -> bool {
+            let differs = from != to;
+            if differs {
+                to.clone_from(from);
+            }
+            differs
+        }
+        match self {
+            Self::Login => set(&from.login, &mut to.login),
+            Self::Jump => set(&from.jump, &mut to.jump),
+            Self::Logging => set(&from.logging, &mut to.logging),
+            Self::Commands => set(&from.commands, &mut to.commands),
+            Self::Label => set(&from.label, &mut to.label),
+            Self::Colors => set(&from.colors, &mut to.colors),
+            Self::Highlight => set(&from.highlight, &mut to.highlight),
+        }
     }
 }
 

@@ -2,10 +2,15 @@
 
 use ropewalk_core::highlight::{HighlightSet, Ink};
 use ropewalk_core::settings::{
-    Effective, Highlight, Jump, Label, LabelColor, Logging, Login, Origin, Scheme,
+    Effective, Field, Highlight, Jump, Label, LabelColor, Logging, Login, Origin, Scheme, Settings,
 };
-use ropewalk_core::tree::Tree;
+use ropewalk_core::tree::{Id, Tree};
 use ropewalk_core::vault::{Vault, VaultError};
+
+use crate::safe::Safe;
+
+/// So many places are named when something in use is deleted.
+const USES_SHOWN: usize = 8;
 
 /// To be shown where logging can be switched on.
 pub const LOGS_ARE_PRIVATE: &str = "Logs contain everything the server shows, which can include \
@@ -115,6 +120,58 @@ pub fn commands(lines: &[String]) -> String {
         0 => "none".into(),
         lines => count(lines, "line"),
     }
+}
+
+/// The name of a setting as in the dialogs.
+pub fn field(field: Field) -> &'static str {
+    match field {
+        Field::Login => "Login",
+        Field::Jump => "Jump host",
+        Field::Logging => "Logging",
+        Field::Commands => "After login",
+        Field::Label => "Label",
+        Field::Colors => "Colours",
+        Field::Highlight => "Highlighting",
+    }
+}
+
+/// The value of one setting.
+pub fn setting(field: Field, settings: &Settings, tree: &Tree, safe: &Safe) -> String {
+    let value = match field {
+        Field::Login => settings.login.as_ref().map(|l| login(l, &safe.vault)),
+        Field::Jump => settings.jump.map(|j| jump(tree, j)),
+        Field::Logging => settings.logging.map(|l| logging(l).to_owned()),
+        Field::Commands => settings.commands.as_deref().map(commands),
+        Field::Label => settings.label.as_ref().map(|l| label(l).to_owned()),
+        Field::Colors => settings.colors.map(|s| scheme(s).to_owned()),
+        Field::Highlight => settings
+            .highlight
+            .map(|h| highlight(&safe.library.highlight_sets(), h)),
+    };
+    value.unwrap_or_else(|| "from folder".into())
+}
+
+/// "Production / DC1 / web-01"
+pub fn full_path(tree: &Tree, id: Id) -> String {
+    let mut path = tree.path(id);
+    path.extend(tree.get(id).map(|item| item.name.as_str()));
+    path.join(" / ")
+}
+
+/// One line for each place where something is used, up to a limit.
+pub fn uses(tree: &Tree, ids: &[Id], templates: &[String]) -> String {
+    let items = ids.iter().map(|id| full_path(tree, *id));
+    let templates = templates.iter().map(|name| format!("Template “{name}”"));
+    let mut text: String = items
+        .chain(templates.clone())
+        .take(USES_SHOWN)
+        .map(|line| line + "\n")
+        .collect();
+    let all = ids.len() + templates.len();
+    if all > USES_SHOWN {
+        text += &format!("and {} more\n", all - USES_SHOWN);
+    }
+    text
 }
 
 /// ", from folder Production", or nothing.

@@ -86,8 +86,8 @@ Done when:
 
 ## M9: Templates and editing many
 Done when:
-- [ ] New connections can start from a template, and a connection can be saved as one
-- [ ] Changing one field on 50 connections leaves all other fields alone, and one undo reverses it
+- [x] New connections can start from a template, and a connection can be saved as one
+- [x] Changing one field on 50 connections leaves all other fields alone, and one undo reverses it
 
 ## M10: NetBox, reading
 In `core` only, plus the dialog to add a server and "Test connection".
