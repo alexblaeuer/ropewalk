@@ -67,6 +67,8 @@ For a backup, copy the first two, or use **File > Export**.
 - Logs contain what servers send. That can be sensitive.
 - Commands after login are stored unencrypted. Do not put passwords there.
 
+Found a security problem? Please report it privately, as described in [SECURITY.md](SECURITY.md).
+
 ## Not included
 
 Ropewalk does not read `~/.ssh/config` and does not look for key files by itself. This version has no port forwarding, file transfer, agent forwarding or SSH certificates.
