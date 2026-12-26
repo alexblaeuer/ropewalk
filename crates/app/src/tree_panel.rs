@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
+use ropewalk_core::algorithms::Algorithms;
 use ropewalk_core::bulk::BulkEdit;
 use ropewalk_core::inventory::{Content, CopyPlan, Remote, Server};
 use ropewalk_core::rows::{self, ConnectionId, Row, RowId};
@@ -32,6 +33,7 @@ const SAVE_LOOKS_AFTER: Duration = Duration::from_millis(500);
 struct Applies {
     login: Effective<Login>,
     jump: Effective<Jump>,
+    algorithms: Effective<Algorithms>,
     logging: Effective<Logging>,
     label: Effective<Label>,
     commands: Effective<Commands>,
@@ -559,6 +561,7 @@ impl TreePanel {
         let Applies {
             login,
             jump,
+            algorithms,
             logging,
             label,
             commands,
@@ -570,6 +573,11 @@ impl TreePanel {
             let origin = words::origin(&tree, jump);
             let word = words::jump(&tree, jump.value);
             self.add_detail(&format!("Jump host: {word}{origin}"), "");
+        }
+        if !algorithms.value.is_secure() {
+            let origin = words::origin(&tree, algorithms);
+            let word = words::algorithms(&algorithms.value);
+            self.add_detail(&format!("Algorithms: {word}{origin}"), "");
         }
         let origin = words::origin(&tree, logging);
         let word = words::logging(logging.value);
@@ -606,6 +614,7 @@ impl TreePanel {
         let applies = Applies {
             login: tree.effective(id, |s| &s.login),
             jump: tree.effective(id, |s| &s.jump),
+            algorithms: tree.effective(id, |s| &s.algorithms),
             logging: tree.effective(id, |s| &s.logging),
             label: tree.effective(id, |s| &s.label),
             commands: tree.effective(id, |s| &s.commands),
@@ -629,6 +638,7 @@ impl TreePanel {
         Applies {
             login: remote.effective(at, |s| &s.login),
             jump: remote.effective(at, |s| &s.jump),
+            algorithms: remote.effective(at, |s| &s.algorithms),
             logging: remote.effective(at, |s| &s.logging),
             label: remote.effective(at, |s| &s.label),
             commands: remote.effective(at, |s| &s.commands),

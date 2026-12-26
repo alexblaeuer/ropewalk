@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
 use ropewalk_core::Target;
+use ropewalk_core::algorithms::{Algorithms, Selection};
 use ropewalk_core::known_hosts::KnownHosts;
 use ropewalk_core::session::{
     AgentLogin, End, Event, Hop, HostKeyChoice, HostKeyProblem, JumpLogin, Options, Prompt,
@@ -92,6 +93,7 @@ fn hop(name: &str, server: &TestServer) -> Hop {
         name: name.into(),
         target: target(server),
         login: JumpLogin::Ask,
+        algorithms: Algorithms::default(),
     }
 }
 
@@ -647,7 +649,10 @@ fn hops_come_from_the_tree() {
         key: None,
     };
     let one = tree.add(item("one", None, Some(agent))).unwrap();
-    let two = tree.add(item("two", Some(one), None)).unwrap();
+    let mut second = item("two", Some(one), None);
+    let all = Algorithms::Own(Selection::new(|_| true));
+    second.settings.algorithms = Some(all.clone());
+    let two = tree.add(second).unwrap();
     let last = tree.add(item("last", Some(two), None)).unwrap();
     let hops = Hop::chain(&tree, last, Some("/agent".into())).unwrap();
     let names: Vec<_> = hops.iter().map(|hop| hop.name.as_str()).collect();
@@ -655,6 +660,9 @@ fn hops_come_from_the_tree() {
     assert_eq!(hops[0].target.to_string(), "me@one.example.net");
     assert!(matches!(&hops[0].login, JumpLogin::Agent(a) if a.socket == Some("/agent".into())));
     assert_eq!(hops[1].login, JumpLogin::Ask);
+    // Each host has its own.
+    assert_eq!(hops[0].algorithms, Algorithms::default());
+    assert_eq!(hops[1].algorithms, all);
 }
 
 // Commands after login

@@ -4,9 +4,9 @@ use std::borrow::Cow;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use russh::SshId;
-use russh::client::{self, DisconnectReason, Handle};
+use russh::client::{self, DisconnectReason, GexParams, Handle};
 use russh::keys::{Algorithm, HashAlg, PublicKey, PublicKeyOrCertificate};
+use russh::{Preferred, SshId, cipher, kex, mac};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 use tokio::time::timeout;
@@ -16,6 +16,7 @@ use super::{
     RECEIVE_WINDOW, SessionError,
 };
 use crate::address::Target;
+use crate::algorithms::{Algorithms, GROUP_EXCHANGE_SHA1, Purpose};
 use crate::known_hosts::{KnownHosts, KnownHostsError, Verdict, type_name};
 use crate::text::clean;
 
@@ -71,6 +72,7 @@ impl Speaker {
 /// Whom to connect to.
 pub(super) struct Host<'a> {
     pub(super) target: &'a Target,
+    pub(super) algorithms: &'a Algorithms,
     pub(super) options: &'a Options,
     pub(super) speaker: Speaker,
     pub(super) ended: EndReason,
@@ -94,6 +96,7 @@ pub(super) async fn connect(
 ) -> Result<(Handle<Client>, Closed), SessionError> {
     let Host {
         target,
+        algorithms,
         options,
         speaker,
         ended,
@@ -111,9 +114,12 @@ pub(super) async fn connect(
     config.keepalive_interval = Some(options.keepalive_interval);
     config.keepalive_max = 3;
     config.nodelay = true;
-    config.preferred.key = Cow::Owned(stored_first(&config.preferred.key, &stored));
-    // Checking a host certificate would be up to us, so ask for none.
-    config.preferred.host_key_certificates = Cow::Borrowed(&[]);
+    config.preferred = preferred(algorithms, &stored);
+    if algorithms.allows(GROUP_EXCHANGE_SHA1) {
+        // Devices that need this often have no larger group. It is the size of
+        // group 14, and russh accepts nothing smaller.
+        config.gex = GexParams::new(2048, 8192, 8192)?;
+    }
 
     let (alive, gone) = async_channel::bounded(1);
     let client = Client {
@@ -132,6 +138,41 @@ pub(super) async fn connect(
             SessionError::ConnectionLost => SessionError::ClosedBeforeLogin,
             other => other,
         })
+}
+
+/// What to offer to the server, most wanted first.
+fn preferred(algorithms: &Algorithms, stored: &[Algorithm]) -> Preferred {
+    let allowed = algorithms.allowed();
+    let names = |purpose| {
+        let of = allowed.iter().filter(move |m| m.purpose == purpose);
+        of.map(|method| method.name)
+    };
+    // A test makes sure that russh knows all names.
+    let mut kex: Vec<_> = names(Purpose::KeyExchange)
+        .filter_map(|name| kex::Name::try_from(name).ok())
+        .collect();
+    // Not methods, but what else we support. Strict mode protects the start of
+    // a connection against removed packets.
+    kex.extend([
+        kex::EXTENSION_SUPPORT_AS_CLIENT,
+        kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
+    ]);
+    let keys: Vec<_> = names(Purpose::HostKey)
+        .filter_map(|name| name.parse().ok())
+        .collect();
+    Preferred {
+        kex: kex.into(),
+        key: stored_first(&keys, stored).into(),
+        cipher: names(Purpose::Encryption)
+            .filter_map(|name| cipher::Name::try_from(name).ok())
+            .collect(),
+        mac: names(Purpose::Integrity)
+            .filter_map(|name| mac::Name::try_from(name).ok())
+            .collect(),
+        // Checking a host certificate would be up to us, so ask for none.
+        host_key_certificates: Cow::Borrowed(&[]),
+        ..Preferred::DEFAULT
+    }
 }
 
 /// Moves the key types that are stored for a host to the front, so that the
@@ -280,9 +321,38 @@ impl client::Handler for Client {
 
 #[cfg(test)]
 mod tests {
-    use russh::Preferred;
-
     use super::*;
+    use crate::algorithms::{METHODS, Selection};
+
+    #[test]
+    fn russh_knows_all_methods() {
+        let all = preferred(&Algorithms::Own(Selection::new(|_| true)), &[]);
+        let mut names: Vec<String> = Vec::new();
+        names.extend(all.kex.iter().map(|name| name.as_ref().to_owned()));
+        names.retain(|name| !name.starts_with("ext-info") && !name.starts_with("kex-strict"));
+        assert_eq!(names.len() + 2, all.kex.len());
+        names.extend(all.key.iter().map(ToString::to_string));
+        names.extend(all.cipher.iter().map(|name| name.as_ref().to_owned()));
+        names.extend(all.mac.iter().map(|name| name.as_ref().to_owned()));
+        let expected: Vec<_> = METHODS.iter().map(|method| method.name).collect();
+        assert_eq!(names, expected);
+    }
+
+    /// Fails when an update of russh brings something new to be listed.
+    #[test]
+    fn all_methods_of_russh_are_listed() {
+        let kex = kex::ALL_KEX_ALGORITHMS.iter().map(|name| name.as_ref());
+        let ciphers = cipher::ALL_CIPHERS.iter().map(|name| name.as_ref());
+        let macs = mac::ALL_MAC_ALGORITHMS.iter().map(|name| name.as_ref());
+        for name in kex.chain(ciphers).chain(macs) {
+            let is_listed = METHODS.iter().any(|method| method.name == name);
+            assert!(is_listed != matches!(name, "none" | "clear"), "{name}");
+        }
+        for key in Preferred::default().key.iter() {
+            let name = key.to_string();
+            assert!(METHODS.iter().any(|method| method.name == name), "{name}");
+        }
+    }
 
     #[test]
     fn stored_key_types_come_first() {

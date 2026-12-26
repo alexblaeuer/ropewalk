@@ -1,5 +1,6 @@
 //! Settings in words.
 
+use ropewalk_core::algorithms::{Algorithms, Purpose, Strength};
 use ropewalk_core::highlight::{HighlightSet, Ink};
 use ropewalk_core::inventory::{Changes, Summary};
 use ropewalk_core::settings::{
@@ -24,6 +25,9 @@ pub const NO_JUMP_HOST: &str = "connection that no longer exists";
 pub const NO_HIGHLIGHT_SET: &str = "set that no longer exists";
 pub const COMMANDS_ARE_READABLE: &str = "These lines are stored unencrypted. Do not put \
                                          passwords in them.";
+pub const WEAK_IS_RISKY: &str = "With weak or insecure methods, somebody on the network may be \
+                                 able to read or change a session. Allow them only for servers \
+                                 that support nothing better.";
 pub const LOCKED_CREDENTIAL: &str = "saved credential (vault locked)";
 
 /// The names of credentials are secret too, so they need an open vault.
@@ -38,6 +42,46 @@ pub fn login(login: &Login, vault: &Vault) -> String {
         },
         Login::Agent { user, key: None } => format!("{user}, SSH agent"),
         Login::Agent { user, key: Some(_) } => format!("{user}, SSH agent with a chosen key"),
+    }
+}
+
+pub fn purpose(purpose: Purpose) -> &'static str {
+    match purpose {
+        Purpose::KeyExchange => "Key exchange",
+        Purpose::HostKey => "Host keys",
+        Purpose::Encryption => "Encryption",
+        Purpose::Integrity => "Integrity check",
+    }
+}
+
+/// ", 2 weak, 1 insecure", or nothing.
+pub fn outdated(weak: usize, insecure: usize) -> String {
+    let counts = [(weak, Strength::Weak), (insecure, Strength::Insecure)];
+    let counts = counts.into_iter().filter(|(count, _)| *count > 0);
+    counts
+        .map(|(count, strength)| format!(", {count} {}", strength.name()))
+        .collect()
+}
+
+/// All methods down to this strength, as a choice.
+pub fn weakest_allowed(strength: Strength) -> &'static str {
+    match strength {
+        Strength::Strong => "Strong only",
+        Strength::Acceptable => "Strong and acceptable",
+        Strength::Weak => "Also weak",
+        Strength::Insecure => "All, also insecure",
+    }
+}
+
+pub fn algorithms(algorithms: &Algorithms) -> String {
+    let count = |strength| algorithms.count(strength);
+    match algorithms {
+        Algorithms::From(weakest) => weakest_allowed(*weakest).to_lowercase(),
+        Algorithms::Own(_) if algorithms.is_secure() => "own selection, nothing weak".into(),
+        Algorithms::Own(_) => {
+            let outdated = outdated(count(Strength::Weak), count(Strength::Insecure));
+            format!("own selection{outdated}")
+        }
     }
 }
 
@@ -130,6 +174,7 @@ pub fn field(field: Field) -> &'static str {
     match field {
         Field::Login => "Login",
         Field::Jump => "Jump host",
+        Field::Algorithms => "Algorithms",
         Field::Logging => "Logging",
         Field::Commands => "After login",
         Field::Label => "Label",
@@ -143,6 +188,7 @@ pub fn setting(field: Field, settings: &Settings, tree: &Tree, safe: &Safe) -> S
     let value = match field {
         Field::Login => settings.login.as_ref().map(|l| login(l, &safe.vault)),
         Field::Jump => settings.jump.map(|j| jump(tree, j)),
+        Field::Algorithms => settings.algorithms.as_ref().map(algorithms),
         Field::Logging => settings.logging.map(|l| logging(l).to_owned()),
         Field::Commands => settings.commands.as_ref().map(commands),
         Field::Label => settings.label.as_ref().map(|l| label(l).to_owned()),
@@ -287,6 +333,22 @@ mod tests {
         assert_eq!(of(3, 1, 2).as_deref(), Some("3 new, 1 removed, 2 changed"));
         assert_eq!(of(0, 1, 0).as_deref(), Some("1 removed"));
         assert_eq!(of(0, 0, 0), None);
+    }
+
+    #[test]
+    fn algorithms_in_words() {
+        use ropewalk_core::algorithms::Selection;
+        let own = |is_allowed: fn(Strength) -> bool| {
+            algorithms(&Algorithms::Own(Selection::new(|m| is_allowed(m.strength))))
+        };
+        let from = |strength| algorithms(&Algorithms::From(strength));
+        assert_eq!(from(Strength::Acceptable), "strong and acceptable");
+        assert_eq!(from(Strength::Insecure), "all, also insecure");
+        assert_eq!(
+            own(|s| s == Strength::Strong),
+            "own selection, nothing weak"
+        );
+        assert!(own(|_| true).ends_with(" weak, 1 insecure"));
     }
 
     #[test]

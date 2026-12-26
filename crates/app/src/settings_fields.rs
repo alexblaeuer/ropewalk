@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use gtk::glib;
 use gtk::prelude::*;
+use ropewalk_core::algorithms::{Algorithms, Strength};
 use ropewalk_core::settings::{
     Commands, Field, Highlight, Jump, Label, LabelColor, Logging, Login, MAX_LABEL_CHARS, Origin,
     Scheme, Settings,
@@ -13,6 +14,7 @@ use ropewalk_core::settings::{
 use ropewalk_core::tree::{Id, Tree, TreeError};
 
 use crate::edit_dialog::{drop_down, entry, note, scrolled, text_of, text_view};
+use crate::method_picker::MethodPicker;
 use crate::pickers::{AgentPicker, CredentialPicker};
 use crate::safe::Safe;
 use crate::words;
@@ -29,6 +31,8 @@ const AGENT: u32 = 2;
 const CREDENTIAL: u32 = 3;
 const NO_COMMANDS: u32 = 1;
 const COMMANDS: u32 = 2;
+/// After one entry for each strength.
+const OWN_METHODS: u32 = Strength::ALL.len() as u32 + 1;
 const NO_LABEL: u32 = 1;
 const OWN_LABEL: u32 = 2;
 
@@ -73,6 +77,9 @@ pub struct SettingsFields {
     /// What the list of jump hosts contains after "From folder".
     jumps: RefCell<Vec<Jump>>,
     jump: gtk::DropDown,
+    algorithms: gtk::DropDown,
+    methods: Rc<MethodPicker>,
+    methods_note: gtk::Label,
     commands: gtk::DropDown,
     lines: gtk::TextView,
     lines_box: gtk::ScrolledWindow,
@@ -147,6 +154,20 @@ impl SettingsFields {
             agent_key: AgentPicker::new(None),
             jump: refs(&jump_names),
             jumps: RefCell::new(jumps),
+            algorithms: {
+                let mut names = Strength::ALL.map(words::weakest_allowed).to_vec();
+                names.push("Own selection");
+                list(&names)
+            },
+            methods: MethodPicker::new({
+                let weak = weak.clone();
+                move || {
+                    if let Some(fields) = weak.upgrade() {
+                        (fields.changed)();
+                    }
+                }
+            }),
+            methods_note: note(words::WEAK_IS_RISKY),
             commands: list(&["None", "These lines"]),
             lines_box: scrolled(&lines),
             lines,
@@ -196,6 +217,9 @@ impl SettingsFields {
             ("Key", self.agent_key.root.clone().upcast()),
             ("Credential", self.credential.root.clone().upcast()),
             ("Jump host", self.jump.clone().upcast()),
+            ("Algorithms", self.algorithms.clone().upcast()),
+            ("", self.methods.root.clone().upcast()),
+            ("", self.methods_note.clone().upcast()),
             ("Logging", self.logging.clone().upcast()),
             ("", self.log_note.clone().upcast()),
             ("After login", self.commands.clone().upcast()),
@@ -233,6 +257,7 @@ impl SettingsFields {
         for list in [
             &self.login,
             &self.jump,
+            &self.algorithms,
             &self.logging,
             &self.commands,
             &self.label,
@@ -281,6 +306,20 @@ impl SettingsFields {
             place_of(&self.jump, &self.jumps, settings.jump, |jump| {
                 words::jump(&self.tree, jump)
             }),
+        );
+        let algorithms = settings.algorithms.clone();
+        self.methods
+            .choose(&algorithms.unwrap_or_default().selection());
+        choose(
+            &self.algorithms,
+            match settings.algorithms {
+                None => FROM_FOLDER,
+                Some(Algorithms::From(weakest)) => {
+                    let at = Strength::ALL.iter().position(|other| *other == weakest);
+                    at.map_or(FROM_FOLDER, |at| at as u32 + 1)
+                }
+                Some(Algorithms::Own(_)) => OWN_METHODS,
+            },
         );
         let commands = settings.commands.clone().unwrap_or_default();
         self.lines.buffer().set_text(&commands.lines.join("\n"));
@@ -350,6 +389,7 @@ impl SettingsFields {
         match field {
             Field::Login => &self.login,
             Field::Jump => &self.jump,
+            Field::Algorithms => &self.algorithms,
             Field::Logging => &self.logging,
             Field::Commands => &self.commands,
             Field::Label => &self.label,
@@ -394,6 +434,7 @@ impl SettingsFields {
             commands: self.commands(),
             jump: at(&self.jump).and_then(|at| self.jumps.borrow().get(at).copied()),
             login: self.login(),
+            algorithms: self.algorithms(),
             label: self.own_label(),
             colors: at(&self.colors).and_then(|at| Scheme::ALL.get(at)).copied(),
             highlight: at(&self.highlight).and_then(|at| self.highlights.borrow().get(at).copied()),
@@ -417,6 +458,16 @@ impl SettingsFields {
             }),
             CREDENTIAL => self.credential.chosen().map(|id| Login::Credential { id }),
             _ => None,
+        }
+    }
+
+    fn algorithms(&self) -> Option<Algorithms> {
+        match self.place(&self.algorithms) {
+            OWN_METHODS => Some(Algorithms::Own(self.methods.chosen())),
+            place => {
+                let weakest = Strength::ALL.get((place as usize).checked_sub(1)?)?;
+                Some(Algorithms::From(*weakest))
+            }
         }
     }
 
@@ -483,6 +534,15 @@ impl SettingsFields {
             self.agent_key.load(&self.safe);
         }
         self.credential.root.set_visible(method == CREDENTIAL);
+        let own_methods = self.algorithms();
+        let has_picker = matches!(own_methods, Some(Algorithms::Own(_)));
+        self.methods.root.set_visible(has_picker);
+        // An own selection starts with what was chosen before.
+        if let Some(level @ Algorithms::From(_)) = &own_methods {
+            self.methods.choose(&level.selection());
+        }
+        let is_risky = own_methods.is_some_and(|algorithms| !algorithms.is_secure());
+        self.methods_note.set_visible(is_risky);
         let own_lines = self.place(&self.commands) == COMMANDS;
         self.lines_box.set_visible(own_lines);
         self.lines_note.set_visible(own_lines);
@@ -512,6 +572,7 @@ impl SettingsFields {
             label: settings.label.or(Some(Label::None)),
             jump: settings.jump.or(Some(Jump::None)),
             login: settings.login.or(Some(Login::default())),
+            algorithms: settings.algorithms.or(Some(Algorithms::default())),
         };
         words::setting(field, &all, &self.tree, &self.safe)
     }
@@ -528,6 +589,9 @@ impl SettingsFields {
                 let own =
                     matches!(self.purpose, Purpose::Item(Some(id)) if jump.host() == Some(id));
                 values.jump = Some(if own { Jump::None } else { jump });
+            }
+            Field::Algorithms => {
+                values.algorithms = Some(tree.inherited(parent, |s| &s.algorithms).value);
             }
             Field::Logging => values.logging = Some(tree.inherited(parent, |s| &s.logging).value),
             Field::Commands => {

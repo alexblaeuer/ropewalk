@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gtk::glib;
 use ropewalk_core::Target;
+use ropewalk_core::algorithms::Algorithms;
 use ropewalk_core::book::Book;
 use ropewalk_core::highlight::{HighlightSet, Highlighter, ReadySet};
 use ropewalk_core::inventory::{Inventory, ObjectRef, Remote, Server, Sources};
@@ -63,6 +64,7 @@ pub struct Route {
     /// The jump hosts, or why they cannot be used.
     pub jumps: Result<Vec<Hop>, String>,
     pub commands: Vec<String>,
+    pub algorithms: Algorithms,
 }
 
 /// How a session looks. Unlike a [`Route`], it changes while the session is
@@ -219,6 +221,7 @@ impl Library {
             login,
             jumps: jumps.map_err(|error| error.to_string()),
             commands: remote.effective(Some(at), |s| &s.commands).value.to_send(),
+            algorithms: remote.effective(Some(at), |s| &s.algorithms).value,
         })
     }
 
@@ -230,6 +233,7 @@ impl Library {
             login: tree.effective(id, |s| &s.login).value,
             jumps: Hop::chain(&tree, id, agent_socket()).map_err(|error| error.to_string()),
             commands: tree.effective(id, |s| &s.commands).value.to_send(),
+            algorithms: tree.effective(id, |s| &s.algorithms).value,
         })
     }
 

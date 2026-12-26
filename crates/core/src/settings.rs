@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::address::{AddressError, check_user};
+use crate::algorithms::Algorithms;
 use crate::text::is_plain;
 use crate::tree::{Id, TreeError};
 
@@ -275,6 +276,8 @@ pub struct Settings {
     pub jump: Option<Jump>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<Login>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub algorithms: Option<Algorithms>,
 }
 
 impl Settings {
@@ -310,6 +313,11 @@ impl Settings {
         {
             return Err(TreeError::BadLabel);
         }
+        if let Some(Algorithms::Own(selection)) = &self.algorithms
+            && let Some(purpose) = selection.gap()
+        {
+            return Err(TreeError::NoMethod(purpose.name()));
+        }
         Ok(())
     }
 }
@@ -319,6 +327,7 @@ impl Settings {
 pub enum Field {
     Login,
     Jump,
+    Algorithms,
     Logging,
     Commands,
     Label,
@@ -327,9 +336,10 @@ pub enum Field {
 }
 
 impl Field {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Login,
         Self::Jump,
+        Self::Algorithms,
         Self::Logging,
         Self::Commands,
         Self::Label,
@@ -349,6 +359,7 @@ impl Field {
         match self {
             Self::Login => set(&from.login, &mut to.login),
             Self::Jump => set(&from.jump, &mut to.jump),
+            Self::Algorithms => set(&from.algorithms, &mut to.algorithms),
             Self::Logging => set(&from.logging, &mut to.logging),
             Self::Commands => set(&from.commands, &mut to.commands),
             Self::Label => set(&from.label, &mut to.label),

@@ -102,6 +102,8 @@ pub enum TreeError {
     BadCommands,
     #[error("Enter a text for the label, at most {MAX_LABEL_CHARS} characters.")]
     BadLabel,
+    #[error("Allow at least one {0}.")]
+    NoMethod(&'static str),
     /// The names of the connections, in the order of the jumps.
     #[error("The jump hosts form a loop: {}.", .0.join(" → "))]
     JumpLoop(Vec<String>),
