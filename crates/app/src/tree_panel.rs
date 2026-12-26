@@ -8,11 +8,12 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use ropewalk_core::rows::{self, Row};
-use ropewalk_core::settings::Settings;
+use ropewalk_core::settings::{Login, Settings};
 use ropewalk_core::storage::WindowState;
 use ropewalk_core::tree::{Id, Item, Kind, Place, TreeError};
 
 use crate::library::{Library, Notice};
+use crate::pane::{Pane, Source};
 use crate::side_split::SideSplit;
 use crate::tree_view::{Entry, Request, TreeView};
 use crate::workspace::Workspace;
@@ -156,6 +157,12 @@ impl TreePanel {
         workspace.on_focus_tree(move || {
             if let Some(panel) = weak.upgrade() {
                 panel.focus();
+            }
+        });
+        let weak = Rc::downgrade(&panel);
+        workspace.on_save_pane(move |pane| {
+            if let Some(panel) = weak.upgrade() {
+                panel.save_pane(pane);
             }
         });
         panel
@@ -373,6 +380,12 @@ impl TreePanel {
                     ),
                     "",
                 );
+                let jump = tree.effective(id, |s| &s.jump);
+                if jump.value.host().is_some_and(|host| host != id) {
+                    let origin = words::origin(&tree, &jump);
+                    let word = words::jump(&tree, jump.value);
+                    add(&format!("Jump host: {word}{origin}"), "");
+                }
                 let logging = tree.effective(id, |s| &s.logging);
                 let origin = words::origin(&tree, &logging);
                 let word = words::logging(logging.value);
@@ -584,16 +597,80 @@ impl TreePanel {
     }
 
     /// In the selected folder, or next to the selected connection.
+    /// The selected folder, or the one that the selected connection is in.
+    fn selected_folder(&self) -> Option<Id> {
+        let tree = self.library.tree();
+        let id = *self.view.selected().first()?;
+        let item = tree.get(id)?;
+        if item.is_folder() {
+            Some(id)
+        } else {
+            item.parent
+        }
+    }
+
+    /// Offers to save the address of a session that belongs to no connection.
+    fn save_pane(self: &Rc<Self>, pane: &Rc<Pane>) {
+        let Source::Address {
+            target,
+            login,
+            key_file,
+        } = pane.source()
+        else {
+            return;
+        };
+        if let Some(problem) = self.library.problem() {
+            self.show_result(&problem);
+            return;
+        }
+        let remark = key_file.map(|path| {
+            format!(
+                "This session uses the key file {}. To keep using it, choose “Saved credential” \
+                 and create one with this file.",
+                path.display()
+            )
+        });
+        let item = Item {
+            name: target.host.clone(),
+            parent: self.selected_folder(),
+            settings: Settings {
+                // "Ask" without a user name is what applies anyway.
+                login: Some(login).filter(|login| *login != Login::default()),
+                ..Settings::default()
+            },
+            kind: Kind::Connection {
+                host: target.host,
+                port: target.port,
+                notes: String::new(),
+            },
+        };
+        let (weak, pane) = (Rc::downgrade(self), Rc::downgrade(pane));
+        let dialog = edit_dialog::new(
+            &self.library.tree(),
+            &self.workspace.safe,
+            None,
+            item,
+            remark.as_deref(),
+            move |item| {
+                let Some(panel) = weak.upgrade() else { return };
+                let what = format!("creating {}", item.name);
+                match panel.library.change(what, |tree| tree.add(item)) {
+                    Ok(id) => {
+                        panel.reveal(&[id]);
+                        if let Some(pane) = pane.upgrade() {
+                            pane.set_saved(id);
+                        }
+                    }
+                    Err(error) => panel.show_result(&error.to_string()),
+                }
+            },
+        );
+        self.workspace.dialogs.show(dialog);
+    }
+
     fn create(self: &Rc<Self>, kind: Kind) {
         let tree = self.library.tree();
-        let parent = self.view.selected().first().and_then(|id| {
-            let item = tree.get(*id)?;
-            if item.is_folder() {
-                Some(*id)
-            } else {
-                item.parent
-            }
-        });
+        let parent = self.selected_folder();
         let item = Item {
             name: String::new(),
             parent,
@@ -601,7 +678,7 @@ impl TreePanel {
             kind,
         };
         let weak = Rc::downgrade(self);
-        let dialog = edit_dialog::new(&tree, &self.workspace.safe, None, item, move |item| {
+        let dialog = edit_dialog::new(&tree, &self.workspace.safe, None, item, None, move |item| {
             let Some(panel) = weak.upgrade() else { return };
             let what = format!("creating {}", item.name);
             match panel.library.change(what, |tree| tree.add(item)) {
@@ -621,14 +698,21 @@ impl TreePanel {
             return;
         };
         let weak = Rc::downgrade(self);
-        let dialog = edit_dialog::new(&tree, &self.workspace.safe, Some(id), item, move |item| {
-            let Some(panel) = weak.upgrade() else { return };
-            let what = format!("editing {}", item.name);
-            match panel.library.change(what, |tree| tree.edit(id, item)) {
-                Ok(()) => panel.reveal(&[id]),
-                Err(error) => panel.show_result(&error.to_string()),
-            }
-        });
+        let dialog = edit_dialog::new(
+            &tree,
+            &self.workspace.safe,
+            Some(id),
+            item,
+            None,
+            move |item| {
+                let Some(panel) = weak.upgrade() else { return };
+                let what = format!("editing {}", item.name);
+                match panel.library.change(what, |tree| tree.edit(id, item)) {
+                    Ok(()) => panel.reveal(&[id]),
+                    Err(error) => panel.show_result(&error.to_string()),
+                }
+            },
+        );
         self.workspace.dialogs.show(dialog);
     }
 
@@ -643,28 +727,48 @@ impl TreePanel {
         }
     }
 
-    /// Asks only if a folder with something inside is among them: everything
-    /// else is in plain sight and can be undone.
+    /// Asks only if a folder with something inside or a jump host in use is
+    /// among them: everything else is in plain sight and can be undone.
     pub fn delete(self: &Rc<Self>) {
+        const USES_SHOWN: usize = 8;
         let tree = self.library.tree();
         let ids = tree.outermost(&self.view.selected());
-        if ids.iter().all(|id| tree.children(Some(*id)).is_empty()) {
+        let uses = tree.uses_as_jump(&ids);
+        let nothing_inside = ids.iter().all(|id| tree.children(Some(*id)).is_empty());
+        if nothing_inside && uses.is_empty() {
             self.delete_now(&ids);
             return;
         }
         let connections = tree.connections(&ids).len();
         let inside: usize = ids.iter().map(|id| tree.walk(Some(*id)).len()).sum();
-        let heading = match ids.len() {
-            1 => format!("Delete the folder “{}”?", self.describe(&ids)),
-            count => format!("Delete {count} items?"),
+        let heading = match ids[..] {
+            [id] if tree.is_folder(id) => format!("Delete the folder “{}”?", self.describe(&ids)),
+            [_] => format!("Delete “{}”?", self.describe(&ids)),
+            _ => format!("Delete {} items?", ids.len()),
         };
-        let folders = ids.len() + inside - connections;
-        let body = format!(
-            "This deletes {} and {}. Open sessions are not closed. You can undo this until \
-             Ropewalk closes.",
-            words::count(folders, "folder"),
-            words::count(connections, "connection"),
-        );
+        let mut body = String::new();
+        if !nothing_inside {
+            let folders = ids.len() + inside - connections;
+            body += &format!(
+                "This deletes {} and {}. ",
+                words::count(folders, "folder"),
+                words::count(connections, "connection"),
+            );
+        }
+        if !uses.is_empty() {
+            body += "Used as jump host by:\n";
+            for id in uses.iter().take(USES_SHOWN) {
+                let mut path = tree.path(*id);
+                path.extend(tree.get(*id).map(|item| item.name.as_str()));
+                body += &format!("{}\n", path.join(" / "));
+            }
+            if uses.len() > USES_SHOWN {
+                body += &format!("and {} more\n", uses.len() - USES_SHOWN);
+            }
+            body += "\nThese will connect directly, and so will everything that inherits from \
+                     them.\n";
+        }
+        body += "Open sessions are not closed. You can undo this until Ropewalk closes.";
         let weak = Rc::downgrade(self);
         self.workspace
             .dialogs

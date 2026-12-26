@@ -1,21 +1,23 @@
-//! Login with a key file, a password or questions from the server.
+//! Login with a key from a file or the SSH agent, a password or questions from
+//! the server.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use russh::client::{AuthResult, Handle, KeyboardInteractiveAuthResponse};
-use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, decode_secret_key};
-use russh::{MethodKind, MethodSet};
+use russh::keys::{Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, decode_secret_key};
+use russh::{AgentAuthError, MethodKind, MethodSet};
 use secrecy::{ExposeSecret, SecretString};
 use tokio::io::AsyncReadExt;
 use tokio::time::timeout;
 use zeroize::Zeroizing;
 
-use super::client::Client;
+use super::agent::Agent;
+use super::client::{Client, EndReason};
 use super::error::plain_reason;
 use super::{
-    Context, LOGIN_REPLY_TIMEOUT, Options, Prompt, Question, Saved, SecretKind, SessionError,
+    AgentLogin, Context, LOGIN_REPLY_TIMEOUT, Prompt, Question, Saved, SecretKind, SessionError,
 };
 use crate::address::{AddressError, Target, check_user};
 use crate::text::clean;
@@ -82,7 +84,12 @@ impl KeyFile {
                     };
                     let note = again("The passphrase was wrong.", attempt);
                     context
-                        .ask(|reply| Prompt::Secret { kind, note, reply })
+                        .ask(|reply| Prompt::Secret {
+                            hop: context.hop.clone(),
+                            kind,
+                            note,
+                            reply,
+                        })
                         .await
                         .ok_or(SessionError::Cancelled)?
                 }
@@ -105,6 +112,36 @@ impl KeyFile {
         })
         .await
         .unwrap_or(Err(russh::keys::Error::CouldNotReadKey))
+    }
+}
+
+/// Everything there is to log in without asking.
+#[derive(Default)]
+pub(super) struct Auth {
+    key: Option<KeyFile>,
+    saved: Option<Saved>,
+    agent: Option<Agent>,
+}
+
+impl Auth {
+    /// Reads the key file and calls the agent. This comes before connecting: a
+    /// wrong path should not need a connection to show.
+    pub(super) async fn new(
+        key_file: Option<&Path>,
+        saved: Option<Saved>,
+        agent: Option<&AgentLogin>,
+    ) -> Result<Self, SessionError> {
+        Ok(Self {
+            key: match key_file {
+                Some(path) => Some(KeyFile::read(path).await?),
+                None => None,
+            },
+            saved,
+            agent: match agent {
+                Some(login) => Some(Agent::connect(login).await?),
+                None => None,
+            },
+        })
     }
 }
 
@@ -151,12 +188,28 @@ struct Login<'a> {
 
 pub(super) async fn login(
     handle: &mut Handle<Client>,
-    options: &Options,
-    key: Option<KeyFile>,
-    saved: Option<Saved>,
+    target: Target,
+    auth: Auth,
+    ended: &EndReason,
     context: &Context,
 ) -> Result<(), SessionError> {
-    let mut target = options.target.clone();
+    match log_in(handle, target, auth, context).await {
+        // The reason sent by the server says more than "connection closed".
+        Err(SessionError::ConnectionLost) => Err(ended
+            .wait()
+            .await
+            .unwrap_or(SessionError::ClosedDuringLogin)),
+        result => result,
+    }
+}
+
+async fn log_in(
+    handle: &mut Handle<Client>,
+    mut target: Target,
+    auth: Auth,
+    context: &Context,
+) -> Result<(), SessionError> {
+    let Auth { key, saved, agent } = auth;
     let (mut given, passphrase) = match saved {
         Some(Saved::Password(password)) => (Some(password), None),
         Some(Saved::Passphrase(passphrase)) => (None, Some(passphrase)),
@@ -178,7 +231,7 @@ pub(super) async fn login(
         given,
         context,
     };
-    login.run(key, passphrase).await
+    login.run(key, passphrase, agent).await
 }
 
 /// The password is asked for at once as well, to save a second dialog.
@@ -191,6 +244,7 @@ async fn ask_user(
         let address = target.address();
         let (user, password) = context
             .ask(|reply| Prompt::Login {
+                hop: context.hop.clone(),
                 address,
                 note: note.take(),
                 reply,
@@ -210,6 +264,7 @@ impl Login<'_> {
         &mut self,
         key: Option<KeyFile>,
         passphrase: Option<SecretString>,
+        agent: Option<Agent>,
     ) -> Result<(), SessionError> {
         // Asking for "none" is how a client learns which methods there are.
         let first = reply(self.handle.authenticate_none(self.user)).await?;
@@ -222,7 +277,7 @@ impl Login<'_> {
         };
 
         let mut note = None;
-        let key_given = key.is_some();
+        let key_given = key.is_some() || agent.is_some();
         if let Some(key) = key {
             let path = key.path.display().to_string();
             match self.with_key(key, passphrase).await? {
@@ -232,6 +287,20 @@ impl Login<'_> {
                 } => {
                     if !partial {
                         note = Some(format!("The server did not accept the key {path}."));
+                    }
+                    methods = remaining;
+                }
+            }
+        }
+
+        if let Some(agent) = agent {
+            match self.with_agent(agent).await? {
+                Outcome::Success => return Ok(()),
+                Outcome::Refused {
+                    remaining, partial, ..
+                } => {
+                    if !partial {
+                        note = Some("The server did not accept a key from the SSH agent.".into());
                     }
                     methods = remaining;
                 }
@@ -286,17 +355,68 @@ impl Login<'_> {
         passphrase: Option<SecretString>,
     ) -> Result<Outcome, SessionError> {
         let key = Arc::new(key.unlock(passphrase, self.context).await?);
-        let hash = if key.algorithm().is_rsa() {
-            // If the server does not say what it supports, do not fall back to SHA-1.
-            reply(self.handle.best_supported_rsa_hash())
-                .await?
-                .unwrap_or(Some(HashAlg::Sha256))
-        } else {
-            None
-        };
+        let hash = self.hash_for(key.algorithm()).await?;
         let key = PrivateKeyWithHashAlg::new(key, hash);
         let result = reply(self.handle.authenticate_publickey(self.user, key)).await?;
         Ok(Outcome::new(result, false))
+    }
+
+    /// The hash to sign with. Only RSA keys leave a choice.
+    async fn hash_for(&self, algorithm: Algorithm) -> Result<Option<HashAlg>, SessionError> {
+        if !algorithm.is_rsa() {
+            return Ok(None);
+        }
+        // If the server does not say what it supports, do not fall back to SHA-1.
+        let best = reply(self.handle.best_supported_rsa_hash()).await?;
+        Ok(best.unwrap_or(Some(HashAlg::Sha256)))
+    }
+
+    /// Tries one key after the other.
+    async fn with_agent(&mut self, mut agent: Agent) -> Result<Outcome, SessionError> {
+        let mut last = Outcome::Refused {
+            remaining: MethodSet::empty(),
+            partial: false,
+            asked: false,
+        };
+        let mut unsigned = 0;
+        let keys = agent.keys(self.handle).await?;
+        let count = keys.len();
+        for key in keys {
+            let hash = self.hash_for(key.algorithm()).await?;
+            let request =
+                self.handle
+                    .authenticate_publickey_with(self.user, key, hash, &mut agent.client);
+            // Some agents ask the user before they sign, which takes time.
+            match timeout(LOGIN_REPLY_TIMEOUT, request).await {
+                Ok(Ok(result)) => {
+                    // russh reports a closed connection like a refusal.
+                    if self.handle.is_closed() {
+                        return Err(SessionError::ConnectionLost);
+                    }
+                    last = Outcome::new(result, false);
+                }
+                Ok(Err(AgentAuthError::Send(_))) => return Err(SessionError::ConnectionLost),
+                // The user said no, or the key is gone. The next one may work.
+                Ok(Err(AgentAuthError::Key(_))) => {
+                    unsigned += 1;
+                    continue;
+                }
+                Err(_) => return Err(SessionError::LoginTimeout),
+            }
+            let done = match &last {
+                Outcome::Success => true,
+                Outcome::Refused {
+                    remaining, partial, ..
+                } => *partial || !remaining.contains(&MethodKind::PublicKey),
+            };
+            if done {
+                break;
+            }
+        }
+        if unsigned == count {
+            return Err(SessionError::AgentRefused);
+        }
+        Ok(last)
     }
 
     async fn with_password(&mut self, note: Option<String>) -> Result<Outcome, SessionError> {
@@ -307,7 +427,12 @@ impl Login<'_> {
                     target: self.target.clone(),
                 };
                 self.context
-                    .ask(|reply| Prompt::Secret { kind, note, reply })
+                    .ask(|reply| Prompt::Secret {
+                        hop: self.context.hop.clone(),
+                        kind,
+                        note,
+                        reply,
+                    })
                     .await
                     .ok_or(SessionError::Cancelled)?
             }
@@ -372,6 +497,7 @@ impl Login<'_> {
                     let (target, note) = (self.target.clone(), note.take());
                     self.context
                         .ask(|reply| Prompt::Questions {
+                            hop: self.context.hop.clone(),
                             target,
                             title: clean(&name, 200),
                             instructions: clean(&instructions, 2000),

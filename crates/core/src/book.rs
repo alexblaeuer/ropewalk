@@ -34,6 +34,7 @@ impl Book {
     ) -> Result<T, TreeError> {
         let mut tree = Tree::clone(&self.tree);
         let result = change(&mut tree)?;
+        tree.check_jumps(&self.tree)?;
         if tree != *self.tree {
             if self.undo.len() == MAX_STEPS {
                 self.undo.remove(0);
@@ -68,7 +69,7 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::Login;
+    use crate::settings::{Jump, Login};
     use crate::tree::tests::{folder, sample};
     use crate::tree::{Id, Place};
 
@@ -121,6 +122,46 @@ mod tests {
         assert_eq!(*login, Some(Login::Ask { user: None }));
         // The steps themselves are still there.
         assert_eq!(book.undo().as_deref(), Some("edit"));
+    }
+
+    #[test]
+    fn a_deleted_jump_host_comes_back_with_its_uses() {
+        let (tree, ids) = sample();
+        let mut book = Book::new(tree);
+        let (host, user) = (ids["top"], ids["x-a"]);
+        let mut item = book.tree().get(user).unwrap().clone();
+        item.settings.jump = Some(Jump::Via(host));
+        book.change("edit", |tree| tree.edit(user, item)).unwrap();
+        let before = book.tree().clone();
+        book.change("delete", |tree| {
+            tree.remove(&[host]);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(book.tree().jumps(user), Ok(vec![]));
+        assert_eq!(book.undo().as_deref(), Some("delete"));
+        assert_eq!(*book.tree(), before);
+        assert_eq!(book.tree().jumps(user), Ok(vec![host]));
+    }
+
+    #[test]
+    fn moving_into_a_loop_is_refused() {
+        let (tree, ids) = sample();
+        let mut book = Book::new(tree);
+        let (folder, host, top) = (ids["b"], ids["x-a"], ids["top"]);
+        for (id, jump) in [(folder, host), (host, top)] {
+            let mut item = book.tree().get(id).unwrap().clone();
+            item.settings.jump = Some(Jump::Via(jump));
+            book.change("edit", |tree| tree.edit(id, item)).unwrap();
+        }
+        let before = book.tree().clone();
+        let inside = Place {
+            parent: Some(folder),
+            before: None,
+        };
+        let result = book.change("move", |tree| tree.move_items(&[top], inside));
+        assert!(matches!(result, Err(TreeError::JumpLoop(_))));
+        assert_eq!(*book.tree(), before);
     }
 
     #[test]

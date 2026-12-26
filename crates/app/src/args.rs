@@ -13,7 +13,8 @@ Each host opens in its own tab.
   -i KEY_FILE   log in with this private key, on every host given
   -h, --help    show this text
 
-Without -i, Ropewalk asks for a password. It does not look for keys by itself.";
+Nothing is saved. Without -i, Ropewalk asks for a password. It does not look for
+keys by itself.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Start {

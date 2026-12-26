@@ -1,15 +1,16 @@
 //! A small SSH server for tests. Its "shell" repeats what it gets and knows a
-//! few commands: `exit`, `drop` and `flood <bytes>`.
+//! few commands: `exit`, `drop` and `flood <bytes>`. It can also be a jump host.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
 use russh::server::{self, Auth, ChannelOpenHandle, Msg, Response, Session};
-use russh::{Channel, ChannelId, MethodKind, MethodSet, Pty};
-use tokio::net::TcpListener;
+use russh::{Channel, ChannelId, ChannelOpenFailure, Disconnect, MethodKind, MethodSet, Pty};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
 pub fn new_key() -> PrivateKey {
     PrivateKey::random(&mut russh::keys::key::safe_rng(), Algorithm::Ed25519).unwrap()
@@ -26,6 +27,12 @@ pub struct Setup {
     pub key: Option<PublicKey>,
     /// Password and code. With an empty code, only the password is asked for.
     pub questions: Option<(&'static str, &'static str)>,
+    /// Does not connect to other hosts.
+    pub no_forwarding: bool,
+    /// What the shell shows when it starts.
+    pub greeting: Option<&'static str>,
+    /// Shows nothing by itself.
+    pub silent: bool,
 }
 
 impl Setup {
@@ -70,6 +77,9 @@ pub struct TestServer {
     pub user: Arc<Mutex<String>>,
     /// Everything typed, by connection.
     pub received: Received,
+    /// How many connections there were so far.
+    pub total: Arc<AtomicUsize>,
+    drop_all: Arc<Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -80,6 +90,11 @@ impl Drop for TestServer {
 }
 
 impl TestServer {
+    /// Ends all connections, like a server that shuts down.
+    pub fn drop_all(&self) {
+        self.drop_all.notify_waiters();
+    }
+
     pub async fn start(setup: Setup) -> Self {
         let host_key = new_key();
         let public = host_key.public_key().clone();
@@ -99,7 +114,10 @@ impl TestServer {
             line: Vec::new(),
             received: Received::default(),
             number: 0,
+            tunnels: HashSet::new(),
         };
+        let (total, drop_all): (Arc<AtomicUsize>, Arc<Notify>) = Default::default();
+        let (count, dropping) = (total.clone(), drop_all.clone());
         let received = shell.received.clone();
         let counter = open.clone();
         let task = tokio::spawn(async move {
@@ -108,10 +126,21 @@ impl TestServer {
                 number += 1;
                 let (config, mut shell, counter) = (config.clone(), shell.clone(), counter.clone());
                 shell.number = number;
+                count.fetch_add(1, Ordering::SeqCst);
+                let dropping = dropping.clone();
                 tokio::spawn(async move {
                     counter.fetch_add(1, Ordering::SeqCst);
-                    if let Ok(session) = server::run_stream(config, stream, shell).await {
-                        let _ = session.await;
+                    if let Ok(mut session) = server::run_stream(config, stream, shell).await {
+                        let handle = session.handle();
+                        tokio::select! {
+                            _ = &mut session => {}
+                            () = dropping.notified() => {
+                                let reason = Disconnect::ByApplication;
+                                let _ = handle
+                                    .disconnect(reason, "going down".into(), "".into())
+                                    .await;
+                            }
+                        }
                     }
                     counter.fetch_sub(1, Ordering::SeqCst);
                 });
@@ -124,6 +153,8 @@ impl TestServer {
             open,
             user,
             received,
+            total,
+            drop_all,
             task,
         }
     }
@@ -137,6 +168,8 @@ struct Shell {
     line: Vec<u8>,
     received: Received,
     number: usize,
+    /// Channels to other hosts. Their data is not typed text.
+    tunnels: HashSet<ChannelId>,
 }
 
 impl Shell {
@@ -212,6 +245,35 @@ impl server::Handler for Shell {
         Ok(())
     }
 
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host: &str,
+        port: u32,
+        _originator: &str,
+        _originator_port: u32,
+        reply: ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if self.setup.no_forwarding {
+            reply
+                .reject(ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        }
+        let Ok(mut stream) = TcpStream::connect((host, port as u16)).await else {
+            reply.reject(ChannelOpenFailure::ConnectFailed).await;
+            return Ok(());
+        };
+        self.tunnels.insert(channel.id());
+        reply.accept().await;
+        tokio::spawn(async move {
+            let mut channel = channel.into_stream();
+            let _ = tokio::io::copy_bidirectional(&mut channel, &mut stream).await;
+        });
+        Ok(())
+    }
+
     async fn pty_request(
         &mut self,
         channel: ChannelId,
@@ -224,6 +286,9 @@ impl server::Handler for Shell {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
+        if self.setup.silent {
+            return Ok(());
+        }
         session.data(
             channel,
             format!("pty {term} {columns}x{rows}\r\n").into_bytes(),
@@ -237,6 +302,9 @@ impl server::Handler for Shell {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
+        if let Some(greeting) = self.setup.greeting {
+            session.data(channel, greeting.as_bytes().to_vec())?;
+        }
         Ok(())
     }
 
@@ -259,6 +327,9 @@ impl server::Handler for Shell {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.tunnels.contains(&channel) {
+            return Ok(());
+        }
         let mut received = self.received.lock().unwrap();
         received.entry(self.number).or_default().extend(data);
         drop(received);

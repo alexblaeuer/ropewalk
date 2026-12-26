@@ -5,13 +5,15 @@ use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 use crate::address::{AddressError, Target, check_host};
-use crate::settings::{Effective, Login, Origin, Settings, nearest};
+use crate::settings::{Effective, Jump, Login, Origin, Settings, are_commands, nearest};
 use crate::text::is_plain;
 
 pub type Id = uuid::Uuid;
 
 const MAX_NAME: usize = 200;
 const MAX_NOTES: usize = 100_000;
+/// Jump hosts one after the other.
+pub const MAX_JUMPS: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
@@ -47,6 +49,11 @@ impl Item {
         if let Some(login) = &self.settings.login {
             login.check()?;
         }
+        if let Some(commands) = &self.settings.commands
+            && !are_commands(commands)
+        {
+            return Err(TreeError::BadCommands);
+        }
         if let Kind::Connection { host, port, notes } = &self.kind {
             check_host(host)?;
             if *port == 0 {
@@ -72,6 +79,17 @@ pub enum TreeError {
     Address(#[from] AddressError),
     #[error("Choose a credential.")]
     NoCredential,
+    #[error("Choose a jump host.")]
+    NoJump,
+    #[error("Enter the commands, at most 100 lines without special characters.")]
+    BadCommands,
+    /// The names of the connections, in the order of the jumps.
+    #[error("The jump hosts form a loop: {}.", .0.join(" → "))]
+    JumpLoop(Vec<String>),
+    #[error("“{0}” would need more than {MAX_JUMPS} jump hosts one after the other.")]
+    ManyJumps(String),
+    #[error("The jump host of “{0}” no longer exists. Edit the connection to choose another one.")]
+    LostJump(String),
     #[error("A folder cannot be moved into itself.")]
     IntoItself,
     #[error("This folder no longer exists.")]
@@ -268,6 +286,76 @@ impl Tree {
             .collect()
     }
 
+    // Jump hosts
+
+    /// The connections to go through, starting with the first one to connect
+    /// to. The settings of each jump host count as well.
+    pub fn jumps(&self, id: Id) -> Result<Vec<Id>, TreeError> {
+        let name = |id: Id| self.get(id).map(|i| i.name.clone()).unwrap_or_default();
+        let mut way = vec![id];
+        loop {
+            let last = way[way.len() - 1];
+            let jump = self.effective(last, |s| &s.jump);
+            let Some(next) = jump.value.host() else { break };
+            // A jump host in the folder that it is set for.
+            if next == last && jump.origin != Origin::Own {
+                break;
+            }
+            if !self.get(next).is_some_and(|item| !item.is_folder()) {
+                return Err(TreeError::LostJump(name(last)));
+            }
+            if let Some(start) = way.iter().position(|id| *id == next) {
+                way.push(next);
+                return Err(TreeError::JumpLoop(
+                    way[start..].iter().map(|id| name(*id)).collect(),
+                ));
+            }
+            if way.len() > MAX_JUMPS {
+                return Err(TreeError::ManyJumps(name(id)));
+            }
+            way.push(next);
+        }
+        way.remove(0);
+        way.reverse();
+        Ok(way)
+    }
+
+    /// Refuses jump hosts that do not work and did before. What was wrong
+    /// already must not get in the way of other changes.
+    pub fn check_jumps(&self, before: &Self) -> Result<(), TreeError> {
+        let mut jumps = self.items.values().filter_map(|item| item.settings.jump);
+        if jumps.all(|jump| jump == Jump::None) {
+            return Ok(());
+        }
+        for (id, _) in self.walk(None) {
+            if self.is_folder(id) {
+                continue;
+            }
+            if let Err(error) = self.jumps(id)
+                && (before.get(id).is_none() || before.jumps(id).is_ok())
+            {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// Folders and connections that have one of these set as jump host
+    /// themselves, except those that are among or inside them.
+    pub fn uses_as_jump(&self, ids: &[Id]) -> Vec<Id> {
+        let hosts: HashSet<Id> = self.connections(ids).into_iter().collect();
+        self.walk(None)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| {
+                let jump = self.get(*id).and_then(|item| item.settings.jump);
+                jump.and_then(Jump::host)
+                    .is_some_and(|h| hosts.contains(&h))
+            })
+            .filter(|id| !ids.iter().any(|gone| self.is_within(*id, *gone)))
+            .collect()
+    }
+
     // Changes
 
     /// Everything that uses this credential asks for the login instead.
@@ -356,8 +444,14 @@ impl Tree {
         Ok(())
     }
 
-    /// Deletes items with everything inside.
+    /// Deletes items with everything inside. What used one of them as jump
+    /// host has none afterwards.
     pub fn remove(&mut self, ids: &[Id]) {
+        for id in self.uses_as_jump(ids) {
+            if let Some(item) = self.items.get_mut(&id) {
+                item.settings.jump = Some(Jump::None);
+            }
+        }
         for id in self.outermost(ids) {
             self.unlink(id);
             for (below, _) in self.walk(Some(id)) {
@@ -584,6 +678,118 @@ pub(crate) mod tests {
         let found = tree.inherited(Some(ids["b"]), |s| &s.logging);
         assert_eq!(found.origin, Origin::Folder(ids["b"]));
         assert_eq!(tree.inherited(None, |s| &s.logging).origin, Origin::Default);
+    }
+
+    fn set_jump(tree: &mut Tree, id: Id, jump: Option<Jump>) {
+        tree.items.get_mut(&id).unwrap().settings.jump = jump;
+    }
+
+    #[test]
+    fn jump_hosts_form_chains() {
+        let (mut tree, ids) = sample();
+        let (a, xa, xb, xd, top) = (ids["a"], ids["x-a"], ids["x-b"], ids["x-d"], ids["top"]);
+        assert_eq!(tree.jumps(xd), Ok(vec![]));
+        set_jump(&mut tree, a, Some(Jump::Via(xa)));
+        assert_eq!(tree.jumps(xd), Ok(vec![xa]));
+        // It inherits itself, so it connects directly.
+        assert_eq!(tree.jumps(xa), Ok(vec![]));
+        set_jump(&mut tree, xa, Some(Jump::Via(top)));
+        assert_eq!(tree.jumps(xd), Ok(vec![top, xa]));
+        // "None" stops the inheritance.
+        set_jump(&mut tree, xb, Some(Jump::None));
+        assert_eq!(tree.jumps(xb), Ok(vec![]));
+    }
+
+    #[test]
+    fn jump_hosts_in_a_loop_are_named() {
+        let (mut tree, ids) = sample();
+        let before = tree.clone();
+        let (a, xa, xb, top) = (ids["a"], ids["x-a"], ids["x-b"], ids["top"]);
+        let names = |names: &[&str]| {
+            let names = names.iter().map(|n| (*n).to_owned()).collect();
+            Err::<Vec<Id>, _>(TreeError::JumpLoop(names))
+        };
+        // Through the folder: x-b inherits x-a, which goes through x-b.
+        set_jump(&mut tree, a, Some(Jump::Via(xa)));
+        set_jump(&mut tree, xa, Some(Jump::Via(xb)));
+        assert_eq!(tree.jumps(xa), names(&["x-a", "x-b", "x-a"]));
+        assert!(tree.check_jumps(&before).is_err());
+        // It was wrong before, so it does not get in the way.
+        assert_eq!(tree.check_jumps(&tree.clone()), Ok(()));
+        set_jump(&mut tree, top, Some(Jump::Via(top)));
+        assert_eq!(tree.jumps(top), names(&["top", "top"]));
+    }
+
+    #[test]
+    fn at_most_five_jump_hosts() {
+        let mut tree = Tree::default();
+        let mut last = None;
+        let mut before = tree.clone();
+        for number in 0..7 {
+            let mut item = connection(&format!("h{number}"), None);
+            item.settings.jump = last.map(Jump::Via);
+            before = tree.clone();
+            let id = tree.add(item).unwrap();
+            if number < 6 {
+                assert_eq!(tree.jumps(id).unwrap().len(), number);
+            }
+            last = Some(id);
+        }
+        let expected = Err(TreeError::ManyJumps("h6".into()));
+        assert_eq!(tree.check_jumps(&before), expected);
+    }
+
+    #[test]
+    fn deleting_a_jump_host_leaves_none() {
+        let (mut tree, ids) = sample();
+        let (a, b, xa, xb, top) = (ids["a"], ids["b"], ids["x-a"], ids["x-b"], ids["top"]);
+        set_jump(&mut tree, top, Some(Jump::Via(xb)));
+        set_jump(&mut tree, xa, Some(Jump::Via(xb)));
+        set_jump(&mut tree, ids["c"], Some(Jump::Via(xb)));
+        // "c" is inside "b" and goes with it.
+        assert_eq!(tree.uses_as_jump(&[b]), [xa, top]);
+        assert_eq!(tree.uses_as_jump(&[a]), [top]);
+        tree.remove(&[b]);
+        assert_eq!(tree.get(top).unwrap().settings.jump, Some(Jump::None));
+        assert_eq!(tree.jumps(xa), Ok(vec![]));
+        // Only a file that was changed by hand can do this.
+        set_jump(&mut tree, top, Some(Jump::Via(xb)));
+        assert_eq!(tree.jumps(top), Err(TreeError::LostJump("top".into())));
+    }
+
+    #[test]
+    fn checks_agent_and_commands() {
+        let with = |settings| Item {
+            settings,
+            ..connection("x", None)
+        };
+        let agent = |user: &str, key: Option<&str>| {
+            let login = Login::Agent {
+                user: user.into(),
+                key: key.map(str::to_owned),
+            };
+            with(Settings {
+                login: Some(login),
+                ..Settings::default()
+            })
+            .check()
+        };
+        let key = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU";
+        assert_eq!(agent("me", None), Ok(()));
+        assert_eq!(agent("me", Some(key)), Ok(()));
+        assert!(agent("", None).is_err());
+        assert!(agent("me", Some("SHA256:short")).is_err());
+        let commands = |lines: &[&str]| {
+            with(Settings {
+                commands: Some(lines.iter().map(|l| (*l).to_owned()).collect()),
+                ..Settings::default()
+            })
+            .check()
+        };
+        assert_eq!(commands(&[]), Ok(()));
+        assert_eq!(commands(&["cd /srv", "ls"]), Ok(()));
+        assert_eq!(commands(&["a\nb"]), Err(TreeError::BadCommands));
+        assert_eq!(commands(&["\u{3}"]), Err(TreeError::BadCommands));
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Sessions against a `russh` server that runs inside the test process.
 //! Known hosts are always a temporary file.
 
+// This file does not need all of it.
+#[allow(dead_code)]
 mod server;
 
 use std::path::{Path, PathBuf};
@@ -121,6 +123,7 @@ impl User {
                 self.host_key_problems.push(prompt.problem);
                 reply.send(self.host_key);
             }
+            Event::Prompt(Prompt::Credential { .. }) => panic!("no jump host has one"),
             Event::Prompt(Prompt::Secret { note, reply, .. }) => {
                 self.notes.push(note);
                 if let Some(secret) = self.next_secret() {

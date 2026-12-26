@@ -4,8 +4,10 @@
 //! channels. When the window reads slowly, the channel fills up, russh stops
 //! handing out receive window, and the server has to wait.
 
+mod agent;
 mod client;
 mod error;
+mod jump;
 mod login;
 mod prompt;
 
@@ -16,18 +18,22 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use russh::client::Handle;
-use russh::{Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect, Pty};
+use russh::{Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Pty};
 use secrecy::SecretString;
 use tokio::net::TcpStream;
 use tokio::sync::watch;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep, sleep_until};
+use zeroize::Zeroizing;
 
 use crate::address::Target;
 use crate::known_hosts::KnownHosts;
 use crate::log::{self, Log};
 use crate::vault::{Credential, Secret};
-use client::Client;
+pub use agent::{AgentKey, AgentLogin};
+use client::{Client, Speaker};
 pub use error::SessionError;
+pub use jump::{Hop, JumpLogin};
+use jump::{Jumps, Lease};
 pub use prompt::{HostKeyChoice, HostKeyProblem, HostKeyPrompt, Prompt, Question, SecretKind};
 
 const EVENT_BUFFER: usize = 32;
@@ -43,6 +49,11 @@ const RECEIVE_WINDOW: u32 = 1024 * 1024;
 /// dragged.
 const SIZE_PAUSE: Duration = Duration::from_millis(100);
 const LOGIN_REPLY_TIMEOUT: Duration = Duration::from_secs(120);
+/// The shell counts as ready when it is silent for this long after its first
+/// output.
+const SILENCE: Duration = Duration::from_millis(500);
+/// Or after this time in any case.
+const READY_AFTER: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalSize {
@@ -58,6 +69,12 @@ pub struct Options {
     pub key_file: Option<PathBuf>,
     /// Password or passphrase from the vault, tried once before asking.
     pub saved: Option<Saved>,
+    /// Log in with a key from the SSH agent.
+    pub agent: Option<AgentLogin>,
+    /// Hosts to go through, starting with the first one to connect to.
+    pub jumps: Vec<Hop>,
+    /// Lines to send once the shell is ready.
+    pub commands: Vec<String>,
     pub known_hosts: KnownHosts,
     /// Where to write the output, if it is logged.
     pub log: Option<log::Options>,
@@ -72,6 +89,9 @@ impl Options {
             target,
             key_file: None,
             saved: None,
+            agent: None,
+            jumps: Vec::new(),
+            commands: Vec::new(),
             known_hosts,
             log: None,
             size,
@@ -92,6 +112,7 @@ impl Options {
     /// Logs in with a credential from the vault.
     pub fn use_credential(&mut self, credential: &Credential) {
         self.target.user = Some(credential.user.clone());
+        self.agent = None;
         match &credential.secret {
             Secret::Password(password) => {
                 self.key_file = None;
@@ -143,14 +164,35 @@ pub struct InputRefused;
 pub struct Sessions {
     runtime: tokio::runtime::Handle,
     busy: Arc<watch::Sender<usize>>,
+    jumps: Arc<Jumps>,
 }
 
 impl Sessions {
     pub fn new(runtime: tokio::runtime::Handle) -> Self {
+        Self::with_jump_pause(runtime, jump::PAUSE)
+    }
+
+    /// `pause` is how long a connection to a jump host stays open without a
+    /// session.
+    pub fn with_jump_pause(runtime: tokio::runtime::Handle, pause: Duration) -> Self {
         Self {
             runtime,
+            jumps: Arc::new(Jumps::new(pause)),
             busy: Arc::new(watch::Sender::new(0)),
         }
+    }
+
+    /// From now on, connections to jump hosts close with their last session.
+    pub fn quit(&self) {
+        self.jumps.quit();
+    }
+
+    /// The keys that the SSH agent offers.
+    pub async fn agent_keys(&self, socket: Option<PathBuf>) -> Result<Vec<AgentKey>, SessionError> {
+        self.runtime
+            .spawn(agent::list_keys(socket))
+            .await
+            .unwrap_or(Err(SessionError::AgentFailed))
     }
 
     /// Resolves once no session has a connection or a task left.
@@ -195,13 +237,27 @@ impl Session {
             events,
             closed: Closed(closed),
             waiting: Arc::new(AtomicBool::new(false)),
+            hop: options
+                .jumps
+                .last()
+                .map(|jump| format!("Behind the jump host “{}”", jump.name)),
+            last_output: Arc::new(watch::Sender::new(None)),
         };
         let busy = Busy::new(sessions);
+        let shared = sessions.clone();
         sessions.runtime.spawn(async move {
             let _busy = busy;
             // Taken out, so that it is gone after the login.
             let saved = options.saved.take();
-            let end = match run(&options, saved, &context, input_receiver, resize_receiver).await {
+            let run = run(
+                &shared,
+                &options,
+                saved,
+                &context,
+                input_receiver,
+                resize_receiver,
+            );
+            let end = match run.await {
                 Ok(end) => end,
                 Err(error) => End::Failed(error),
             };
@@ -243,6 +299,10 @@ impl Closed {
         // Nothing is ever sent, so this returns when the sender is gone.
         let _ = self.0.recv().await;
     }
+
+    fn is_closed(&self) -> bool {
+        self.0.is_closed()
+    }
 }
 
 #[derive(Clone)]
@@ -252,9 +312,41 @@ struct Context {
     closed: Closed,
     /// A dialog is open, so the connect timeout is paused.
     waiting: Arc<AtomicBool>,
+    /// Which host on the way is asking, if there are jump hosts.
+    hop: Option<String>,
+    last_output: Arc<watch::Sender<Option<Instant>>>,
 }
 
 impl Context {
+    fn asking(&self, hop: String) -> Self {
+        Self {
+            hop: Some(hop),
+            ..self.clone()
+        }
+    }
+
+    /// Resolves once the shell seems to wait for input.
+    async fn ready(&self) {
+        let silence = async {
+            let mut last_output = self.last_output.subscribe();
+            loop {
+                // Fails only without a sender, and we hold one.
+                let last = last_output.wait_for(Option::is_some).await;
+                let Some(last) = last.ok().and_then(|last| *last) else {
+                    return;
+                };
+                sleep_until(last + SILENCE).await;
+                if *self.last_output.borrow() == Some(last) {
+                    return;
+                }
+            }
+        };
+        tokio::select! {
+            () = silence => {}
+            () = sleep(READY_AFTER) => {}
+        }
+    }
+
     async fn emit(&self, event: Event) {
         tokio::select! {
             _ = self.events.send(event) => {}
@@ -272,6 +364,7 @@ impl Context {
             }
             self.emit(Event::Output(piece.to_vec())).await;
         }
+        self.last_output.send_replace(Some(Instant::now()));
     }
 
     /// Asks the user. `None` means cancelled.
@@ -316,6 +409,7 @@ impl Context {
 }
 
 async fn run(
+    sessions: &Sessions,
     options: &Options,
     saved: Option<Saved>,
     context: &Context,
@@ -324,14 +418,19 @@ async fn run(
 ) -> Result<End, SessionError> {
     context.emit(Event::Connecting).await;
     let mut connection: Option<Handle<Client>> = None;
+    let mut leases = Vec::new();
     let result = tokio::select! {
-        result = work(options, saved, context, &mut connection, input, resize) => result,
+        result = async {
+            jump::open_all(sessions, options, context, &mut leases).await?;
+            work(options, saved, context, &mut connection, &leases, input, resize).await
+        } => result,
         () = context.closed.wait() => Err(SessionError::Cancelled),
     };
     if let Some(connection) = connection {
-        let goodbye = connection.disconnect(Disconnect::ByApplication, "", "");
-        let _ = timeout(Duration::from_secs(1), goodbye).await;
+        jump::disconnect(&connection).await;
     }
+    // Not before, because this connection goes through them.
+    drop(leases);
     result
 }
 
@@ -340,32 +439,25 @@ async fn work(
     saved: Option<Saved>,
     context: &Context,
     connection: &mut Option<Handle<Client>>,
+    leases: &[Lease],
     input: Receiver<Vec<u8>>,
     resize: Receiver<TerminalSize>,
 ) -> Result<End, SessionError> {
-    // Read the key first: a wrong path should not need a connection to show.
-    let key = match &options.key_file {
-        Some(path) => Some(login::KeyFile::read(path).await?),
-        None => None,
-    };
-
     let ended = client::EndReason::default();
-    let connect = async {
-        let stream = open_stream(&options.target).await?;
-        client::connect(stream, options, context.clone(), ended.clone()).await
+    // With jump hosts it is not obvious which connection has failed.
+    let failed = async |error: SessionError| {
+        let error = jump::explain(leases, error).await;
+        match leases.last() {
+            Some(lease) if !matches!(error, SessionError::NotForwarded { .. }) => error.at(
+                &format!("{} behind “{}”", options.target.address(), lease.name()),
+            ),
+            _ => error,
+        }
     };
-    let handle = connection.insert(context.limit(options.connect_timeout, connect).await?);
-
-    if let Err(error) = login::login(handle, options, key, saved, context).await {
-        // The reason sent by the server says more than "connection closed".
-        return Err(match error {
-            SessionError::ConnectionLost => ended
-                .wait()
-                .await
-                .unwrap_or(SessionError::ClosedDuringLogin),
-            other => other,
-        });
-    }
+    let handle = match open_target(options, saved, context, connection, leases, &ended).await {
+        Ok(handle) => handle,
+        Err(error) => return Err(failed(error).await),
+    };
 
     let events = context.events.clone();
     match context
@@ -378,7 +470,10 @@ async fn work(
         None => {}
     }
     let shell = open_shell(handle, options, context, &resize);
-    let (mut reader, writer) = context.limit(options.connect_timeout, shell).await?;
+    let (mut reader, writer) = match context.limit(options.connect_timeout, shell).await {
+        Ok(shell) => shell,
+        Err(error) => return Err(failed(error).await),
+    };
     // Drop what was typed so far. It may be a password that was meant for a
     // dialog, and must not end up in the shell and its history.
     while input.try_recv().is_ok() {}
@@ -387,13 +482,44 @@ async fn work(
 
     let end = tokio::select! {
         end = read_output(&mut reader, context) => end,
-        () = send_input(&writer, &input) => None,
+        () = send_input(&writer, &input, &options.commands, context) => None,
         () = send_sizes(&writer, &resize, &context.log) => None,
     };
     match end {
         Some(end) => Ok(end),
-        None => Err(ended.wait().await.unwrap_or(SessionError::ConnectionLost)),
+        None => {
+            let error = ended.wait().await.unwrap_or(SessionError::ConnectionLost);
+            Err(jump::explain(leases, error).await)
+        }
     }
+}
+
+/// Connects to the host of the session itself and logs in.
+async fn open_target<'a>(
+    options: &Options,
+    saved: Option<Saved>,
+    context: &Context,
+    connection: &'a mut Option<Handle<Client>>,
+    leases: &[Lease],
+    ended: &client::EndReason,
+) -> Result<&'a mut Handle<Client>, SessionError> {
+    let auth = login::Auth::new(options.key_file.as_deref(), saved, options.agent.as_ref()).await?;
+    let connect = async {
+        let host = client::Host {
+            target: &options.target,
+            options,
+            speaker: Speaker::new(context.clone()),
+            ended: ended.clone(),
+        };
+        match leases.last() {
+            Some(lease) => client::connect(lease.open(&options.target).await?, host).await,
+            None => client::connect(open_stream(&options.target).await?, host).await,
+        }
+    };
+    let (handle, _) = context.limit(options.connect_timeout, connect).await?;
+    let handle = connection.insert(handle);
+    login::login(handle, options.target.clone(), auth, ended, context).await?;
+    Ok(handle)
 }
 
 async fn open_stream(target: &Target) -> Result<TcpStream, SessionError> {
@@ -444,6 +570,8 @@ async fn open_shell(
         )
         .await?;
     wait_for_reply(&mut channel, context, SessionError::NoTerminal).await?;
+    // What came so far is not from the shell.
+    context.last_output.send_replace(None);
     channel.request_shell(true).await?;
     wait_for_reply(&mut channel, context, SessionError::NoShell).await?;
     Ok(channel.split())
@@ -491,7 +619,41 @@ async fn read_output(reader: &mut ChannelReadHalf, context: &Context) -> Option<
     }
 }
 
-async fn send_input(writer: &ChannelWriteHalf<russh::client::Msg>, input: &Receiver<Vec<u8>>) {
+async fn send_input(
+    writer: &ChannelWriteHalf<russh::client::Msg>,
+    input: &Receiver<Vec<u8>>,
+    commands: &[String],
+    context: &Context,
+) {
+    if !commands.is_empty() {
+        // What is typed meanwhile must not end up in the middle of a command.
+        // The terminal still has to answer, because some shells wait for that.
+        let mut typed = Vec::new();
+        let ready = context.ready();
+        tokio::pin!(ready);
+        loop {
+            tokio::select! {
+                () = &mut ready => break,
+                Ok(bytes) = input.recv(), if typed.len() < INPUT_BUFFER => {
+                    if !is_answer(&bytes) {
+                        typed.push(Zeroizing::new(bytes));
+                    } else if writer.data_bytes(bytes).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        for line in commands {
+            if writer.data_bytes(format!("{line}\r")).await.is_err() {
+                break;
+            }
+        }
+        for bytes in typed {
+            if writer.data_bytes(bytes.to_vec()).await.is_err() {
+                break;
+            }
+        }
+    }
     while let Ok(bytes) = input.recv().await {
         if writer.data_bytes(bytes).await.is_err() {
             break;
@@ -499,6 +661,21 @@ async fn send_input(writer: &ChannelWriteHalf<russh::client::Msg>, input: &Recei
     }
     // The reader notices the end of the connection and knows the reason.
     std::future::pending().await
+}
+
+/// Whether this is what a terminal says when it is asked about itself, for
+/// example where the cursor is. No key looks like that.
+fn is_answer(bytes: &[u8]) -> bool {
+    match bytes {
+        [0x1b, b'P' | b']', ..] => bytes.len() > 2,
+        [0x1b, b'[', rest @ .., last] => {
+            matches!(last, b'R' | b'c' | b'n' | b'y')
+                && rest.iter().any(u8::is_ascii_digit)
+                // F3 together with Shift, Alt or Ctrl.
+                && !(*last == b'R' && matches!(rest, [b'1', b';', b'2'..=b'8']))
+        }
+        _ => false,
+    }
 }
 
 async fn send_sizes(
@@ -520,4 +697,33 @@ async fn send_sizes(
         sleep(SIZE_PAUSE).await;
     }
     std::future::pending().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_answer;
+
+    #[test]
+    fn tells_answers_of_the_terminal_from_keys() {
+        for answer in [
+            "\x1b[12;40R",
+            "\x1b[?65;1;9c",
+            "\x1b[0n",
+            "\x1bP1$r0m\x1b\\",
+        ] {
+            assert!(is_answer(answer.as_bytes()), "{answer:?}");
+        }
+        for key in [
+            "a",
+            "R",
+            "\x1b",
+            "\x1b[A",
+            "\x1bOP",
+            "\x1b[1;5C",
+            "\x1b[1;2R",
+            "\x1b[3~",
+        ] {
+            assert!(!is_answer(key.as_bytes()), "{key:?}");
+        }
+    }
 }

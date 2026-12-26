@@ -68,12 +68,12 @@ Done when:
 
 ## M7: Quick connect, SSH agent, jump hosts, commands after login
 Done when:
-- [ ] Quick connect and `ropewalk user@host` work without saving anything
-- [ ] Login through the SSH agent works, with and without a chosen key
-- [ ] A connection through two jump hosts works, and every hop checks its host key
-- [ ] Two sessions behind the same jump host ask for its login only once
-- [ ] Loops are refused, and errors name the hop that failed
-- [ ] Commands after login run at the right moment, also after a reconnect
+- [x] Quick connect and `ropewalk user@host` work without saving anything
+- [x] Login through the SSH agent works, with and without a chosen key
+- [x] A connection through two jump hosts works, and every hop checks its host key
+- [x] Two sessions behind the same jump host ask for its login only once
+- [x] Loops are refused, and errors name the hop that failed
+- [x] Commands after login run at the right moment, also after a reconnect
 
 ## M8: Labels, colours and highlighting
 Start with a short test that colours a word in live output without disturbing `vim`, `htop` and coloured prompts. If that does not work well, stop and report before building the editor.

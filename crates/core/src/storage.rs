@@ -577,7 +577,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
-    use crate::settings::{Logging, Login};
+    use crate::settings::{Jump, Logging, Login};
     use crate::tree::tests::{connection, folder, sample};
 
     struct Fixture {
@@ -624,7 +624,27 @@ mod tests {
             port: 2222,
             notes: "First line\n'''\"\"\"\\ second".into(),
         };
-        tree.add(item).unwrap();
+        let host = tree.add(item).unwrap();
+        for (name, jump, commands) in [
+            (
+                "inside",
+                Jump::Via(host),
+                vec!["cd /srv", "", "echo \"a\" 'b'"],
+            ),
+            ("direct", Jump::None, vec![]),
+        ] {
+            let mut item = connection(name, None);
+            item.settings = Settings {
+                commands: Some(commands.into_iter().map(str::to_owned).collect()),
+                logging: Some(Logging::Plain),
+                jump: Some(jump),
+                login: Some(Login::Agent {
+                    user: "me".into(),
+                    key: Some("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU".into()),
+                }),
+            };
+            tree.add(item).unwrap();
+        }
         // A folder between connections, so that the order needs positions.
         tree.add(folder("last", None)).unwrap();
         tree

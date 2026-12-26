@@ -94,7 +94,7 @@ If `connections.toml` was changed by something else since it was read (for examp
 
 **Credential** (in the vault): id, name, user name, and either a password or a key file path with an optional passphrase. The private key itself stays in its file.
 
-Deleting a credential that is in use shows where it is used and asks first. Affected entries change to `ask`, and undo does not bring the credential back. A connection whose credential does not exist says so and asks for the login. The same applies to deleting a connection used as a jump host (changes to none) and a highlight set in use (changes to none).
+Deleting a credential that is in use shows where it is used and asks first. Affected entries change to `ask`, and undo does not bring the credential back. A connection whose credential does not exist says so and asks for the login. The same applies to deleting a connection used as a jump host (changes to none) and a highlight set in use (changes to none), except that undo brings a jump host back together with its uses.
 
 ## 4. Connection tree
 
@@ -307,10 +307,10 @@ Test: several levels, override, "none" below a value, after a move, top-level it
 ## 12. Connecting
 
 ### Quick connect
-- A small dialog for `user@host:port`, also with IPv6 in brackets, plus the login to use: ask (default), SSH agent, or a credential. Nothing is saved.
+- A small dialog for `user@host:port`, also with IPv6 in brackets, plus the login to use: ask (default), SSH agent, or a credential. Nothing is saved. With a credential, its user name is used and the dialog says so. The user name can be left out, except with the agent.
 - `ropewalk user@host` on the command line does the same.
 - Several hosts can be given on the command line. Each opens in its own tab and connects when that tab is first shown. A key file given with `-i` applies to all of them.
-- The session's header offers "Save as connection".
+- The session's header offers "Save as connection". A key file given with `-i` is not taken over; the dialog says that it needs a credential.
 
 ### SSH agent
 - Uses the agent at `SSH_AUTH_SOCK`. If there is none, say so clearly.

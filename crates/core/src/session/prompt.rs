@@ -1,7 +1,11 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use secrecy::SecretString;
 use tokio::sync::oneshot;
+
+use crate::tree::Id;
+use crate::vault::Credential;
 
 /// Carries the answer back. Dropping it without an answer means "cancel".
 pub struct Reply<T>(oneshot::Sender<T>);
@@ -21,7 +25,15 @@ pub(super) fn reply<T>() -> (Reply<T>, oneshot::Receiver<T>) {
 /// A question that only the user can answer.
 pub enum Prompt {
     HostKey(HostKeyPrompt, Reply<HostKeyChoice>),
+    /// Not a question by itself: the login of a jump host from the vault, which
+    /// may have to be unlocked. `None` if it does not exist.
+    Credential {
+        id: Id,
+        reply: Reply<Option<Arc<Credential>>>,
+    },
     Secret {
+        /// Which host on the way asks, if there are jump hosts.
+        hop: Option<String>,
         kind: SecretKind,
         /// Why it is asked again, for example after a wrong password.
         note: Option<String>,
@@ -29,6 +41,7 @@ pub enum Prompt {
     },
     /// User name and password, for a connection without a user name.
     Login {
+        hop: Option<String>,
         /// The host, and the port if it is unusual.
         address: String,
         note: Option<String>,
@@ -36,6 +49,7 @@ pub enum Prompt {
     },
     /// Questions from the server, such as a one-time code.
     Questions {
+        hop: Option<String>,
         /// `user@host`, to say who is asking.
         target: String,
         title: String,
@@ -60,6 +74,8 @@ pub struct Question {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostKeyPrompt {
+    /// Which host on the way this is, if there are jump hosts.
+    pub hop: Option<String>,
     pub address: String,
     pub key_type: String,
     /// `SHA256:...`, as OpenSSH shows it.

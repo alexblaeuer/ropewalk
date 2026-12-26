@@ -2,6 +2,7 @@
 //! are written in the background. One that cannot be saved is taken back.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,6 +11,7 @@ use gtk::glib;
 use ropewalk_core::Target;
 use ropewalk_core::book::Book;
 use ropewalk_core::log::{self, LocalTime};
+use ropewalk_core::session::{Hop, Sessions};
 use ropewalk_core::settings::{Logging, Login};
 use ropewalk_core::storage::{self, LogSettings, Storage, StorageError};
 use ropewalk_core::tree::{Id, Tree, TreeError};
@@ -20,10 +22,29 @@ pub enum Notice {
     NotSaved(StorageError),
 }
 
+/// Everything a session needs to know to connect.
+#[derive(Clone)]
+pub struct Route {
+    pub name: String,
+    pub target: Target,
+    pub login: Login,
+    /// The jump hosts, or why they cannot be used.
+    pub jumps: Result<Vec<Hop>, String>,
+    pub commands: Vec<String>,
+}
+
+/// Where the SSH agent listens.
+pub fn agent_socket() -> Option<PathBuf> {
+    std::env::var_os("SSH_AUTH_SOCK")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
 type Listener = Box<dyn Fn(Notice)>;
 
 pub struct Library {
     pub storage: Storage,
+    pub sessions: Sessions,
     book: RefCell<Book>,
     /// What the file contains.
     saved: RefCell<Book>,
@@ -37,9 +58,10 @@ pub struct Library {
 }
 
 impl Library {
-    pub fn new(storage: Storage) -> Rc<Self> {
+    pub fn new(storage: Storage, sessions: Sessions) -> Rc<Self> {
         Rc::new(Self {
             storage,
+            sessions,
             book: RefCell::default(),
             saved: RefCell::default(),
             saving: Cell::default(),
@@ -72,17 +94,16 @@ impl Library {
         self.problem.borrow().is_none() && self.book.borrow().can_undo()
     }
 
-    /// Name and address of a connection.
-    pub fn resolve(&self, id: Id) -> Option<(String, Target)> {
+    /// How to connect, as it is set now.
+    pub fn route(&self, id: Id) -> Option<Route> {
         let tree = self.tree();
-        Some((tree.get(id)?.name.clone(), tree.target(id)?))
-    }
-
-    /// How a connection logs in.
-    pub fn login(&self, id: Id) -> Option<Login> {
-        let tree = self.tree();
-        tree.get(id)?;
-        Some(tree.effective(id, |s| &s.login).value)
+        Some(Route {
+            name: tree.get(id)?.name.clone(),
+            target: tree.target(id)?,
+            login: tree.effective(id, |s| &s.login).value,
+            jumps: Hop::chain(&tree, id, agent_socket()).map_err(|error| error.to_string()),
+            commands: tree.effective(id, |s| &s.commands).value,
+        })
     }
 
     /// How to log a new session. `None` if it is off.

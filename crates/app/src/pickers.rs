@@ -1,0 +1,233 @@
+//! Fields to choose a credential from the vault or a key from the SSH agent.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gtk::glib;
+use gtk::prelude::*;
+use ropewalk_core::tree::Id;
+use ropewalk_core::vault::{Credential, Status};
+
+use crate::edit_dialog::{drop_down, note};
+use crate::library::agent_socket;
+use crate::safe::Safe;
+use crate::{credentials, words};
+
+type Changed = Box<dyn Fn()>;
+
+/// A list, or the state of the vault, and a button.
+pub struct CredentialPicker {
+    pub root: gtk::Box,
+    safe: Rc<Safe>,
+    list: gtk::DropDown,
+    /// What the list contains.
+    ids: RefCell<Vec<Id>>,
+    chosen: Cell<Option<Id>>,
+    /// Why there is no list.
+    empty: gtk::Label,
+    /// "New…" or "Unlock…"
+    button: gtk::Button,
+    changed: Changed,
+}
+
+impl CredentialPicker {
+    pub fn new(safe: &Rc<Safe>, chosen: Option<Id>, changed: impl Fn() + 'static) -> Rc<Self> {
+        let picker = Rc::new(Self {
+            root: gtk::Box::builder().spacing(6).build(),
+            safe: safe.clone(),
+            list: drop_down(&[]),
+            ids: RefCell::default(),
+            chosen: Cell::new(chosen),
+            empty: note(""),
+            button: gtk::Button::new(),
+            changed: Box::new(changed),
+        });
+        picker.list.set_hexpand(true);
+        picker.empty.set_hexpand(true);
+        picker.root.append(&picker.list);
+        picker.root.append(&picker.empty);
+        picker.root.append(&picker.button);
+        picker.show();
+
+        let weak = Rc::downgrade(&picker);
+        picker.list.connect_selected_notify(move |list| {
+            let Some(picker) = weak.upgrade() else { return };
+            // Not possible while the list is being filled.
+            let id = match picker.ids.try_borrow() {
+                Ok(ids) => ids.get(list.selected() as usize).copied(),
+                Err(_) => None,
+            };
+            if id.is_some() {
+                picker.chosen.set(id);
+                (picker.changed)();
+            }
+        });
+        let weak = Rc::downgrade(&picker);
+        picker.button.connect_clicked(move |_| {
+            if let Some(picker) = weak.upgrade() {
+                picker.new_or_unlock();
+            }
+        });
+        let weak = Rc::downgrade(&picker);
+        safe.on_change(move || {
+            let picker = weak.upgrade();
+            if let Some(picker) = &picker {
+                picker.show();
+                (picker.changed)();
+            }
+            picker.is_some()
+        });
+        picker
+    }
+
+    pub fn chosen(&self) -> Option<Id> {
+        self.chosen.get()
+    }
+
+    /// Only while the vault is open.
+    pub fn credential(&self) -> Option<Arc<Credential>> {
+        self.safe.vault.get(self.chosen.get()?).ok()
+    }
+
+    /// Fills the list, or says why there is none.
+    fn show(&self) {
+        let list = self.safe.vault.list();
+        let chosen = self.chosen.get();
+        let mut texts = Vec::new();
+        {
+            let mut ids = self.ids.borrow_mut();
+            ids.clear();
+            for (id, credential) in list.iter().flatten() {
+                ids.push(*id);
+                texts.push(format!("{} ({})", credential.name, credential.user));
+            }
+            if let Some(chosen) = chosen
+                && list.is_some()
+                && !ids.contains(&chosen)
+            {
+                ids.insert(0, chosen);
+                texts.insert(0, words::NO_CREDENTIAL.into());
+            }
+            let texts: Vec<_> = texts.iter().map(String::as_str).collect();
+            self.list.set_model(Some(&gtk::StringList::new(&texts)));
+            self.list.set_enable_search(texts.len() > 8);
+            let at = ids.iter().position(|id| Some(*id) == chosen).unwrap_or(0);
+            self.list.set_selected(at as u32);
+            // The first one is selected if none was chosen yet.
+            self.chosen.set(ids.get(at).copied().or(chosen));
+        }
+        self.list.set_visible(!texts.is_empty());
+        self.empty.set_visible(texts.is_empty());
+        let status = self.safe.vault.status();
+        self.empty.set_label(match (status, chosen) {
+            (Status::Locked, Some(_)) => words::LOCKED_CREDENTIAL,
+            (Status::Locked, None) => "The vault is locked.",
+            _ => "No credentials yet.",
+        });
+        self.button.set_label(if status == Status::Locked {
+            "Unlock…"
+        } else {
+            "New…"
+        });
+    }
+
+    fn new_or_unlock(self: &Rc<Self>) {
+        let (weak, safe) = (Rc::downgrade(self), self.safe.clone());
+        glib::spawn_future_local(async move {
+            if safe.vault.status() == Status::Locked {
+                safe.open(true).await;
+                return;
+            }
+            let created = credentials::edit(&safe, None).await;
+            if let (Some(id), Some(picker)) = (created, weak.upgrade()) {
+                picker.chosen.set(Some(id));
+                picker.show();
+                (picker.changed)();
+            }
+        });
+    }
+}
+
+/// A list of the keys in the SSH agent.
+pub struct AgentPicker {
+    pub root: gtk::Box,
+    list: gtk::DropDown,
+    /// What the list contains. The first entry stands for any key.
+    keys: RefCell<Vec<Option<String>>>,
+    /// Why there are no keys.
+    problem: gtk::Label,
+    asked: Cell<bool>,
+}
+
+impl AgentPicker {
+    pub fn new(chosen: Option<String>) -> Rc<Self> {
+        let picker = Rc::new(Self {
+            root: gtk::Box::new(gtk::Orientation::Vertical, 4),
+            list: drop_down(&[]),
+            keys: RefCell::default(),
+            problem: note(""),
+            asked: Cell::default(),
+        });
+        picker.problem.set_visible(false);
+        picker.root.append(&picker.list);
+        picker.root.append(&picker.problem);
+        picker.show(chosen, &[]);
+        picker
+    }
+
+    /// The fingerprint. `None` for any key.
+    pub fn chosen(&self) -> Option<String> {
+        let at = self.list.selected() as usize;
+        self.keys.borrow().get(at).cloned().flatten()
+    }
+
+    fn show(&self, chosen: Option<String>, found: &[(String, String)]) {
+        let mut keys = vec![None];
+        let mut texts = vec!["Any key (tries up to 5)".to_owned()];
+        for (fingerprint, comment) in found {
+            keys.push(Some(fingerprint.clone()));
+            // The end of a long comment says less than the start of the hash.
+            let short: String = fingerprint.chars().take(17).collect();
+            texts.push(format!("{comment} ({short}…)"));
+        }
+        if chosen.is_some() && !keys.contains(&chosen) {
+            texts.push(format!(
+                "{} (not in the agent now)",
+                chosen.as_deref().unwrap_or_default()
+            ));
+            keys.push(chosen.clone());
+        }
+        let at = keys.iter().position(|key| *key == chosen).unwrap_or(0);
+        self.keys.replace(keys);
+        let texts: Vec<_> = texts.iter().map(String::as_str).collect();
+        self.list.set_model(Some(&gtk::StringList::new(&texts)));
+        self.list.set_selected(at as u32);
+    }
+
+    /// Asks the agent for its keys, the first time only.
+    pub fn load(self: &Rc<Self>, safe: &Rc<Safe>) {
+        if self.asked.replace(true) {
+            return;
+        }
+        let (weak, sessions) = (Rc::downgrade(self), safe.library.sessions.clone());
+        glib::spawn_future_local(async move {
+            let result = sessions.agent_keys(agent_socket()).await;
+            let Some(picker) = weak.upgrade() else { return };
+            let problem = match result {
+                Ok(keys) => {
+                    let keys: Vec<_> = keys
+                        .into_iter()
+                        .map(|key| (key.fingerprint, key.comment))
+                        .collect();
+                    picker.show(picker.chosen(), &keys);
+                    keys.is_empty()
+                        .then(|| "The SSH agent has no keys at the moment.".to_owned())
+                }
+                Err(error) => Some(error.to_string()),
+            };
+            picker.problem.set_visible(problem.is_some());
+            picker.problem.set_label(&problem.unwrap_or_default());
+        });
+    }
+}

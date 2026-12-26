@@ -8,6 +8,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use ropewalk_core::layout::Side;
 use ropewalk_core::session::Sessions;
+use ropewalk_core::settings::Login;
 use ropewalk_core::storage::Storage;
 use ropewalk_core::vault::{Status, Vault};
 
@@ -108,7 +109,7 @@ pub fn open(
         .width_request(SMALLEST_WINDOW)
         .height_request(400)
         .build();
-    let library = Library::new(storage.clone());
+    let library = Library::new(storage.clone(), sessions.clone());
     let actions = window.downgrade();
     let tree: Rc<RefCell<Weak<TreePanel>>> = Rc::default();
     let shown = tree.clone();
@@ -149,7 +150,13 @@ pub fn open(
     close_with_care(app, &window, &workspace, &panel, sessions);
     for target in start.targets {
         let key_file = start.key_file.clone();
-        workspace.open(Source::Address { target, key_file });
+        workspace.open(Source::Address {
+            login: Login::Ask {
+                user: target.user.clone(),
+            },
+            target,
+            key_file,
+        });
     }
     // Shown once the tree is there, so that it does not jump.
     glib::spawn_future_local(async move {
@@ -174,6 +181,7 @@ fn menu_bar() -> gtk::PopoverMenuBar {
             &[
                 ("New connection…", "win.new-connection", ""),
                 ("New folder…", "win.new-folder", ""),
+                ("Quick connect…", "win.quick-connect", ""),
                 ("Open selected", "win.open-selected", ""),
                 ("Close pane", "win.close-pane", ""),
             ][..],
@@ -285,6 +293,14 @@ fn add_actions(
         Workspace::toggle_command_bar,
     );
     app.set_accels_for_action("win.command-bar", &["<Control><Shift>b"]);
+    add_action(
+        window,
+        dialogs,
+        workspace,
+        "quick-connect",
+        Workspace::quick_connect,
+    );
+    app.set_accels_for_action("win.quick-connect", &["<Control><Shift>n"]);
     let theme = gio::SimpleAction::new("switch-theme", None);
     theme.connect_activate(|_, _| switch_theme());
     window.add_action(&theme);
@@ -381,6 +397,8 @@ fn close_with_care(
                 tracing::warn!("the vault could not be saved in time");
             }
             vault.lock();
+            // Nobody needs the jump hosts any more.
+            sessions.quit();
             let ended = glib::future_with_timeout(GOODBYE, sessions.all_ended()).await;
             if ended.is_err() {
                 tracing::warn!("some connections did not end in time");

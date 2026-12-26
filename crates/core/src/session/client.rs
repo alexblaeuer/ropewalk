@@ -1,7 +1,7 @@
 //! The part of the session that russh calls: host key check and messages.
 
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use russh::SshId;
@@ -12,9 +12,10 @@ use tokio::sync::watch;
 use tokio::time::timeout;
 
 use super::{
-    Context, Event, HostKeyChoice, HostKeyProblem, HostKeyPrompt, Options, Prompt, RECEIVE_WINDOW,
-    SessionError,
+    Closed, Context, Event, HostKeyChoice, HostKeyProblem, HostKeyPrompt, Options, Prompt,
+    RECEIVE_WINDOW, SessionError,
 };
+use crate::address::Target;
 use crate::known_hosts::{KnownHosts, KnownHostsError, Verdict, type_name};
 use crate::text::clean;
 
@@ -45,22 +46,58 @@ impl EndReason {
     }
 }
 
+/// The session that a connection can talk to the user through. A connection to
+/// a jump host has none after the login, because it may outlive the session.
+#[derive(Clone)]
+pub(super) struct Speaker(Arc<Mutex<Option<Context>>>);
+
+impl Speaker {
+    pub(super) fn new(context: Context) -> Self {
+        Self(Arc::new(Mutex::new(Some(context))))
+    }
+
+    fn get(&self) -> Option<Context> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(super) fn release(&self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+    }
+}
+
+/// Whom to connect to.
+pub(super) struct Host<'a> {
+    pub(super) target: &'a Target,
+    pub(super) options: &'a Options,
+    pub(super) speaker: Speaker,
+    pub(super) ended: EndReason,
+}
+
 pub(super) struct Client {
     host: String,
     port: u16,
     address: String,
     known_hosts: KnownHosts,
-    context: Context,
+    speaker: Speaker,
     ended: EndReason,
+    /// Dropped together with the connection.
+    _alive: async_channel::Sender<()>,
 }
 
+/// Also returns what resolves when the connection is gone.
 pub(super) async fn connect(
     stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
-    options: &Options,
-    context: Context,
-    ended: EndReason,
-) -> Result<Handle<Client>, SessionError> {
-    let target = &options.target;
+    host: Host<'_>,
+) -> Result<(Handle<Client>, Closed), SessionError> {
+    let Host {
+        target,
+        options,
+        speaker,
+        ended,
+    } = host;
     let hosts = options.known_hosts.clone();
     let (host, port) = (target.host.clone(), target.port);
     let stored = blocking(move || hosts.stored_types(&host, port)).await?;
@@ -78,16 +115,19 @@ pub(super) async fn connect(
     // Checking a host certificate would be up to us, so ask for none.
     config.preferred.host_key_certificates = Cow::Borrowed(&[]);
 
+    let (alive, gone) = async_channel::bounded(1);
     let client = Client {
         host: target.host.clone(),
         port,
         address: target.address(),
         known_hosts: options.known_hosts.clone(),
-        context,
+        speaker,
         ended,
+        _alive: alive,
     };
     client::connect_stream(Arc::new(config), stream, client)
         .await
+        .map(|handle| (handle, Closed(gone)))
         .map_err(|error| match error {
             SessionError::ConnectionLost => SessionError::ClosedBeforeLogin,
             other => other,
@@ -121,6 +161,7 @@ async fn blocking<T: Send + 'static>(
 
 impl Client {
     async fn check(&self, key: &PublicKey) -> Result<(), SessionError> {
+        let context = self.speaker.get().ok_or(SessionError::HostKeyNotAccepted)?;
         let (hosts, host, presented) = (self.known_hosts.clone(), self.host.clone(), key.clone());
         let port = self.port;
         let verdict = blocking(move || hosts.check(&host, port, &presented)).await?;
@@ -143,16 +184,13 @@ impl Client {
         };
         let changed = matches!(problem, HostKeyProblem::Changed { .. });
         let prompt = HostKeyPrompt {
+            hop: context.hop.clone(),
             address: self.address.clone(),
             key_type: type_name(&key.algorithm()),
             fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
             problem,
         };
-        match self
-            .context
-            .ask(|reply| Prompt::HostKey(prompt, reply))
-            .await
-        {
+        match context.ask(|reply| Prompt::HostKey(prompt, reply)).await {
             Some(HostKeyChoice::AcceptAndSave) => self.save(key, changed).await,
             Some(HostKeyChoice::AcceptOnce) => {}
             Some(HostKeyChoice::Cancel) | None => return Err(SessionError::HostKeyNotAccepted),
@@ -187,7 +225,9 @@ impl Client {
             },
             Err(error) => error.to_string(),
         };
-        self.context.emit(Event::Notice(notice)).await;
+        if let Some(context) = self.speaker.get() {
+            context.emit(Event::Notice(notice)).await;
+        }
     }
 }
 
@@ -210,7 +250,9 @@ impl client::Handler for Client {
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
         let text = clean(banner, 16 * 1024).replace('\n', "\r\n");
-        self.context.output(text.as_bytes()).await;
+        if let Some(context) = self.speaker.get() {
+            context.output(text.as_bytes()).await;
+        }
         Ok(())
     }
 

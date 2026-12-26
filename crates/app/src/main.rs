@@ -10,6 +10,8 @@ mod find;
 mod icons;
 mod library;
 mod pane;
+mod pickers;
+mod quick_connect;
 mod safe;
 mod side_split;
 mod split;

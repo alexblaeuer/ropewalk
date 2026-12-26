@@ -16,18 +16,20 @@ use ropewalk_core::vault::Vault;
 
 use crate::bar_split::BarSplit;
 use crate::command_bar::{self, CommandBar, TabChoice};
-use crate::dialogs;
 use crate::library::Library;
 use crate::pane::{DraggedPane, Pane, Request, Source, State};
 use crate::safe::Safe;
 use crate::split::{Change, DIVIDER, SplitView};
 use crate::status_bar::StatusBar;
 use crate::tree_view::DraggedItems;
+use crate::{dialogs, quick_connect};
 
 const DELETED: &str = "This connection was deleted, so it cannot be opened again.";
 /// More sessions than this at once are opened only after asking.
 const OPEN_WITHOUT_ASKING: usize = 10;
 const SAVE_HEIGHT_AFTER: Duration = Duration::from_millis(500);
+
+type SavePane = Box<dyn Fn(&Rc<Pane>)>;
 
 pub struct Workspace {
     /// The sessions and the command bar.
@@ -47,6 +49,7 @@ pub struct Workspace {
     library: Rc<Library>,
     /// Gives the keyboard back to the tree.
     focus_tree: RefCell<Option<Box<dyn Fn()>>>,
+    save_pane: RefCell<Option<SavePane>>,
     tabs: RefCell<Vec<Rc<Tab>>>,
     next_pane: Cell<PaneId>,
     /// The tab whose context menu was opened last.
@@ -220,7 +223,7 @@ impl Workspace {
         tabs.append(&view);
         let hint = adw::StatusPage::builder()
             .title("No session")
-            .description("Open a connection from the list on the left, or start Ropewalk with an address: ropewalk user@host")
+            .description("Open a connection from the list on the left, or connect to an address with Ctrl+Shift+N")
             .build();
         let root = gtk::Stack::builder().vexpand(true).build();
         root.add_named(&hint, Some("hint"));
@@ -261,6 +264,7 @@ impl Workspace {
                 sessions: sessions.clone(),
                 library: library.clone(),
                 focus_tree: RefCell::default(),
+                save_pane: RefCell::default(),
                 tabs: RefCell::default(),
                 next_pane: Cell::default(),
                 menu_page: RefCell::default(),
@@ -424,6 +428,11 @@ impl Workspace {
         {
             pane.focus();
         }
+    }
+
+    /// The tree saves the address of a pane as a connection.
+    pub fn on_save_pane(&self, save: impl Fn(&Rc<Pane>) + 'static) {
+        self.save_pane.replace(Some(Box::new(save)));
     }
 
     pub fn on_focus_tree(&self, focus: impl Fn() + 'static) {
@@ -703,6 +712,21 @@ impl Workspace {
         self.refresh();
     }
 
+    pub fn quick_connect(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let dialog = quick_connect::new(&self.safe, move |source| {
+            let Some(workspace) = weak.upgrade() else {
+                return;
+            };
+            if let Some(pane) = workspace.new_pane(source) {
+                let id = pane.id;
+                workspace.add_tab(pane);
+                workspace.select(id);
+            }
+        });
+        self.dialogs.show(dialog);
+    }
+
     /// Opens saved connections: in tabs, or beside a pane. Asks first if they
     /// are many.
     pub fn open_saved(self: &Rc<Self>, ids: Vec<Id>, beside: Option<(PaneId, Side)>) {
@@ -779,7 +803,7 @@ impl Workspace {
         let Some(pane) = tab.and_then(|tab| tab.active_pane()) else {
             return;
         };
-        let Some(new) = self.new_pane(pane.source.clone()) else {
+        let Some(new) = self.new_pane(pane.source()) else {
             self.status.show(DELETED);
             return;
         };
@@ -795,7 +819,7 @@ impl Workspace {
     }
 
     fn split(self: &Rc<Self>, pane: &Pane, side: Side) {
-        let Some(new) = self.new_pane(pane.source.clone()) else {
+        let Some(new) = self.new_pane(pane.source()) else {
             self.status.show(DELETED);
             return;
         };
@@ -949,6 +973,13 @@ impl Workspace {
             }
             Request::Split(side) => self.split(pane, side),
             Request::Close => self.close_pane(pane),
+            Request::Save => {
+                if let Some(save) = &*self.save_pane.borrow()
+                    && !self.dialogs.is_busy()
+                {
+                    save(pane);
+                }
+            }
             Request::GoTo(side) => {
                 let next = self
                     .tab_with(pane.id)

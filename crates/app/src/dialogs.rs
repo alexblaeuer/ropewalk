@@ -197,7 +197,26 @@ pub fn rename_tab(current: &str, renamed: impl FnOnce(&str) + 'static) -> adw::A
 
 /// Builds the dialog for a prompt. It answers by itself when closed.
 pub fn for_prompt(prompt: Prompt) -> adw::AlertDialog {
+    let hop = match &prompt {
+        Prompt::HostKey(details, _) => details.hop.clone(),
+        Prompt::Secret { hop, .. } | Prompt::Login { hop, .. } | Prompt::Questions { hop, .. } => {
+            hop.clone()
+        }
+        Prompt::Credential { .. } => None,
+    };
+    let dialog = question(prompt);
+    // First of all, who is asking.
+    if let Some(hop) = hop {
+        dialog.set_body(&format!("{hop}\n\n{}", dialog.body()));
+    }
+    dialog
+}
+
+fn question(prompt: Prompt) -> adw::AlertDialog {
     match prompt {
+        // Answered by the vault, which has its own dialog. Not answering ends
+        // the session.
+        Prompt::Credential { .. } => problem("Login", "The saved login cannot be used."),
         Prompt::HostKey(details, reply) => {
             let dialog = host_key(&details);
             answer(&dialog, move |response| match response {
@@ -207,7 +226,9 @@ pub fn for_prompt(prompt: Prompt) -> adw::AlertDialog {
             });
             dialog
         }
-        Prompt::Secret { kind, note, reply } => {
+        Prompt::Secret {
+            kind, note, reply, ..
+        } => {
             let (heading, body, label, button) = match kind {
                 SecretKind::Password { target } => (
                     "Password",
@@ -236,6 +257,7 @@ pub fn for_prompt(prompt: Prompt) -> adw::AlertDialog {
             address,
             note,
             reply,
+            ..
         } => {
             let body = format!("Log in to {address}");
             let form = Form::new("Login", &body, note.as_deref(), "Log in");
@@ -256,6 +278,7 @@ pub fn for_prompt(prompt: Prompt) -> adw::AlertDialog {
             questions,
             note,
             reply,
+            ..
         } => {
             let mut body = format!("{target} asks:");
             for text in [&title, &instructions] {

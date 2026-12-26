@@ -58,12 +58,39 @@ pub enum SessionError {
     #[error("The server did not accept the key, and offers no login with a password.")]
     KeyRefused,
     #[error(
-        "The server only accepts a key. Use a credential with a key file, or start Ropewalk with -i \
-         and the path of the file."
+        "The server only accepts a key. Use the SSH agent or a credential with a key file, or start \
+         Ropewalk with -i and the path of the file."
     )]
     KeyNeeded,
     #[error("The server offers no login method that Ropewalk supports.")]
     NoLoginMethod,
+
+    #[error(
+        "No SSH agent was found: SSH_AUTH_SOCK is not set. Start an agent, or choose another login."
+    )]
+    NoAgent,
+    #[error("The SSH agent cannot be reached: {reason}.")]
+    AgentUnreachable { reason: String },
+    #[error("The SSH agent did not give a usable answer.")]
+    AgentFailed,
+    #[error("The SSH agent did not sign with any of its keys.")]
+    AgentRefused,
+    #[error("The SSH agent has no keys. Add one with ssh-add, or choose another login.")]
+    AgentEmpty,
+    #[error("The SSH agent does not have the chosen key {fingerprint}. Add it with ssh-add.")]
+    AgentKeyMissing { fingerprint: String },
+    #[error("The vault is locked, so the saved login cannot be used.")]
+    VaultLocked,
+
+    /// Something went wrong at a certain host on the way.
+    #[error("{place}: {reason}")]
+    At { place: String, reason: Box<Self> },
+    #[error("The jump host “{jump}” could not connect to {address}: {reason}.")]
+    NotForwarded {
+        jump: String,
+        address: String,
+        reason: &'static str,
+    },
 
     #[error("The server did not provide a terminal.")]
     NoTerminal,
@@ -80,6 +107,17 @@ pub enum SessionError {
 }
 
 impl SessionError {
+    /// Says where it happened, unless that is known already.
+    pub(super) fn at(self, place: &str) -> Self {
+        match self {
+            Self::Cancelled | Self::At { .. } => self,
+            reason => Self::At {
+                place: place.to_owned(),
+                reason: Box::new(reason),
+            },
+        }
+    }
+
     pub(super) fn unreachable(target: &Target, error: &io::Error) -> Self {
         let address = target.address();
         let reason = match error.kind() {

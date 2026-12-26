@@ -9,7 +9,7 @@ use thiserror::Error;
 pub const DEFAULT_PORT: u16 = 22;
 
 /// Where to connect to, and as whom.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Target {
     /// `None` if it still has to be asked for.
     pub user: Option<String>,
@@ -32,6 +32,8 @@ pub enum AddressError {
     BadPort,
     #[error("Put an IPv6 address in brackets, for example user@[2001:db8::1]:22.")]
     UnbracketedIpv6,
+    #[error("A key fingerprint has the form SHA256:… as ssh-add -l shows it.")]
+    BadFingerprint,
 }
 
 pub fn check_user(user: &str) -> Result<(), AddressError> {
@@ -66,9 +68,25 @@ impl FromStr for Target {
     type Err = AddressError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let target = Self::with_optional_user(text)?;
+        match target.user {
+            Some(_) => Ok(target),
+            None => Err(AddressError::MissingUser),
+        }
+    }
+}
+
+impl Target {
+    /// Like parsing, but the user name may be missing.
+    pub fn with_optional_user(text: &str) -> Result<Self, AddressError> {
         // The last @ separates: some systems use names like user@domain.
-        let (user, rest) = text.rsplit_once('@').ok_or(AddressError::MissingUser)?;
-        check_user(user)?;
+        let (user, rest) = match text.rsplit_once('@') {
+            Some((user, rest)) => {
+                check_user(user)?;
+                (Some(user), rest)
+            }
+            None => (None, text),
+        };
 
         let (host, port) = if let Some(rest) = rest.strip_prefix('[') {
             let (host, after) = rest.split_once(']').ok_or(AddressError::BadHost)?;
@@ -103,14 +121,12 @@ impl FromStr for Target {
         };
 
         Ok(Self {
-            user: Some(user.to_owned()),
+            user: user.map(str::to_owned),
             host: host.to_owned(),
             port,
         })
     }
-}
 
-impl Target {
     /// `host`, or `host:port` if the port is not the usual one.
     pub fn address(&self) -> String {
         match (self.port, self.host.contains(':')) {
@@ -171,6 +187,16 @@ mod tests {
         ] {
             assert_eq!(parse(text), Err(error), "{text}");
         }
+    }
+
+    #[test]
+    fn the_user_can_be_optional() {
+        let parse = |text| Target::with_optional_user(text).map(|t| t.to_string());
+        assert_eq!(parse("web-01:2222").as_deref(), Ok("web-01:2222"));
+        assert_eq!(parse("[::1]:2222").as_deref(), Ok("[::1]:2222"));
+        assert_eq!(parse("a@web-01").as_deref(), Ok("a@web-01"));
+        assert_eq!(parse("@web-01"), Err(AddressError::MissingUser));
+        assert_eq!(parse(""), Err(AddressError::MissingHost));
     }
 
     #[test]

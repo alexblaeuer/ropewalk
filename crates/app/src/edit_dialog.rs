@@ -1,23 +1,27 @@
 //! The dialog for a new or existing folder or connection.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use adw::prelude::*;
 use gtk::glib;
-use ropewalk_core::settings::{Logging, Login, Settings};
+use ropewalk_core::settings::{Jump, Logging, Login, Settings};
 use ropewalk_core::tree::{Id, Item, Kind, Tree, TreeError};
-use ropewalk_core::vault::Status;
 use ropewalk_core::{AddressError, address};
 
 use crate::dialogs::{CANCEL, CONTINUE, answer};
+use crate::pickers::{AgentPicker, CredentialPicker};
 use crate::safe::Safe;
-use crate::{credentials, words};
+use crate::words;
 
 /// Places in the list of logins.
 const ASK: u32 = 1;
-const CREDENTIAL: u32 = 2;
+const AGENT: u32 = 2;
+const CREDENTIAL: u32 = 3;
+
+/// Places in the list for the commands.
+const NO_COMMANDS: u32 = 1;
+const COMMANDS: u32 = 2;
 
 const LOGGING: [(Logging, &str); 3] = [
     (Logging::Off, "Off"),
@@ -27,6 +31,8 @@ const LOGGING: [(Logging, &str); 3] = [
 
 struct Fields {
     dialog: adw::AlertDialog,
+    /// The item to edit, or `None` for a new one.
+    id: Option<Id>,
     tree: Arc<Tree>,
     safe: Rc<Safe>,
     grid: gtk::Grid,
@@ -38,26 +44,28 @@ struct Fields {
     folder: gtk::DropDown,
     login: gtk::DropDown,
     user: gtk::Entry,
-    /// List, or the state of the vault, and a button.
-    credential_row: gtk::Box,
-    credential: gtk::DropDown,
-    /// What the list contains.
-    credentials: RefCell<Vec<Id>>,
-    chosen: Cell<Option<Id>>,
-    no_credential: gtk::Label,
-    /// "New…" or "Unlock…"
-    credential_button: gtk::Button,
+    credential: Rc<CredentialPicker>,
+    agent_key: Rc<AgentPicker>,
+    /// What the list of jump hosts contains, without its first entry.
+    jumps: Vec<Jump>,
+    jump: gtk::DropDown,
+    commands: gtk::DropDown,
+    lines: gtk::TextView,
+    lines_box: gtk::ScrolledWindow,
+    lines_note: gtk::Label,
     logging: gtk::DropDown,
     log_note: gtk::Label,
     error: gtk::Label,
 }
 
-/// `id` is the item to edit, or `None` for a new one. `done` gets the result.
+/// `id` is the item to edit, or `None` for a new one. `remark` is shown at the
+/// top. `done` gets the result.
 pub fn new(
     tree: &Arc<Tree>,
     safe: &Rc<Safe>,
     id: Option<Id>,
     item: Item,
+    remark: Option<&str>,
     done: impl FnOnce(Item) + 'static,
 ) -> adw::AlertDialog {
     let heading = match (id, item.is_folder()) {
@@ -66,15 +74,33 @@ pub fn new(
         (Some(_), true) => "Edit folder",
         (Some(_), false) => "Edit connection",
     };
-    let dialog = adw::AlertDialog::new(Some(heading), None);
+    let dialog = adw::AlertDialog::new(Some(heading), remark);
     dialog.add_responses(&[(CANCEL, "Cancel"), (CONTINUE, "Save")]);
     dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some(CONTINUE));
     dialog.set_close_response(CANCEL);
 
     let (folders, names) = folders(tree, id);
-    let fields = Rc::new(Fields {
+    let (jumps, jump_names) = jumps(tree, id, item.settings.jump);
+    let mut jump_texts = vec![""];
+    jump_texts.extend(jump_names.iter().map(String::as_str));
+    let (credential, agent_key) = match &item.settings.login {
+        Some(Login::Credential { id }) => (Some(*id), None),
+        Some(Login::Agent { key, .. }) => (None, key.clone()),
+        _ => (None, None),
+    };
+    let lines = text_view(
+        &item
+            .settings
+            .commands
+            .clone()
+            .unwrap_or_default()
+            .join("\n"),
+    );
+    lines.set_monospace(true);
+    let fields = Rc::new_cyclic(|weak: &Weak<Fields>| Fields {
         dialog: dialog.clone(),
+        id,
         tree: tree.clone(),
         safe: safe.clone(),
         grid: gtk::Grid::builder()
@@ -86,35 +112,34 @@ pub fn new(
         connection: match &item.kind {
             Kind::Folder => None,
             Kind::Connection { host, port, notes } => {
-                let view = gtk::TextView::builder()
-                    .wrap_mode(gtk::WrapMode::WordChar)
-                    .accepts_tab(false)
-                    .top_margin(6)
-                    .bottom_margin(6)
-                    .left_margin(8)
-                    .right_margin(8)
-                    .build();
-                view.buffer().set_text(notes);
-                Some((entry(host), entry(&port.to_string()), view))
+                Some((entry(host), entry(&port.to_string()), text_view(notes)))
             }
         },
         folder: drop_down(&names.iter().map(String::as_str).collect::<Vec<_>>()),
         folders,
-        login: drop_down(&["", "Ask at each connect", "Saved credential"]),
+        login: drop_down(&["", "Ask at each connect", "SSH agent", "Saved credential"]),
         user: entry(""),
-        credential_row: gtk::Box::builder().spacing(6).build(),
-        credential: drop_down(&[]),
-        credentials: RefCell::default(),
-        chosen: Cell::default(),
-        no_credential: note(""),
-        credential_button: gtk::Button::new(),
+        credential: CredentialPicker::new(safe, credential, {
+            let weak = weak.clone();
+            move || {
+                if let Some(fields) = weak.upgrade() {
+                    fields.refresh();
+                }
+            }
+        }),
+        agent_key: AgentPicker::new(agent_key),
+        jumps,
+        jump: drop_down(&jump_texts),
+        commands: drop_down(&["", "None", "These lines"]),
+        lines_box: scrolled(&lines),
+        lines,
+        lines_note: note(words::COMMANDS_ARE_READABLE),
         logging: drop_down(&["", LOGGING[0].1, LOGGING[1].1, LOGGING[2].1]),
         log_note: note(words::LOGS_ARE_PRIVATE),
         error: note(""),
     });
     fields.fill(&item);
     fields.arrange();
-    fields.show_credentials();
     fields.follow_changes();
     fields.refresh();
     dialog.set_extra_child(Some(&fields.grid));
@@ -131,6 +156,59 @@ pub fn new(
         }
     });
     dialog
+}
+
+/// All connections that can be a jump host, with "none" as the first one.
+fn jumps(tree: &Tree, id: Option<Id>, current: Option<Jump>) -> (Vec<Jump>, Vec<String>) {
+    let (mut jumps, mut names) = (vec![Jump::None], vec!["None".to_owned()]);
+    for (other, _) in tree.walk(None) {
+        let Some(item) = tree.get(other).filter(|item| !item.is_folder()) else {
+            continue;
+        };
+        if Some(other) == id {
+            continue;
+        }
+        let mut path = tree.path(other);
+        path.push(&item.name);
+        jumps.push(Jump::Via(other));
+        names.push(path.join(" / "));
+    }
+    // One that is gone stays visible until another one is chosen.
+    if let Some(current) = current
+        && !jumps.contains(&current)
+    {
+        jumps.push(current);
+        names.push(words::jump(tree, current));
+    }
+    (jumps, names)
+}
+
+fn text_view(text: &str) -> gtk::TextView {
+    let view = gtk::TextView::builder()
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .accepts_tab(false)
+        .top_margin(6)
+        .bottom_margin(6)
+        .left_margin(8)
+        .right_margin(8)
+        .build();
+    view.buffer().set_text(text);
+    view
+}
+
+fn scrolled(view: &gtk::TextView) -> gtk::ScrolledWindow {
+    gtk::ScrolledWindow::builder()
+        .child(view)
+        .min_content_height(64)
+        .max_content_height(64)
+        .has_frame(true)
+        .build()
+}
+
+fn text_of(view: &gtk::TextView) -> String {
+    let buffer = view.buffer();
+    let (start, end) = buffer.bounds();
+    buffer.text(&start, &end, false).into()
 }
 
 /// All folders that an item can be in. A folder cannot be inside itself.
@@ -210,11 +288,20 @@ impl Fields {
                 self.login.set_selected(ASK);
                 self.user.set_text(user.as_deref().unwrap_or_default());
             }
-            Some(Login::Credential { id }) => {
-                self.login.set_selected(CREDENTIAL);
-                self.chosen.set(Some(*id));
+            Some(Login::Agent { user, .. }) => {
+                self.login.set_selected(AGENT);
+                self.user.set_text(user);
             }
+            Some(Login::Credential { .. }) => self.login.set_selected(CREDENTIAL),
         }
+        let jump = item.settings.jump;
+        let jump = self.jumps.iter().position(|other| Some(*other) == jump);
+        self.jump.set_selected(jump.map_or(0, |at| at as u32 + 1));
+        self.commands.set_selected(match &item.settings.commands {
+            None => 0,
+            Some(lines) if lines.is_empty() => NO_COMMANDS,
+            Some(_) => COMMANDS,
+        });
         let logging = LOGGING
             .iter()
             .position(|(value, _)| Some(*value) == item.settings.logging);
@@ -223,8 +310,6 @@ impl Fields {
     }
 
     fn arrange(&self) {
-        self.user
-            .set_placeholder_text(Some("Leave empty to be asked for it"));
         self.error.set_css_classes(&["error"]);
         let mut rows: Vec<(&str, gtk::Widget)> = Vec::new();
         if let Some((host, port, _)) = &self.connection {
@@ -237,22 +322,18 @@ impl Fields {
         rows.push(("Folder", self.folder.clone().upcast()));
         rows.push(("Login", self.login.clone().upcast()));
         rows.push(("User name", self.user.clone().upcast()));
-        self.credential.set_hexpand(true);
-        self.no_credential.set_hexpand(true);
-        self.credential_row.append(&self.credential);
-        self.credential_row.append(&self.no_credential);
-        self.credential_row.append(&self.credential_button);
-        rows.push(("Credential", self.credential_row.clone().upcast()));
+        rows.push(("Key", self.agent_key.root.clone().upcast()));
+        rows.push(("Credential", self.credential.root.clone().upcast()));
+        rows.push(("Jump host", self.jump.clone().upcast()));
         rows.push(("Logging", self.logging.clone().upcast()));
         rows.push(("", self.log_note.clone().upcast()));
+        rows.push(("After login", self.commands.clone().upcast()));
+        rows.push(("", self.lines_box.clone().upcast()));
+        rows.push(("", self.lines_note.clone().upcast()));
+        self.lines
+            .update_property(&[gtk::accessible::Property::Label("Commands after login")]);
         if let Some((_, _, notes)) = &self.connection {
-            let scrolled = gtk::ScrolledWindow::builder()
-                .child(notes)
-                .min_content_height(64)
-                .max_content_height(64)
-                .has_frame(true)
-                .build();
-            rows.push(("Notes", scrolled.upcast()));
+            rows.push(("Notes", scrolled(notes).upcast()));
             notes.update_property(&[gtk::accessible::Property::Label("Notes")]);
         }
         let hint = note(
@@ -279,31 +360,18 @@ impl Fields {
             });
         }
         let weak = Rc::downgrade(self);
-        self.credential.connect_selected_notify(move |list| {
-            let Some(fields) = weak.upgrade() else { return };
-            // Not possible while the list is being filled.
-            if let Ok(ids) = fields.credentials.try_borrow()
-                && let Some(id) = ids.get(list.selected() as usize)
-            {
-                fields.chosen.set(Some(*id));
-            }
-        });
-        let weak = Rc::downgrade(self);
-        self.credential_button.connect_clicked(move |_| {
+        self.lines.buffer().connect_changed(move |_| {
             if let Some(fields) = weak.upgrade() {
-                fields.new_credential_or_unlock();
-            }
-        });
-        let weak = Rc::downgrade(self);
-        self.safe.on_change(move || {
-            let fields = weak.upgrade();
-            if let Some(fields) = &fields {
-                fields.show_credentials();
                 fields.refresh();
             }
-            fields.is_some()
         });
-        for list in [&self.folder, &self.login, &self.logging] {
+        for list in [
+            &self.folder,
+            &self.login,
+            &self.jump,
+            &self.logging,
+            &self.commands,
+        ] {
             let weak = Rc::downgrade(self);
             list.connect_selected_notify(move |_| {
                 // Later, because this may change the list that is reporting.
@@ -317,66 +385,6 @@ impl Fields {
         }
     }
 
-    /// Fills the list of credentials, or says why there is none.
-    fn show_credentials(&self) {
-        let list = self.safe.vault.list();
-        let chosen = self.chosen.get();
-        let mut texts = Vec::new();
-        {
-            let mut ids = self.credentials.borrow_mut();
-            ids.clear();
-            for (id, credential) in list.iter().flatten() {
-                ids.push(*id);
-                texts.push(format!("{} ({})", credential.name, credential.user));
-            }
-            if let Some(chosen) = chosen
-                && list.is_some()
-                && !ids.contains(&chosen)
-            {
-                ids.insert(0, chosen);
-                texts.insert(0, words::NO_CREDENTIAL.into());
-            }
-            let texts: Vec<_> = texts.iter().map(String::as_str).collect();
-            self.credential
-                .set_model(Some(&gtk::StringList::new(&texts)));
-            self.credential.set_enable_search(texts.len() > 8);
-            let at = ids.iter().position(|id| Some(*id) == chosen).unwrap_or(0);
-            self.credential.set_selected(at as u32);
-            // The first one is selected if none was chosen yet.
-            self.chosen.set(ids.get(at).copied().or(chosen));
-        }
-        self.credential.set_visible(!texts.is_empty());
-        self.no_credential.set_visible(texts.is_empty());
-        let status = self.safe.vault.status();
-        self.no_credential.set_label(match (status, chosen) {
-            (Status::Locked, Some(_)) => words::LOCKED_CREDENTIAL,
-            (Status::Locked, None) => "The vault is locked.",
-            _ => "No credentials yet.",
-        });
-        self.credential_button
-            .set_label(if status == Status::Locked {
-                "Unlock…"
-            } else {
-                "New…"
-            });
-    }
-
-    fn new_credential_or_unlock(self: &Rc<Self>) {
-        let (weak, safe) = (Rc::downgrade(self), self.safe.clone());
-        glib::spawn_future_local(async move {
-            if safe.vault.status() == Status::Locked {
-                safe.open(true).await;
-                return;
-            }
-            let created = credentials::edit(&safe, None).await;
-            if let (Some(id), Some(fields)) = (created, weak.upgrade()) {
-                fields.chosen.set(Some(id));
-                fields.show_credentials();
-                fields.refresh();
-            }
-        });
-    }
-
     fn login(&self) -> Option<Login> {
         match self.login.selected() {
             ASK => {
@@ -385,7 +393,11 @@ impl Fields {
                     user: (!user.is_empty()).then_some(user),
                 })
             }
-            CREDENTIAL => self.chosen.get().map(|id| Login::Credential { id }),
+            AGENT => Some(Login::Agent {
+                user: self.user.text().trim().to_owned(),
+                key: self.agent_key.chosen(),
+            }),
+            CREDENTIAL => self.credential.chosen().map(|id| Login::Credential { id }),
             _ => None,
         }
     }
@@ -395,9 +407,23 @@ impl Fields {
         self.folders.get(at).copied().flatten()
     }
 
+    fn commands(&self) -> Option<Vec<String>> {
+        match self.commands.selected() {
+            NO_COMMANDS => Some(Vec::new()),
+            COMMANDS => {
+                let text = text_of(&self.lines);
+                Some(text.trim_end().lines().map(str::to_owned).collect())
+            }
+            _ => None,
+        }
+    }
+
     fn settings(&self) -> Settings {
+        let jump = (self.jump.selected() as usize).checked_sub(1);
         let logging = (self.logging.selected() as usize).checked_sub(1);
         Settings {
+            commands: self.commands(),
+            jump: jump.and_then(|at| self.jumps.get(at)).copied(),
             login: self.login(),
             logging: logging
                 .and_then(|at| LOGGING.get(at))
@@ -418,16 +444,14 @@ impl Fields {
                     host.clone_into(&mut name);
                 }
                 let port = port.text().trim().parse().ok().filter(|port| *port != 0);
-                let buffer = notes.buffer();
-                let (start, end) = buffer.bounds();
                 Kind::Connection {
                     host: host.to_owned(),
                     port: port.ok_or(AddressError::BadPort)?,
-                    notes: buffer.text(&start, &end, false).into(),
+                    notes: text_of(notes),
                 }
             }
         };
-        if self.login.selected() == CREDENTIAL && self.chosen.get().is_none() {
+        if self.login.selected() == CREDENTIAL && self.credential.chosen().is_none() {
             return Err(TreeError::NoCredential);
         }
         let item = Item {
@@ -437,6 +461,20 @@ impl Fields {
             kind,
         };
         item.check()?;
+        // Not the same as "none", so it is not taken for that.
+        if self.commands.selected() == COMMANDS
+            && item.settings.commands.as_ref().is_some_and(Vec::is_empty)
+        {
+            return Err(TreeError::BadCommands);
+        }
+        let mut after = Tree::clone(&self.tree);
+        match self.id {
+            Some(id) => after.edit(id, item.clone())?,
+            None => {
+                after.add(item.clone())?;
+            }
+        }
+        after.check_jumps(&self.tree)?;
         Ok(item)
     }
 
@@ -458,9 +496,36 @@ impl Fields {
             &self.logging,
             &format!("{from} ({})", words::logging(logging)),
         );
-        self.user.set_visible(self.login.selected() == ASK);
-        self.credential_row
-            .set_visible(self.login.selected() == CREDENTIAL);
+        let jump = self.tree.inherited(parent, |s| &s.jump).value;
+        // A jump host in the folder that it is set for connects directly.
+        let jump = if jump.host().is_some() && jump.host() == self.id {
+            Jump::None
+        } else {
+            jump
+        };
+        rename_first(
+            &self.jump,
+            &format!("{from} ({})", words::jump(&self.tree, jump)),
+        );
+        let commands = self.tree.inherited(parent, |s| &s.commands).value;
+        rename_first(
+            &self.commands,
+            &format!("{from} ({})", words::commands(&commands)),
+        );
+        let method = self.login.selected();
+        self.user.set_visible(matches!(method, ASK | AGENT));
+        self.user.set_placeholder_text(match method {
+            ASK => Some("Leave empty to be asked for it"),
+            _ => None,
+        });
+        self.agent_key.root.set_visible(method == AGENT);
+        if method == AGENT {
+            self.agent_key.load(&self.safe);
+        }
+        self.credential.root.set_visible(method == CREDENTIAL);
+        let own_lines = self.commands.selected() == COMMANDS;
+        self.lines_box.set_visible(own_lines);
+        self.lines_note.set_visible(own_lines);
         let applies = self.settings().logging.unwrap_or(logging);
         self.log_note.set_visible(applies != Logging::Off);
 

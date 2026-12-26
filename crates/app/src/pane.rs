@@ -11,13 +11,16 @@ use gtk::{gdk, glib};
 use ropewalk_core::Target;
 use ropewalk_core::known_hosts::KnownHosts;
 use ropewalk_core::layout::{Axis, PaneId, Side};
-use ropewalk_core::session::{End, Event, Options, Session, Sessions, TerminalSize};
+use ropewalk_core::session::{
+    AgentLogin, End, Event, Options, Prompt, Session, Sessions, TerminalSize,
+};
+use ropewalk_core::settings::Login;
 use ropewalk_core::tree::Id;
 use ropewalk_core::vault::{Credential, Status};
 use vte4::prelude::*;
 
 use crate::find::Find;
-use crate::library::Library;
+use crate::library::{Library, Route, agent_socket};
 use crate::safe::{Found, Safe};
 use crate::term_view::TermView;
 use crate::tree_view::DraggedItems;
@@ -68,6 +71,8 @@ pub enum Request {
     Activate,
     Split(Side),
     Close,
+    /// Save the address as a connection.
+    Save,
     /// Go to the pane on this side.
     GoTo(Side),
     /// Another pane was dropped on this one.
@@ -79,9 +84,10 @@ pub enum Request {
 /// What a pane connects to.
 #[derive(Debug, Clone)]
 pub enum Source {
-    /// Given on the command line.
+    /// Given on the command line or in the quick connect dialog.
     Address {
         target: Target,
+        login: Login,
         key_file: Option<PathBuf>,
     },
     /// A connection in the tree, with its settings at the time of connecting.
@@ -93,6 +99,18 @@ pub enum Source {
 #[derive(Debug, Clone, Copy, glib::Boxed)]
 #[boxed_type(name = "RopewalkDraggedPane")]
 pub struct DraggedPane(pub PaneId);
+
+fn header_button(icon: &impl IsA<gtk::Widget>, name: &str) -> gtk::Button {
+    let button = gtk::Button::builder()
+        .child(icon)
+        .tooltip_text(name)
+        .focus_on_click(false)
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    button.update_property(&[gtk::accessible::Property::Label(name)]);
+    button
+}
 
 type MakeRequest = fn() -> Request;
 type Callback = Box<dyn Fn(&Rc<Pane>, Request)>;
@@ -110,10 +128,11 @@ pub struct Pane {
     /// Shown while the command bar sends to this pane.
     receives_dot: gtk::Box,
     find: Rc<Find>,
-    pub source: Source,
-    /// Name and address as used last. For a saved connection that has been
-    /// deleted, they stay.
-    current: RefCell<(String, Target)>,
+    source: RefCell<Source>,
+    /// Offered as long as the session belongs to no saved connection.
+    save_button: gtk::Button,
+    /// As used last. For a saved connection that has been deleted, it stays.
+    route: RefCell<Route>,
     library: Rc<Library>,
     safe: Rc<Safe>,
     sessions: Sessions,
@@ -144,10 +163,21 @@ impl Pane {
         source: Source,
         callback: impl Fn(&Rc<Self>, Request) + 'static,
     ) -> Option<Rc<Self>> {
-        let current = match &source {
-            Source::Address { target, .. } => (target.to_string(), target.clone()),
-            Source::Saved(id) => library.resolve(*id)?,
+        let route = match &source {
+            Source::Address { target, login, .. } => Route {
+                name: target.to_string(),
+                target: target.clone(),
+                login: login.clone(),
+                jumps: Ok(Vec::new()),
+                commands: Vec::new(),
+            },
+            Source::Saved(id) => library.route(*id)?,
         };
+        let save_button = header_button(
+            &gtk::Image::from_icon_name("document-save-symbolic"),
+            "Save as connection",
+        );
+        save_button.set_visible(matches!(source, Source::Address { .. }));
         let name_label = gtk::Label::builder()
             .ellipsize(gtk::pango::EllipsizeMode::Middle)
             .css_classes(["name"])
@@ -215,8 +245,9 @@ impl Pane {
             name_label,
             receives_dot,
             find,
-            source,
-            current: RefCell::new(current),
+            source: RefCell::new(source),
+            save_button,
+            route: RefCell::new(route),
             library: library.clone(),
             safe: safe.clone(),
             sessions: sessions.clone(),
@@ -244,21 +275,38 @@ impl Pane {
     }
 
     pub fn name(&self) -> String {
-        self.current.borrow().0.clone()
+        self.route.borrow().name.clone()
     }
 
     fn show_name(&self) {
-        let (name, target) = &*self.current.borrow();
-        self.name_label.set_label(name);
-        self.name_label.set_tooltip_text(Some(&target.to_string()));
+        let route = self.route.borrow();
+        self.name_label.set_label(&route.name);
+        self.name_label
+            .set_tooltip_text(Some(&route.target.to_string()));
     }
 
     /// The connection in the tree, if this session belongs to one.
     pub fn saved(&self) -> Option<Id> {
-        match self.source {
+        match *self.source.borrow() {
             Source::Saved(id) => Some(id),
             Source::Address { .. } => None,
         }
+    }
+
+    pub fn source(&self) -> Source {
+        self.source.borrow().clone()
+    }
+
+    /// From now on, the session belongs to this connection. Its settings apply
+    /// at the next connect.
+    pub fn set_saved(self: &Rc<Self>, id: Id) {
+        self.source.replace(Source::Saved(id));
+        self.save_button.set_visible(false);
+        if let Some(route) = self.library.route(id) {
+            self.route.borrow_mut().name = route.name;
+        }
+        self.show_name();
+        self.request(Request::StateChanged);
     }
 
     pub fn focus(&self) {
@@ -319,6 +367,13 @@ impl Pane {
     }
 
     fn add_buttons(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.save_button.connect_clicked(move |_| {
+            if let Some(pane) = weak.upgrade() {
+                pane.request(Request::Save);
+            }
+        });
+        self.header.append(&self.save_button);
         let close = gtk::Image::from_icon_name("window-close-symbolic");
         let buttons: [(gtk::Widget, &str, MakeRequest); 3] = [
             (icons::split(Axis::Row).upcast(), "Split right", || {
@@ -330,14 +385,7 @@ impl Pane {
             (close.upcast(), "Close pane", || Request::Close),
         ];
         for (icon, name, request) in buttons {
-            let button = gtk::Button::builder()
-                .child(&icon)
-                .tooltip_text(name)
-                .focus_on_click(false)
-                .valign(gtk::Align::Center)
-                .css_classes(["flat"])
-                .build();
-            button.update_property(&[gtk::accessible::Property::Label(name)]);
+            let button = header_button(&icon, name);
             let weak = Rc::downgrade(self);
             button.connect_clicked(move |_| {
                 if let Some(pane) = weak.upgrade() {
@@ -496,12 +544,17 @@ impl Pane {
     fn start(self: &Rc<Self>, size: TerminalSize) {
         // Set before anything else, so that Enter cannot start a second one.
         // The settings may have changed since the last time.
-        if let Some(current) = self.saved().and_then(|id| self.library.resolve(id)) {
-            self.current.replace(current);
+        if let Some(route) = self.saved().and_then(|id| self.library.route(id)) {
+            self.route.replace(route);
             self.show_name();
         }
-        let login = self.saved().and_then(|id| self.library.login(id));
-        let Some(credential) = login.and_then(|login| login.credential()) else {
+        let problem = self.route.borrow().jumps.as_ref().err().cloned();
+        if let Some(problem) = problem {
+            self.ended(&problem, true);
+            return;
+        }
+        let credential = self.route.borrow().login.credential();
+        let Some(credential) = credential else {
             self.connect(size, None);
             return;
         };
@@ -534,15 +587,20 @@ impl Pane {
     fn connect_with(self: &Rc<Self>, size: TerminalSize, credential: Option<Arc<Credential>>) {
         match credential {
             Some(credential) => {
-                self.current.borrow_mut().1.user = Some(credential.user.clone());
+                self.route.borrow_mut().target.user = Some(credential.user.clone());
                 self.show_name();
                 self.connect(size, Some(&credential));
             }
             None => {
                 self.connect(size, None);
                 self.show_message(
-                    "The credential for this connection no longer exists. Edit the connection to \
-                     choose another one.",
+                    match self.saved() {
+                        Some(_) => {
+                            "The credential for this connection no longer exists. Edit the \
+                             connection to choose another one."
+                        }
+                        None => "The chosen credential no longer exists.",
+                    },
                     false,
                 );
             }
@@ -559,9 +617,24 @@ impl Pane {
             );
             return;
         };
-        let target = self.current.borrow().1.clone();
+        let Route {
+            target,
+            login,
+            jumps,
+            commands,
+            ..
+        } = self.route.borrow().clone();
         let mut options = Options::new(target, KnownHosts::new(path), size);
-        if let Source::Address { key_file, .. } = &self.source {
+        // Checked before.
+        options.jumps = jumps.unwrap_or_default();
+        options.commands = commands;
+        if let Login::Agent { key, .. } = login {
+            options.agent = Some(AgentLogin {
+                socket: agent_socket(),
+                key,
+            });
+        }
+        if let Source::Address { key_file, .. } = &*self.source.borrow() {
             options.key_file.clone_from(key_file);
         }
         if let Some(credential) = credential {
@@ -584,6 +657,17 @@ impl Pane {
                 self.request(Request::Message(format!("{}: connected.", self.name())));
             }
             Event::Output(bytes) => self.view.vte().feed(&bytes),
+            Event::Prompt(Prompt::Credential { id, reply }) => {
+                let safe = self.safe.clone();
+                glib::spawn_future_local(async move {
+                    match safe.credential(id).await {
+                        Found::Credential(credential) => reply.send(Some(credential)),
+                        Found::Gone => reply.send(None),
+                        // Without an answer, the session ends.
+                        Found::Refused => {}
+                    }
+                });
+            }
             Event::Prompt(prompt) => self.show_dialog(dialogs::for_prompt(prompt)),
             Event::Notice(text) => self.show_message(&text, false),
             Event::LogStarted => self.set_logging(true),
