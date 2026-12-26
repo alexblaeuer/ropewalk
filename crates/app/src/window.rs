@@ -454,6 +454,7 @@ fn close_with_care(
 }
 
 /// Two crossing strands, one teal and one yellow.
+/// The app icon in `packaging/icons` has the same shape.
 pub fn logo(size: i32) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::builder()
         .content_width(size)

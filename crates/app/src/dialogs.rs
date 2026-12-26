@@ -21,8 +21,17 @@ pub struct Queue {
     waiting: RefCell<VecDeque<adw::AlertDialog>>,
     /// What had the keyboard before.
     focus: RefCell<Option<gtk::Widget>>,
+    /// What had the keyboard last, apart from dialogs and the menu bar. A
+    /// dialog that is opened from a menu gives it back to this.
+    before_menu: glib::WeakRef<gtk::Widget>,
     /// Called when no dialog is left, with what had the keyboard before.
     empty: Box<dyn Fn(Option<gtk::Widget>)>,
+}
+
+/// Also true for the menus that hang from it.
+fn is_in_menu_bar(widget: &gtk::Widget) -> bool {
+    let bar = gtk::PopoverMenuBar::static_type();
+    widget.is::<gtk::PopoverMenuBar>() || widget.ancestor(bar).is_some()
 }
 
 impl Queue {
@@ -30,13 +39,25 @@ impl Queue {
         window: &adw::ApplicationWindow,
         empty: impl Fn(Option<gtk::Widget>) + 'static,
     ) -> Rc<Self> {
-        Rc::new(Self {
+        let queue = Rc::new(Self {
             window: window.downgrade(),
             showing: RefCell::default(),
             waiting: RefCell::default(),
             focus: RefCell::default(),
+            before_menu: glib::WeakRef::new(),
             empty: Box::new(empty),
-        })
+        });
+        let weak = Rc::downgrade(&queue);
+        window.connect_focus_widget_notify(move |window| {
+            if let (Some(queue), Some(focus)) =
+                (weak.upgrade(), gtk::prelude::GtkWindowExt::focus(window))
+                && !queue.is_busy()
+                && !is_in_menu_bar(&focus)
+            {
+                queue.before_menu.set(Some(&focus));
+            }
+        });
+        queue
     }
 
     /// For dialogs of the system.
@@ -58,8 +79,11 @@ impl Queue {
         };
         self.showing.replace(Some(dialog.clone()));
         if self.focus.borrow().is_none() {
-            self.focus
-                .replace(gtk::prelude::GtkWindowExt::focus(&window));
+            let mut focus = gtk::prelude::GtkWindowExt::focus(&window);
+            if focus.as_ref().is_some_and(is_in_menu_bar) {
+                focus = self.before_menu.upgrade().or(focus);
+            }
+            self.focus.replace(focus);
         }
         let queue = Rc::downgrade(self);
         dialog.connect_closed(move |_| {
