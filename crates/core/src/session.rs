@@ -24,6 +24,7 @@ use tokio::time::{Instant, sleep, timeout};
 
 use crate::address::Target;
 use crate::known_hosts::KnownHosts;
+use crate::log::{self, Log};
 use crate::vault::{Credential, Secret};
 use client::Client;
 pub use error::SessionError;
@@ -58,6 +59,8 @@ pub struct Options {
     /// Password or passphrase from the vault, tried once before asking.
     pub saved: Option<Saved>,
     pub known_hosts: KnownHosts,
+    /// Where to write the output, if it is logged.
+    pub log: Option<log::Options>,
     pub size: TerminalSize,
     pub connect_timeout: Duration,
     pub keepalive_interval: Duration,
@@ -70,6 +73,7 @@ impl Options {
             key_file: None,
             saved: None,
             known_hosts,
+            log: None,
             size,
             connect_timeout: Duration::from_secs(15),
             keepalive_interval: Duration::from_secs(30),
@@ -119,6 +123,10 @@ pub enum Event {
     /// Bytes for the terminal.
     Output(Vec<u8>),
     Prompt(Prompt),
+    /// A log is being written from here on.
+    LogStarted,
+    /// The log could not be written, with the reason. The session goes on.
+    LogFailed(String),
     /// Something the user should know although the session goes on.
     Notice(String),
     /// Always the last event.
@@ -183,6 +191,7 @@ impl Session {
         let (resize, resize_receiver) = async_channel::bounded(1);
         let (alive, closed) = async_channel::bounded(1);
         let context = Context {
+            log: Arc::new(Log::new(options.log.take(), options.size.columns)),
             events,
             closed: Closed(closed),
             waiting: Arc::new(AtomicBool::new(false)),
@@ -196,6 +205,7 @@ impl Session {
                 Ok(end) => end,
                 Err(error) => End::Failed(error),
             };
+            context.log.finish().await;
             tracing::info!("session ended");
             context.emit(Event::Disconnected(end)).await;
         });
@@ -237,6 +247,7 @@ impl Closed {
 
 #[derive(Clone)]
 struct Context {
+    log: Arc<Log>,
     events: Sender<Event>,
     closed: Closed,
     /// A dialog is open, so the connect timeout is paused.
@@ -251,8 +262,14 @@ impl Context {
         }
     }
 
+    /// Everything that comes from the server goes through here.
     async fn output(&self, data: &[u8]) {
         for piece in data.chunks(OUTPUT_PIECE) {
+            // First into the log, so that nothing is shown and then missing.
+            tokio::select! {
+                () = self.log.write(piece) => {}
+                () = self.closed.wait() => {}
+            }
             self.emit(Event::Output(piece.to_vec())).await;
         }
     }
@@ -350,6 +367,16 @@ async fn work(
         });
     }
 
+    let events = context.events.clone();
+    match context
+        .log
+        .start(move |e| drop(events.send_blocking(Event::LogFailed(e))))
+        .await
+    {
+        Some(Ok(())) => context.emit(Event::LogStarted).await,
+        Some(Err(reason)) => context.emit(Event::LogFailed(reason)).await,
+        None => {}
+    }
     let shell = open_shell(handle, options, context, &resize);
     let (mut reader, writer) = context.limit(options.connect_timeout, shell).await?;
     // Drop what was typed so far. It may be a password that was meant for a
@@ -361,7 +388,7 @@ async fn work(
     let end = tokio::select! {
         end = read_output(&mut reader, context) => end,
         () = send_input(&writer, &input) => None,
-        () = send_sizes(&writer, &resize) => None,
+        () = send_sizes(&writer, &resize, &context.log) => None,
     };
     match end {
         Some(end) => Ok(end),
@@ -403,6 +430,7 @@ async fn open_shell(
     let mut channel = handle.channel_open_session().await?;
     // The window may have changed while the login was running.
     let size = resize.try_recv().unwrap_or(options.size);
+    context.log.set_width(size.columns);
     let modes = [(Pty::IUTF8, 1)];
     channel
         .request_pty(
@@ -476,8 +504,10 @@ async fn send_input(writer: &ChannelWriteHalf<russh::client::Msg>, input: &Recei
 async fn send_sizes(
     writer: &ChannelWriteHalf<russh::client::Msg>,
     resize: &Receiver<TerminalSize>,
+    log: &Log,
 ) {
     while let Ok(size) = resize.recv().await {
+        log.set_width(size.columns);
         if writer
             .window_change(size.columns, size.rows, 0, 0)
             .await

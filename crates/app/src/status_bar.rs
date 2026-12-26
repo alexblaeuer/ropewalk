@@ -1,4 +1,5 @@
-//! One line at the bottom: the last message and the number of connections.
+//! One line at the bottom: the last message, the number of sessions that are
+//! logging or connected, and the vault.
 
 use gtk::prelude::*;
 use ropewalk_core::vault::Status;
@@ -6,6 +7,7 @@ use ropewalk_core::vault::Status;
 pub struct StatusBar {
     pub root: gtk::Box,
     message: gtk::Label,
+    logging: gtk::Label,
     connected: gtk::Label,
     vault: gtk::Button,
 }
@@ -17,12 +19,14 @@ impl StatusBar {
             .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
+        let logging = gtk::Label::builder().visible(false).build();
         let connected = gtk::Label::new(None);
         let root = gtk::Box::builder()
             .spacing(16)
             .css_classes(["status-bar", "secondary"])
             .build();
         root.append(&message);
+        root.append(&logging);
         root.append(&connected);
         let vault = gtk::Button::builder()
             .action_name("win.switch-vault")
@@ -33,6 +37,7 @@ impl StatusBar {
         let bar = Self {
             root,
             message,
+            logging,
             connected,
             vault,
         };
@@ -54,6 +59,12 @@ impl StatusBar {
         };
         self.vault.set_label(text);
         self.vault.set_tooltip_text(Some(tooltip));
+    }
+
+    /// Hidden if there is none.
+    pub fn set_logging(&self, logging: usize) {
+        self.logging.set_label(&format!("{logging} logging"));
+        self.logging.set_visible(logging > 0);
     }
 
     pub fn set_connected(&self, connected: usize, all: usize) {

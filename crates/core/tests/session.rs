@@ -11,10 +11,12 @@ use std::time::Duration;
 use async_channel::Receiver;
 use ropewalk_core::Target;
 use ropewalk_core::known_hosts::KnownHosts;
+use ropewalk_core::log::{self, LocalTime};
 use ropewalk_core::session::{
     End, Event, HostKeyChoice, HostKeyProblem, Options, Prompt, Session, SessionError, Sessions,
     TerminalSize,
 };
+use ropewalk_core::settings::Logging;
 use russh::keys::ssh_key::LineEnding;
 use server::{Setup, TestServer, new_key};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -31,6 +33,9 @@ struct User {
     host_key_problems: Vec<HostKeyProblem>,
     notes: Vec<Option<String>>,
     notices: Vec<String>,
+    /// How often a log was started, and why one failed.
+    logs: usize,
+    log_problems: Vec<String>,
     output: Vec<u8>,
 }
 
@@ -82,6 +87,8 @@ impl User {
             host_key_problems: Vec::new(),
             notes: Vec::new(),
             notices: Vec::new(),
+            logs: 0,
+            log_problems: Vec::new(),
             output: Vec::new(),
         }
     }
@@ -106,6 +113,8 @@ impl User {
             Event::Disconnected(end) => return Some(Err(end)),
             Event::Output(bytes) => self.output.extend(bytes),
             Event::Notice(text) => self.notices.push(text),
+            Event::LogStarted => self.logs += 1,
+            Event::LogFailed(reason) => self.log_problems.push(reason),
             Event::Prompt(Prompt::HostKey(prompt, reply)) => {
                 assert!(prompt.fingerprint.starts_with("SHA256:"));
                 self.host_key_problems.push(prompt.problem);
@@ -711,4 +720,152 @@ async fn a_typed_password_answers_only_a_plain_password_question() {
     assert_eq!(start(("right", ""), &["tester", "right"]).await, 1);
     let secrets = ["tester", "right", "right", "123"];
     assert_eq!(start(("right", "123"), &secrets).await, 2);
+}
+
+// Logs
+
+fn now() -> LocalTime {
+    LocalTime {
+        year: 2026,
+        month: 3,
+        day: 9,
+        hour: 7,
+        minute: 5,
+        second: 1,
+    }
+}
+
+impl Fixture {
+    fn logged(&self, port: u16, logging: Logging) -> Options {
+        let mut options = self.options(port);
+        options.log = Some(log::Options {
+            logging,
+            root: self.path("logs"),
+            settings: Default::default(),
+            folders: vec!["A".into(), "B".into()],
+            name: "web".into(),
+            now,
+        });
+        options
+    }
+
+    /// The content of all logs, in the order of their names.
+    fn logs(&self) -> Vec<Vec<u8>> {
+        let Ok(folder) = std::fs::read_dir(self.path("logs/A/B")) else {
+            return Vec::new();
+        };
+        let mut paths: Vec<_> = folder.map(|entry| entry.unwrap().path()).collect();
+        // "web.log" before "web_2.log"
+        paths.sort_by_key(|path| (path.as_os_str().len(), path.clone()));
+        paths.iter().map(|p| std::fs::read(p).unwrap()).collect()
+    }
+}
+
+#[tokio::test]
+async fn logs_contain_everything_from_the_first_output_on() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    for logging in [Logging::Raw, Logging::Plain, Logging::Off] {
+        // Changed while it is open, this must have no effect on the session.
+        let mut options = fixture.logged(server.port, logging);
+        let mut user = User::start(options.clone(), &["right"]);
+        options.log.as_mut().unwrap().logging = Logging::Off;
+        user.connected().await.unwrap();
+        assert_eq!(user.logs, usize::from(logging != Logging::Off));
+        user.type_text("\x1b[1mbold\x1b[0m\r\nabd\x08c");
+        user.until_output("abd\x08c").await;
+        user.type_text("\r");
+        user.type_text("exit\r");
+        user.end().await;
+        assert!(user.log_problems.is_empty());
+        let logs = fixture.logs();
+        match logging {
+            Logging::Raw => assert_eq!(logs, [user.output]),
+            Logging::Plain => {
+                let text = String::from_utf8(logs[1].clone()).unwrap();
+                assert_eq!(text, "pty xterm-256color 80x24\nbold\nabc\n");
+            }
+            Logging::Off => assert_eq!(logs.len(), 2),
+        }
+    }
+}
+
+#[tokio::test]
+async fn failed_logins_leave_no_log_and_passwords_are_not_in_logs() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    let options = fixture.logged(server.port, Logging::Raw);
+    let mut user = User::start(options.clone(), &["a", "b", "c"]);
+    user.error().await;
+    assert_eq!(fixture.logs().len(), 0);
+    let mut user = User::start(options, &["right"]);
+    user.connected().await.unwrap();
+    user.until_output("pty").await;
+    // Closing the pane must not lose the log.
+    let shown = user.output.clone();
+    user.session.take();
+    while user.events.recv().await.is_ok() {}
+    assert_eq!(fixture.logs(), std::slice::from_ref(&shown));
+    assert!(!String::from_utf8_lossy(&shown).contains("right"));
+}
+
+#[tokio::test]
+async fn a_sudden_disconnect_keeps_the_log() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    let mut user = User::start(fixture.logged(server.port, Logging::Plain), &["right"]);
+    user.connected().await.unwrap();
+    user.type_text("last words");
+    user.until_output("last words").await;
+    user.type_text("\r");
+    user.type_text("drop\r");
+    user.error().await;
+    let log = String::from_utf8(fixture.logs().remove(0)).unwrap();
+    assert_eq!(log, "pty xterm-256color 80x24\nlast words\n");
+}
+
+#[tokio::test]
+async fn without_a_log_file_the_session_goes_on() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    // A file where the folder should be.
+    std::fs::write(fixture.path("logs"), "").unwrap();
+    let mut user = User::start(fixture.logged(server.port, Logging::Raw), &["right"]);
+    user.connected().await.unwrap();
+    assert_eq!(user.logs, 0);
+    assert_eq!(user.log_problems.len(), 1);
+    user.type_text("still here");
+    user.until_output("still here").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn large_output_is_logged_completely() {
+    const TOTAL: usize = 24 * 1024 * 1024;
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    for logging in [Logging::Raw, Logging::Plain] {
+        let mut user = User::start(fixture.logged(server.port, logging), &["right"]);
+        user.connected().await.unwrap();
+        user.until_output("pty").await;
+        user.type_text(&format!("flood {TOTAL}\r"));
+        while user.output.len() < TOTAL {
+            assert!(user.step().await.is_none());
+        }
+        user.type_text("exit\r");
+        user.end().await;
+        let mut log = fixture.logs().pop().unwrap();
+        if logging == Logging::Plain {
+            assert_eq!(log.pop(), Some(b'\n'));
+            let start = log.iter().position(|b| *b == b'\n').unwrap() + 1;
+            assert_eq!(log.len() - start, TOTAL);
+            log.drain(..start);
+            assert!(
+                log.iter()
+                    .enumerate()
+                    .all(|(i, b)| *b == server::flood_byte(i))
+            );
+        } else {
+            assert_eq!(log, user.output);
+        }
+    }
 }

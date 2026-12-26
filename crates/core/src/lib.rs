@@ -5,6 +5,8 @@ pub mod book;
 mod files;
 pub mod known_hosts;
 pub mod layout;
+pub mod log;
+mod plain;
 pub mod rows;
 mod sealed;
 pub mod session;

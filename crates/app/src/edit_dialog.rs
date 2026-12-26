@@ -48,7 +48,7 @@ struct Fields {
     /// "New…" or "Unlock…"
     credential_button: gtk::Button,
     logging: gtk::DropDown,
-    no_logs: gtk::Label,
+    log_note: gtk::Label,
     error: gtk::Label,
 }
 
@@ -109,10 +109,7 @@ pub fn new(
         no_credential: note(""),
         credential_button: gtk::Button::new(),
         logging: drop_down(&["", LOGGING[0].1, LOGGING[1].1, LOGGING[2].1]),
-        no_logs: note(&format!(
-            "{}. The setting is saved for later.",
-            words::NO_LOGS_YET
-        )),
+        log_note: note(words::LOGS_ARE_PRIVATE),
         error: note(""),
     });
     fields.fill(&item);
@@ -247,7 +244,7 @@ impl Fields {
         self.credential_row.append(&self.credential_button);
         rows.push(("Credential", self.credential_row.clone().upcast()));
         rows.push(("Logging", self.logging.clone().upcast()));
-        rows.push(("", self.no_logs.clone().upcast()));
+        rows.push(("", self.log_note.clone().upcast()));
         if let Some((_, _, notes)) = &self.connection {
             let scrolled = gtk::ScrolledWindow::builder()
                 .child(notes)
@@ -258,7 +255,9 @@ impl Fields {
             rows.push(("Notes", scrolled.upcast()));
             notes.update_property(&[gtk::accessible::Property::Label("Notes")]);
         }
-        let hint = note("Changes apply the next time a session connects.");
+        let hint = note(
+            "Changes apply the next time a session connects. Sessions that are open stay as they are.",
+        );
         rows.push(("", hint.upcast()));
         rows.push(("", self.error.clone().upcast()));
         for (row, (text, widget)) in (0..).zip(rows) {
@@ -463,7 +462,7 @@ impl Fields {
         self.credential_row
             .set_visible(self.login.selected() == CREDENTIAL);
         let applies = self.settings().logging.unwrap_or(logging);
-        self.no_logs.set_visible(applies != Logging::Off);
+        self.log_note.set_visible(applies != Logging::Off);
 
         let result = self.read();
         self.dialog.set_response_enabled(CONTINUE, result.is_ok());

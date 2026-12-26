@@ -9,8 +9,9 @@ use std::time::Duration;
 use gtk::glib;
 use ropewalk_core::Target;
 use ropewalk_core::book::Book;
-use ropewalk_core::settings::Login;
-use ropewalk_core::storage::{Storage, StorageError};
+use ropewalk_core::log::{self, LocalTime};
+use ropewalk_core::settings::{Logging, Login};
+use ropewalk_core::storage::{self, LogSettings, Storage, StorageError};
 use ropewalk_core::tree::{Id, Tree, TreeError};
 
 pub enum Notice {
@@ -31,6 +32,7 @@ pub struct Library {
     again: Cell<bool>,
     /// Why nothing can be changed.
     problem: RefCell<Option<String>>,
+    log_settings: RefCell<LogSettings>,
     listener: RefCell<Option<Listener>>,
 }
 
@@ -43,6 +45,7 @@ impl Library {
             saving: Cell::default(),
             again: Cell::default(),
             problem: RefCell::new(Some("The connections are being read.".into())),
+            log_settings: RefCell::default(),
             listener: RefCell::default(),
         })
     }
@@ -82,9 +85,32 @@ impl Library {
         Some(tree.effective(id, |s| &s.login).value)
     }
 
+    /// How to log a new session. `None` if it is off.
+    pub fn log(&self, id: Id) -> Option<log::Options> {
+        let tree = self.tree();
+        let name = tree.get(id)?.name.clone();
+        let logging = tree.effective(id, |s| &s.logging).value;
+        if logging == Logging::Off {
+            return None;
+        }
+        Some(log::Options {
+            logging,
+            // Without a home folder, no session can start at all.
+            root: storage::data_folder()?.join("logs"),
+            settings: self.log_settings.borrow().clone(),
+            folders: tree.path(id).into_iter().map(str::to_owned).collect(),
+            name,
+            now: local_time,
+        })
+    }
+
     /// Reads the file, also again after a problem. Forgets what could be undone.
     pub async fn load(&self) {
         self.saved().await;
+        // A problem with this file is reported by those who read it first.
+        if let Ok(settings) = self.storage.load_log_settings().await {
+            self.log_settings.replace(settings);
+        }
         let result = self.storage.load_tree().await;
         let (book, problem) = match result {
             Ok(tree) => (Book::new(tree), None),
@@ -165,5 +191,27 @@ impl Library {
         while self.saving.get() {
             glib::timeout_future(Duration::from_millis(10)).await;
         }
+    }
+}
+
+fn local_time() -> LocalTime {
+    // Fails only if the clock of the computer is far outside of any calendar.
+    let Ok(now) = glib::DateTime::now_local().or_else(|_| glib::DateTime::now_utc()) else {
+        return LocalTime {
+            year: 0,
+            month: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+        };
+    };
+    LocalTime {
+        year: now.year(),
+        month: now.month() as u32,
+        day: now.day_of_month() as u32,
+        hour: now.hour() as u32,
+        minute: now.minute() as u32,
+        second: now.second() as u32,
     }
 }

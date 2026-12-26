@@ -8,7 +8,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use ropewalk_core::rows::{self, Row};
-use ropewalk_core::settings::{Logging, Settings};
+use ropewalk_core::settings::Settings;
 use ropewalk_core::storage::WindowState;
 use ropewalk_core::tree::{Id, Item, Kind, Place, TreeError};
 
@@ -377,9 +377,6 @@ impl TreePanel {
                 let origin = words::origin(&tree, &logging);
                 let word = words::logging(logging.value);
                 add(&format!("Logging: {word}{origin}"), "");
-                if logging.value != Logging::Off {
-                    add(&format!("{}.", words::NO_LOGS_YET), "secondary");
-                }
             }
         }
         let is_connection = one.is_some_and(|(_, item)| !item.is_folder());

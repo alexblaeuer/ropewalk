@@ -210,7 +210,7 @@ impl client::Handler for Client {
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
         let text = clean(banner, 16 * 1024).replace('\n', "\r\n");
-        self.context.emit(Event::Output(text.into_bytes())).await;
+        self.context.output(text.as_bytes()).await;
         Ok(())
     }
 

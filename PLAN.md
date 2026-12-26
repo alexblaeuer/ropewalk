@@ -50,11 +50,11 @@ Done when:
 
 ## M5: Session logging
 Done when:
-- [ ] Logging can be set on folders and connections and is inherited over several levels; "off" on a connection overrides a folder
-- [ ] Plain and raw logs are written from the first output on, with a new file for each connect
-- [ ] A changed setting applies at the next connect and leaves open sessions alone
-- [ ] Plain logs of normal shell work read cleanly
-- [ ] A full disk stops the log, not the session
+- [x] Logging can be set on folders and connections and is inherited over several levels; "off" on a connection overrides a folder
+- [x] Plain and raw logs are written from the first output on, with a new file for each connect
+- [x] A changed setting applies at the next connect and leaves open sessions alone
+- [x] Plain logs of normal shell work read cleanly
+- [x] A full disk stops the log, not the session
 
 ## M6: Command bar
 Done when:

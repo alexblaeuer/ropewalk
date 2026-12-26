@@ -30,6 +30,7 @@ toml = "1.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "registry", "std", "tracing-log"] }
 uuid = { version = "1", features = ["serde", "v4"] }
+vte_parser = { package = "vte", version = "0.15" }
 vte4 = { version = "0.10.0", features = ["v0_76"] }
 zeroize = "1.9"
 

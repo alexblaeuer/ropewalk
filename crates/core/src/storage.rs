@@ -365,6 +365,25 @@ impl Default for VaultSettings {
     }
 }
 
+/// Applies to all session logs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LogSettings {
+    /// Place and name in the log folder, see [`crate::log`].
+    pub file_name: String,
+    /// Date and time before each line of a plain log.
+    pub timestamps: bool,
+}
+
+impl Default for LogSettings {
+    fn default() -> Self {
+        Self {
+            file_name: crate::log::DEFAULT_FILE_NAME.into(),
+            timestamps: false,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SettingsContent {
@@ -373,6 +392,8 @@ struct SettingsContent {
     window: WindowState,
     #[serde(default)]
     vault: VaultSettings,
+    #[serde(default)]
+    log: LogSettings,
 }
 
 impl Default for SettingsContent {
@@ -381,6 +402,7 @@ impl Default for SettingsContent {
             version: VERSION,
             window: WindowState::default(),
             vault: VaultSettings::default(),
+            log: LogSettings::default(),
         }
     }
 }
@@ -494,6 +516,10 @@ impl Storage {
 
     pub async fn save_vault_settings(&self, vault: VaultSettings) -> Result<(), StorageError> {
         self.save_part(move |content| content.vault = vault).await
+    }
+
+    pub async fn load_log_settings(&self) -> Result<LogSettings, StorageError> {
+        self.load_part(|content| content.log).await
     }
 
     async fn load_part<T: Send + 'static>(
@@ -731,6 +757,16 @@ mod tests {
         assert_eq!(storage.load_window().await, Ok(state.clone()));
         storage.save_window(state.clone()).await.unwrap();
         assert_eq!(storage.load_vault_settings().await, Ok(vault));
+        assert_eq!(
+            storage.load_log_settings().await,
+            Ok(LogSettings::default())
+        );
+        let text = "version = 1\n[log]\ntimestamps = true\n";
+        fs::write(folder.join("settings.toml"), text).unwrap();
+        storage.save_window(state.clone()).await.unwrap();
+        let log = storage.load_log_settings().await.unwrap();
+        assert!(log.timestamps);
+        assert_eq!(log.file_name, "{folder}/{name}_{date}_{time}.log");
         fs::write(folder.join("settings.toml"), "version = 9\n").unwrap();
         assert!(storage.save_window(state).await.is_err());
         let none = Storage::new(tokio::runtime::Handle::current(), None);

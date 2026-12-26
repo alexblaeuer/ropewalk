@@ -114,6 +114,10 @@ pub struct Pane {
     sessions: Sessions,
     session: RefCell<Option<Session>>,
     state: Cell<State>,
+    /// A log is being written.
+    logging: Cell<bool>,
+    /// Why there is no complete log of this session.
+    log_problem: RefCell<Option<String>>,
     /// Whether to mark this pane as the active one.
     active: Cell<bool>,
     dragged: Cell<bool>,
@@ -200,6 +204,8 @@ impl Pane {
             sessions: sessions.clone(),
             session: RefCell::default(),
             state: Cell::new(State::New),
+            logging: Cell::default(),
+            log_problem: RefCell::default(),
             active: Cell::default(),
             dragged: Cell::default(),
             size: Cell::default(),
@@ -249,6 +255,10 @@ impl Pane {
         self.state.get() == State::Connected
     }
 
+    pub fn is_logging(&self) -> bool {
+        self.logging.get()
+    }
+
     /// Marks the pane that shortcuts and menus act on.
     pub fn set_active(&self, active: bool) {
         if self.active.replace(active) != active {
@@ -259,6 +269,7 @@ impl Pane {
     /// Ends the session and the connection.
     pub fn close(&self) {
         self.session.take();
+        self.logging.set(false);
         self.state.set(State::Disconnected);
         self.close_dialog();
     }
@@ -516,6 +527,9 @@ impl Pane {
         if let Some(credential) = credential {
             options.use_credential(credential);
         }
+        // As it is now. Later changes do not affect this session.
+        options.log = self.saved().and_then(|id| self.library.log(id));
+        self.log_problem.take();
         let (session, events) = Session::start(&self.sessions, options);
         self.session.replace(Some(session));
         glib::spawn_future_local(follow(Rc::downgrade(self), events));
@@ -532,8 +546,19 @@ impl Pane {
             Event::Output(bytes) => self.view.vte().feed(&bytes),
             Event::Prompt(prompt) => self.show_dialog(dialogs::for_prompt(prompt)),
             Event::Notice(text) => self.show_message(&text, false),
+            Event::LogStarted => self.set_logging(true),
+            Event::LogFailed(reason) => {
+                self.set_logging(false);
+                let text = format!(
+                    "This session is no longer logged, because the log could not be written: \
+                     {reason}. The session itself goes on."
+                );
+                self.show_message(&text, true);
+                self.log_problem.replace(Some(reason));
+            }
             Event::Disconnected(end) => {
                 self.session.take();
+                self.set_logging(false);
                 self.view.vte().feed(AFTER_DISCONNECT);
                 self.close_dialog();
                 let (text, problem) = match end {
@@ -548,7 +573,13 @@ impl Pane {
                     ),
                     End::Failed(error) => (error.to_string(), true),
                 };
-                self.ended(&text, problem);
+                // The warning must not disappear with the session.
+                match self.log_problem.take() {
+                    Some(reason) => {
+                        self.ended(&format!("{text}\nThe log is not complete: {reason}."), true)
+                    }
+                    None => self.ended(&text, problem),
+                }
             }
         }
     }
@@ -567,6 +598,13 @@ impl Pane {
         }
     }
 
+    fn set_logging(self: &Rc<Self>, logging: bool) {
+        if self.logging.replace(logging) != logging {
+            self.show_state();
+            self.request(Request::StateChanged);
+        }
+    }
+
     fn show_state(&self) {
         let mut parts = Vec::new();
         if self.active.get() {
@@ -576,6 +614,9 @@ impl Pane {
             self.header.remove_css_class("active");
         }
         parts.extend(self.state.get().text());
+        if self.logging.get() {
+            parts.push("logging");
+        }
         self.state_label.set_label(&parts.join(", "));
     }
 

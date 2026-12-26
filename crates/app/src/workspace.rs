@@ -433,13 +433,15 @@ impl Workspace {
 
     fn refresh(&self) {
         let selected = self.view.selected_page();
-        let (mut connected, mut all) = (0, 0);
+        let (mut connected, mut all, mut logging) = (0, 0, 0);
         for tab in &*self.tabs.borrow() {
             tab.refresh(selected.as_ref() == Some(&tab.page));
             connected += tab.connected().len();
             all += tab.panes.borrow().len();
+            logging += tab.panes.borrow().iter().filter(|p| p.is_logging()).count();
         }
         self.status.set_connected(connected, all);
+        self.status.set_logging(logging);
         self.root
             .set_visible_child_name(if all == 0 { "hint" } else { "tabs" });
         (self.changed)(self);

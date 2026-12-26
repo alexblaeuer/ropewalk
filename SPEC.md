@@ -231,7 +231,7 @@ Settings: font, light/dark/system colours, scrollback lines (default 10,000).
 - Only server output is logged, never keystrokes. Text the server echoes back does appear, so the settings page must say that logs can contain sensitive data.
 - **Plain**: readable text with control sequences removed. Backspace and carriage return are applied within the current line, so corrected typing and progress bars read properly. Full-screen programs will not look good in this mode. Optional timestamp per line.
 - **Raw**: the exact bytes received.
-- File name template, default `{folder}/{name}_{date}_{time}.log`. Values are cleaned so a connection name cannot point outside the log folder. Existing files are never overwritten; a number is added.
+- File name template, default `{folder}/{name}_{date}_{time}.log`. `{folder}` is the full folder path in the tree, one folder on disk for each level; it is empty for top-level connections. Values are cleaned so a connection name cannot point outside the log folder. Existing files are never overwritten; a number is added.
 - Flushed at least once per second. If writing fails (disk full), logging stops with a visible warning and the session continues.
 
 ## 8. Command bar (send to many)
