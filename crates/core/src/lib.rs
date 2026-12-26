@@ -20,6 +20,7 @@ pub mod settings;
 pub mod storage;
 pub mod template;
 mod text;
+pub mod transfer;
 pub mod tree;
 pub mod vault;
 

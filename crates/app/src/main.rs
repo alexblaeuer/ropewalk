@@ -27,6 +27,7 @@ mod style;
 mod tag_picker;
 mod templates;
 mod term_view;
+mod transfers;
 mod tree_panel;
 mod tree_view;
 mod window;
@@ -42,6 +43,7 @@ use library::Library;
 use ropewalk_core::inventory::Sources;
 use ropewalk_core::session::Sessions;
 use ropewalk_core::storage::{self, Storage};
+use ropewalk_core::transfer::Transfer;
 use ropewalk_core::vault::Vault;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::prelude::*;
@@ -103,7 +105,12 @@ fn main() -> ExitCode {
     let vault = Vault::new(runtime.handle().clone(), storage::data_folder());
     let sources = Sources::new(runtime.handle().clone());
     app.connect_activate(move |app| {
-        let library = Library::new(storage.clone(), sessions.clone(), sources.clone());
+        let library = Library::new(
+            storage.clone(),
+            Transfer::new(storage.clone(), vault.clone()),
+            sessions.clone(),
+            sources.clone(),
+        );
         window::open(app, &sessions, &library, &vault, start.clone());
     });
     // The arguments were handled above.

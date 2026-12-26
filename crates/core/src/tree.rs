@@ -424,6 +424,10 @@ impl Tree {
 
     // Changes
 
+    pub(crate) fn settings_mut(&mut self, id: Id) -> Option<&mut Settings> {
+        self.items.get_mut(&id).map(|item| &mut item.settings)
+    }
+
     /// Everything that uses this credential asks for the login instead.
     pub fn forget_credential(&mut self, credential: Id) {
         for id in self.uses_of_credential(credential) {
@@ -932,7 +936,13 @@ pub(crate) mod tests {
         assert!(agent("me", Some("SHA256:short")).is_err());
         let commands = |lines: &[&str]| {
             with(Settings {
-                commands: Some(lines.iter().map(|l| (*l).to_owned()).collect()),
+                commands: Some(
+                    lines
+                        .iter()
+                        .map(|l| (*l).to_owned())
+                        .collect::<Vec<_>>()
+                        .into(),
+                ),
                 ..Settings::default()
             })
             .check()

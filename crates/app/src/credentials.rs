@@ -304,8 +304,12 @@ async fn change_password(safe: &Rc<Safe>) {
             note = Some("The two entries for the new password are not the same.".into());
             continue;
         }
-        note = match safe.vault.change_password(current, new).await {
+        let changed = safe.vault.change_password(current, new).await;
+        // The copy from before the last import may be gone now.
+        safe.library.look_for_import().await;
+        note = match changed {
             Ok(()) => {
+                safe.changed();
                 safe.say("The master password was changed.");
                 return;
             }

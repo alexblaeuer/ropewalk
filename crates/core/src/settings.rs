@@ -104,6 +104,68 @@ fn are_commands(lines: &[String]) -> bool {
             .all(|line| line.len() <= MAX_COMMAND_BYTES && is_plain(line))
 }
 
+/// Lines to send after the login. No lines means "none".
+///
+/// In files this is a plain list, except while it is switched off.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(from = "CommandsEntry", into = "CommandsEntry")]
+pub struct Commands {
+    pub lines: Vec<String>,
+    /// They came with an import and were not confirmed yet. Then nothing is
+    /// sent, also nothing from a folder further up.
+    pub off: bool,
+}
+
+impl Commands {
+    /// What a session really sends.
+    pub fn to_send(self) -> Vec<String> {
+        if self.off { Vec::new() } else { self.lines }
+    }
+}
+
+impl From<Vec<String>> for Commands {
+    fn from(lines: Vec<String>) -> Self {
+        Self { lines, off: false }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum CommandsEntry {
+    On(Vec<String>),
+    Off(SwitchedOff),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SwitchedOff {
+    switched_off: Vec<String>,
+}
+
+impl From<CommandsEntry> for Commands {
+    fn from(entry: CommandsEntry) -> Self {
+        match entry {
+            CommandsEntry::On(lines) => lines.into(),
+            CommandsEntry::Off(SwitchedOff { switched_off }) => Self {
+                off: !switched_off.is_empty(),
+                lines: switched_off,
+            },
+        }
+    }
+}
+
+impl From<Commands> for CommandsEntry {
+    fn from(commands: Commands) -> Self {
+        if commands.off {
+            Self::Off(SwitchedOff {
+                switched_off: commands.lines,
+            })
+        } else {
+            Self::On(commands.lines)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Logging {
@@ -199,9 +261,8 @@ impl Highlight {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
-    /// Lines to send after the login. An empty list means "none".
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub commands: Option<Vec<String>>,
+    pub commands: Option<Commands>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logging: Option<Logging>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -240,7 +301,7 @@ impl Settings {
             login.check()?;
         }
         if let Some(commands) = &self.commands
-            && !are_commands(commands)
+            && !are_commands(&commands.lines)
         {
             return Err(TreeError::BadCommands);
         }

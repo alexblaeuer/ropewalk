@@ -66,6 +66,7 @@ Why VTE: it is the terminal engine behind GNOME Terminal, so colours, Unicode, s
 | `$XDG_CONFIG_HOME/ropewalk/inventories.toml` | Inventory servers with their source (for now only NetBox), filters and local connection settings. No tokens |
 | `$XDG_CONFIG_HOME/ropewalk/settings.toml` | App settings |
 | `$XDG_DATA_HOME/ropewalk/vault.bin` | Encrypted credentials and tokens of inventory servers |
+| `$XDG_DATA_HOME/ropewalk/before-import/` | The files that the last import changed, as they were before, for "Undo import" (section 16) |
 | `$XDG_CACHE_HOME/ropewalk/inventory/<id>.json` | Last synced state of each inventory server, mode 0600 |
 | `$XDG_DATA_HOME/ropewalk/logs/` | Session logs |
 | `~/.ssh/known_hosts` | Shared with OpenSSH |
@@ -83,7 +84,7 @@ Every file has a `version` number. If the version is newer than the app knows, r
 | Login | a vault credential; SSH agent with user name and optional key fingerprint; ask at each connect, with an optional user name | ask, without a user name |
 | Logging | off, plain, raw | off |
 | Jump host | none, or a local connection | none |
-| Commands after login | none, or a list of lines | none |
+| Commands after login | none, or a list of lines. Lines from an import can be switched off (section 16) | none |
 | Label | none, or text and colour | none |
 | Terminal colours | name of a colour scheme | the scheme from the settings |
 | Highlight set | none, or a set | none |
@@ -120,7 +121,7 @@ Deleting a credential that is in use shows where it is used and asks first. Affe
 - Created on first use of a saved credential or NetBox token. The master password is entered twice and needs at least 10 characters. State clearly that it cannot be recovered.
 - Key derivation: Argon2id, 64 MiB memory, 3 passes, 4 lanes, 16-byte random salt. Parameters are stored in the file header so they can be raised later. Reject header values outside sane limits before allocating memory.
 - Encryption: XChaCha20-Poly1305 over the whole credential list, with a new 24-byte random nonce on every save. The header is authenticated as associated data.
-- Changing the master password asks for the current one and re-encrypts with a new salt. Once the new file is written and verified, the `.bak` is deleted, because it would still open with the old password.
+- Changing the master password asks for the current one and re-encrypts with a new salt. Once the new file is written and verified, the `.bak` and a copy of the vault from before an import are deleted, because they would still open with the old password.
 - Asked for at the first connection that needs it. A wrong password and a damaged file both fail to decrypt, so the message mentions both.
 - Locks after 15 minutes without app activity (5, 15, 30, 60 minutes or never, chosen in the Credentials dialog) and through a menu item. Keys, clicks and scrolling in Ropewalk count as activity, server output does not. Time in suspend counts as idle. Locking wipes the key and credentials from memory and leaves open sessions running.
 - The names of credentials are only shown while the vault is open.
@@ -263,7 +264,7 @@ Top row, in one line: logo and name, menu bar (`gtk::PopoverMenuBar`), then Comm
 
 | Menu | Entries |
 |---|---|
-| File | New connection, New folder, Quick connect, Open selected, Close pane, Import, Export |
+| File | New connection, New folder, Quick connect, Open selected, Close pane, Import, Export, Undo import |
 | Edit | Undo, Edit selected, Templates, Highlight sets, Settings |
 | View | Light or dark theme, command bar, expand all folders, collapse all folders |
 | Session | Split right, Split down, Find in scrollback |
@@ -452,16 +453,21 @@ Test with `wiremock`: several pages, both token kinds, page address on another h
 - Without them, encryption is the default but can be switched off. The dialog then says that the file shows server names, addresses, user names and commands after login.
 - Encryption uses a passphrase entered twice, at least 12 characters, not the master password. Same method and header checks as the vault (section 5), with its own file type marker. File name ends in `.ropewalk`; unencrypted exports are `.toml`.
 - Exporting credentials asks for the master password again.
+- With selected folders, the folders around them are included as well, because settings are inherited from them, but nothing else in those. Only credentials that the exported entries use are included. Jump hosts that are not in the file are named.
+- The width of the tree, open folders and the height of the command bar belong to the computer and are not exported.
 - Private key files are never included. The export lists which key files the credentials refer to.
 - Files are created with mode 0600.
 
 ### Import
 - First show what is in the file: new, identical and conflicting items. Nothing is changed before confirming.
 - Conflicts (same ID, different content) can be decided together or one by one: keep mine, use the imported one, keep both.
-- "Replace everything" is a separate choice and asks again.
-- Before each import, save a copy of the current files. "Undo import" restores it.
-- Commands after login from an import are listed and stay switched off until confirmed, because they run on servers.
+- Another position in the tree alone is not a conflict. With "keep both", the imported one gets a new ID and "(imported)" after its name, and other imported entries that refer to it follow. Tokens and settings cannot be kept twice.
+- "Replace everything" is a separate choice and asks again. It replaces only the kinds of data that the file contains.
+- Before each import, save a copy of the files that it changes. "Undo import" in the File menu restores it, also after a restart, until the next import. If those files were changed since, it says that these changes will be lost. Changing the master password deletes a copy that contains the vault, and then the import can no longer be undone.
+- If a file cannot be written, all are put back.
+- Commands after login from an import are listed and stay switched off until confirmed, in the import dialog or later in the edit dialog, because they run on servers. While they are off nothing is sent, also no commands from a folder further up. Lines that are set in the same place already count as confirmed.
+- If the import changes the scheme, host or port of a NetBox server, its saved token is deleted, unless the file brings one.
 - NetBox servers without a token ask for one at the next sync.
 - A damaged file, a wrong passphrase or a newer version gives a clear message and changes nothing.
 
-Test: round trip with and without credentials, no secret readable in the encrypted file, a plain export contains no secret, wrong passphrase, damaged file, each conflict choice, undo, file from a newer version.
+Test: round trip with and without credentials, no secret readable in the encrypted file, a plain export contains no secret, wrong passphrase, damaged file, each conflict choice, undo, file from a newer version, failed import, commands stay off, token not sent to a changed address.

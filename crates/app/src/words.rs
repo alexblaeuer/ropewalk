@@ -3,7 +3,8 @@
 use ropewalk_core::highlight::{HighlightSet, Ink};
 use ropewalk_core::inventory::{Changes, Summary};
 use ropewalk_core::settings::{
-    Effective, Field, Highlight, Jump, Label, LabelColor, Logging, Login, Origin, Scheme, Settings,
+    Commands, Effective, Field, Highlight, Jump, Label, LabelColor, Logging, Login, Origin, Scheme,
+    Settings,
 };
 use ropewalk_core::tree::{Id, Tree};
 use ropewalk_core::vault::{Vault, VaultError};
@@ -116,9 +117,10 @@ pub fn jump(tree: &Tree, jump: Jump) -> String {
     }
 }
 
-pub fn commands(lines: &[String]) -> String {
-    match lines.len() {
+pub fn commands(commands: &Commands) -> String {
+    match commands.lines.len() {
         0 => "none".into(),
+        lines if commands.off => format!("{}, switched off", count(lines, "line")),
         lines => count(lines, "line"),
     }
 }
@@ -142,7 +144,7 @@ pub fn setting(field: Field, settings: &Settings, tree: &Tree, safe: &Safe) -> S
         Field::Login => settings.login.as_ref().map(|l| login(l, &safe.vault)),
         Field::Jump => settings.jump.map(|j| jump(tree, j)),
         Field::Logging => settings.logging.map(|l| logging(l).to_owned()),
-        Field::Commands => settings.commands.as_deref().map(commands),
+        Field::Commands => settings.commands.as_ref().map(commands),
         Field::Label => settings.label.as_ref().map(|l| label(l).to_owned()),
         Field::Colors => settings.colors.map(|s| scheme(s).to_owned()),
         Field::Highlight => settings

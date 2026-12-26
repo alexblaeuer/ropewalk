@@ -3,7 +3,7 @@
 //! While it is open, the key and the credentials are kept in memory, but not
 //! the master password. Locking wipes them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -18,6 +18,7 @@ use crate::inventory::{ServerError, check_token};
 use crate::sealed::{self, Cost, Key, Marker, SealError};
 use crate::storage::{StorageError, plain_reason, read, replace};
 use crate::text::is_plain;
+use crate::transfer::forget_copies;
 use crate::tree::Id;
 
 const MARKER: &Marker = b"Ropewalk vault\n\0";
@@ -153,10 +154,62 @@ type Credentials = BTreeMap<Id, Arc<Credential>>;
 
 /// Everything that is encrypted.
 #[derive(Clone, Default)]
-struct Secrets {
-    credentials: Credentials,
+pub struct Secrets {
+    pub(crate) credentials: Credentials,
     /// API tokens, by the ID of the inventory server.
-    tokens: BTreeMap<Id, SecretString>,
+    pub(crate) tokens: BTreeMap<Id, SecretString>,
+}
+
+impl fmt::Debug for Secrets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secrets(..)")
+    }
+}
+
+impl Secrets {
+    pub fn is_empty(&self) -> bool {
+        self.credentials.is_empty() && self.tokens.is_empty()
+    }
+
+    pub fn credentials(&self) -> usize {
+        self.credentials.len()
+    }
+
+    pub fn tokens(&self) -> usize {
+        self.tokens.len()
+    }
+
+    /// The key files that the credentials refer to. They are never exported.
+    pub fn key_files(&self) -> Vec<String> {
+        let paths = self.credentials.values().filter_map(|c| match &c.secret {
+            Secret::KeyFile { path, .. } => Some(path.clone()),
+            Secret::Password(_) => None,
+        });
+        paths.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+}
+
+/// Whether both are the same, with all their secrets.
+pub(crate) fn is_same_credential(a: &Credential, b: &Credential) -> bool {
+    a.name == b.name && a.user == b.user && is_same_secret(&a.secret, &b.secret)
+}
+
+pub(crate) fn is_same_secret(a: &Secret, b: &Secret) -> bool {
+    match (a, b) {
+        (Secret::Password(a), Secret::Password(b)) => a.expose_secret() == b.expose_secret(),
+        (
+            Secret::KeyFile { path, passphrase },
+            Secret::KeyFile {
+                path: other_path,
+                passphrase: other,
+            },
+        ) => {
+            path == other_path
+                && passphrase.as_ref().map(ExposeSecret::expose_secret)
+                    == other.as_ref().map(ExposeSecret::expose_secret)
+        }
+        _ => false,
+    }
 }
 
 // Content of the file. Plain fields only: with tagged enums, serde would keep
@@ -239,7 +292,7 @@ impl Drop for Text {
     }
 }
 
-fn write_content(secrets: &Secrets) -> Result<Zeroizing<Vec<u8>>, VaultError> {
+pub(crate) fn write_content(secrets: &Secrets) -> Result<Zeroizing<Vec<u8>>, VaultError> {
     let entries: Vec<_> = secrets
         .credentials
         .iter()
@@ -290,7 +343,7 @@ fn write_content(secrets: &Secrets) -> Result<Zeroizing<Vec<u8>>, VaultError> {
 }
 
 /// `None` if the content is not what we write.
-fn read_content(bytes: &[u8]) -> Option<Secrets> {
+pub(crate) fn read_content(bytes: &[u8]) -> Option<Secrets> {
     // The error is dropped, because it could quote the content.
     let content: Content = serde_json::from_slice(bytes).ok()?;
     let mut credentials = Credentials::new();
@@ -377,7 +430,11 @@ impl Vault {
         Self::with_cost(runtime, folder, Cost::NORMAL)
     }
 
-    fn with_cost(runtime: tokio::runtime::Handle, folder: Option<PathBuf>, cost: Cost) -> Self {
+    pub(crate) fn with_cost(
+        runtime: tokio::runtime::Handle,
+        folder: Option<PathBuf>,
+        cost: Cost,
+    ) -> Self {
         let shared = Shared {
             path: folder.map(|folder| folder.join("vault.bin")),
             cost,
@@ -513,13 +570,19 @@ impl Vault {
             shared.keep(changed, locked);
             let mut backup = path.clone().into_os_string();
             backup.push(".bak");
-            match std::fs::remove_file(&backup) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(VaultError::OldBackup {
-                    path: backup.into(),
-                    reason: plain_reason(&e),
-                }),
+            let backup = PathBuf::from(backup);
+            let removed = match std::fs::remove_file(&backup) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err((backup, e)),
                 _ => Ok(()),
-            }
+            };
+            // The copies from before an import open with it as well.
+            let copies = path.parent().map_or(Ok(()), forget_copies);
+            removed
+                .and(copies)
+                .map_err(|(path, error)| VaultError::OldBackup {
+                    path,
+                    reason: plain_reason(&error),
+                })
         })
         .await
     }
@@ -573,6 +636,86 @@ impl Vault {
             Ok(())
         })
         .await
+    }
+
+    // Import and export
+
+    /// A copy of everything in it. `None` if the vault is not open.
+    pub fn secrets(&self) -> Option<Secrets> {
+        let open = self.shared.state().open.clone()?;
+        Some(open.secrets.clone())
+    }
+
+    /// A copy of these credentials and tokens for an export. Needs the master
+    /// password again, although the vault is open.
+    pub async fn take_out(
+        &self,
+        credentials: BTreeSet<Id>,
+        servers: BTreeSet<Id>,
+        master: SecretString,
+    ) -> Result<Secrets, VaultError> {
+        self.run(move |shared| {
+            let (open, _) = shared.open()?;
+            sealed::open(MARKER, &open.file, &master).map_err(|error| match error {
+                SealError::NotOpened => VaultError::WrongPassword,
+                other => shared.explain(other),
+            })?;
+            let mut secrets = open.secrets.clone();
+            secrets.credentials.retain(|id, _| credentials.contains(id));
+            secrets.tokens.retain(|id, _| servers.contains(id));
+            Ok(secrets)
+        })
+        .await
+    }
+
+    /// Whether this is the master password. Also works while it is locked.
+    pub async fn is_master_password(&self, password: SecretString) -> Result<bool, VaultError> {
+        self.run(move |shared| {
+            let Some(file) = read(shared.path()?).map_err(VaultError::File)? else {
+                return Ok(false);
+            };
+            match sealed::open(MARKER, &file, &password) {
+                Ok(_) => Ok(true),
+                Err(SealError::NotOpened) => Ok(false),
+                Err(error) => Err(shared.explain(error)),
+            }
+        })
+        .await
+    }
+
+    /// Replaces everything in it.
+    pub(crate) async fn put(&self, new: Secrets) -> Result<(), VaultError> {
+        self.change(move |secrets| {
+            *secrets = new;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Reads the file again after it was put back. Without the master password
+    /// this works if it is still the same one. Otherwise the vault is locked.
+    pub(crate) async fn read_again(&self) -> Result<(), VaultError> {
+        let result = self
+            .run(|shared| {
+                let file = read(shared.path()?).map_err(VaultError::File)?;
+                shared.state().exists = file.is_some();
+                let Ok((open, locked)) = shared.open() else {
+                    return Ok(true);
+                };
+                let Some(file) = file else { return Ok(false) };
+                let content = open.key.open(MARKER, &file).ok();
+                let Some(secrets) = content.and_then(|content| read_content(&content)) else {
+                    return Ok(false);
+                };
+                let key = open.key.clone();
+                shared.keep(Open { key, secrets, file }, locked);
+                Ok(true)
+            })
+            .await;
+        if !matches!(result, Ok(true)) {
+            self.lock();
+        }
+        result.map(drop)
     }
 
     /// Waits until nothing is being written.
@@ -687,13 +830,13 @@ impl Shared {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
 
-    const CHEAP: Cost = Cost {
+    pub(crate) const CHEAP: Cost = Cost {
         memory_kib: 8 * 1024,
         passes: 1,
         lanes: 1,

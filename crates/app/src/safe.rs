@@ -99,6 +99,7 @@ impl Safe {
         if let Err(error) = self.vault.look().await {
             self.say(&error.to_string());
         }
+        self.library.look_for_import().await;
         self.changed();
     }
 

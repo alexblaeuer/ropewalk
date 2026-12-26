@@ -19,6 +19,9 @@ use ropewalk_core::session::{Hop, Sessions};
 use ropewalk_core::settings::{Label, Logging, Login, Origin, Scheme, Settings};
 use ropewalk_core::storage::{self, LogSettings, Storage, StorageError};
 use ropewalk_core::template::Template;
+use ropewalk_core::transfer::{
+    CommandsPlace, Current, Decisions, Package, Plan, Transfer, TransferError, Undo,
+};
 use ropewalk_core::tree::{Id, Tree, TreeError};
 
 pub enum Notice {
@@ -76,8 +79,21 @@ pub fn agent_socket() -> Option<PathBuf> {
 
 type Listener = Box<dyn Fn(Notice)>;
 
+/// The right to change the servers, also given back if the future is dropped
+/// before it is done.
+struct Turn<'a>(&'a Cell<bool>);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 pub struct Library {
     pub storage: Storage,
+    pub transfer: Transfer,
+    /// The last import, if it can be undone.
+    last_import: Cell<Option<Undo>>,
     pub sessions: Sessions,
     pub sources: Sources,
     book: RefCell<Book>,
@@ -112,9 +128,16 @@ pub struct Library {
 }
 
 impl Library {
-    pub fn new(storage: Storage, sessions: Sessions, sources: Sources) -> Rc<Self> {
+    pub fn new(
+        storage: Storage,
+        transfer: Transfer,
+        sessions: Sessions,
+        sources: Sources,
+    ) -> Rc<Self> {
         Rc::new(Self {
             storage,
+            transfer,
+            last_import: Cell::default(),
             sessions,
             sources,
             book: RefCell::default(),
@@ -186,7 +209,7 @@ impl Library {
             name,
             login,
             jumps: jumps.map_err(|error| error.to_string()),
-            commands: remote.effective(Some(at), |s| &s.commands).value,
+            commands: remote.effective(Some(at), |s| &s.commands).value.to_send(),
         })
     }
 
@@ -197,7 +220,7 @@ impl Library {
             target: tree.target(id)?,
             login: tree.effective(id, |s| &s.login).value,
             jumps: Hop::chain(&tree, id, agent_socket()).map_err(|error| error.to_string()),
-            commands: tree.effective(id, |s| &s.commands).value,
+            commands: tree.effective(id, |s| &s.commands).value.to_send(),
         })
     }
 
@@ -390,24 +413,21 @@ impl Library {
         }
     }
 
+    async fn turn(&self) -> Turn<'_> {
+        while self.changing_servers.get() {
+            glib::timeout_future(Duration::from_millis(10)).await;
+        }
+        self.changing_servers.set(true);
+        Turn(&self.changing_servers)
+    }
+
     /// Changes the servers and saves them, one change after the other. After a
     /// problem, they are what the file contains now.
     pub async fn change_servers(
         &self,
         change: impl FnOnce(&mut Vec<Server>),
     ) -> Result<(), StorageError> {
-        /// Also if the future is dropped before it is done.
-        struct Turn<'a>(&'a Cell<bool>);
-        impl Drop for Turn<'_> {
-            fn drop(&mut self) {
-                self.0.set(false);
-            }
-        }
-        while self.changing_servers.get() {
-            glib::timeout_future(Duration::from_millis(10)).await;
-        }
-        self.changing_servers.set(true);
-        let _turn = Turn(&self.changing_servers);
+        let _turn = self.turn().await;
         let before = self.servers();
         let mut servers = before.clone();
         change(&mut servers);
@@ -514,6 +534,98 @@ impl Library {
     pub fn uses_problem(&self) -> Option<String> {
         let problem = self.problem().or_else(|| self.template_problem());
         problem.or_else(|| self.server_problem())
+    }
+
+    // Import and export
+
+    /// Why something cannot be read, so that nothing can be exported or
+    /// imported.
+    pub fn any_problem(&self) -> Option<String> {
+        self.uses_problem().or_else(|| self.highlight_problem())
+    }
+
+    /// Everything as it is now.
+    pub async fn current(&self) -> Result<Current, StorageError> {
+        let settings = self.storage.load_app_settings().await?;
+        Ok(Current {
+            package: Package {
+                tree: Some(Tree::clone(&self.tree())),
+                templates: Some(self.templates()),
+                sets: Some(self.highlight_sets()),
+                servers: Some(self.servers()),
+                settings: Some(settings),
+            },
+            secrets: self.transfer.secrets(),
+        })
+    }
+
+    /// Imports with these decisions. Only the commands in the given places are
+    /// switched on.
+    pub async fn import(
+        &self,
+        plan: &Plan,
+        decisions: &Decisions,
+        confirmed: &[CommandsPlace],
+    ) -> Result<(), TransferError> {
+        self.replace_files(async || {
+            let mut merged = plan.merge(decisions, &self.current().await?)?;
+            merged.switch_on(confirmed);
+            self.transfer.import(merged).await
+        })
+        .await
+    }
+
+    pub async fn undo_import(&self) -> Result<(), TransferError> {
+        self.replace_files(async || self.transfer.undo().await)
+            .await
+    }
+
+    /// Lets nothing else change the files meanwhile, and loads all of them
+    /// again.
+    async fn replace_files(
+        &self,
+        replace: impl AsyncFnOnce() -> Result<(), TransferError>,
+    ) -> Result<(), TransferError> {
+        self.saved().await;
+        let turn = self.turn().await;
+        // Checked here, because waiting may have taken a while.
+        if let Some(problem) = self.any_problem() {
+            return Err(TransferError::DoesNotFit(problem));
+        }
+        for (id, sync) in self.syncs.take() {
+            sync.abort();
+            self.sync_states.borrow_mut().remove(&id);
+        }
+        let before = self.servers();
+        for problem in [
+            &self.problem,
+            &self.highlight_problem,
+            &self.template_problem,
+            &self.server_problem,
+        ] {
+            problem.replace(Some("The files are being replaced.".into()));
+        }
+        self.tell(Notice::Changed);
+        let result = replace().await;
+        self.load().await;
+        drop(turn);
+        // Those that were changed are read again soon.
+        for server in self.servers() {
+            let old = before.iter().find(|old| old.id == server.id);
+            if !old.is_some_and(|old| old.is_enough_for(&server)) {
+                self.sync_states.borrow_mut().remove(&server.id);
+            }
+        }
+        result
+    }
+
+    pub fn last_import(&self) -> Option<Undo> {
+        self.last_import.get()
+    }
+
+    /// Finds out whether an import can be undone.
+    pub async fn look_for_import(&self) {
+        self.last_import.set(self.transfer.can_undo().await);
     }
 
     /// Whatever uses this set has no highlighting from now on, also after

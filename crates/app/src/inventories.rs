@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{glib, pango};
-use ropewalk_core::inventory::{Server, Source};
+use ropewalk_core::inventory::{Server, Source, is_unencrypted};
 use ropewalk_core::tree::Id;
-use ropewalk_core::vault::Status;
+use ropewalk_core::vault::{Status, VaultError};
 
-use crate::dialogs::{self, CANCEL, CONTINUE};
+use crate::dialogs::{self, CANCEL, CONTINUE, Form};
 use crate::edit_dialog::note;
 use crate::library::{self, Library};
 use crate::safe::Safe;
@@ -248,6 +248,47 @@ async fn read(safe: &Rc<Safe>, server: &Server) -> Result<String, String> {
     }
 }
 
+/// Asks for the token of a server that has none, for example after an import.
+/// Returns whether it can be read.
+async fn has_token(safe: &Rc<Safe>, server: &Server) -> bool {
+    if !matches!(safe.vault.token(server.id), Err(VaultError::NoToken)) {
+        return true;
+    }
+    let mut note: Option<String> = None;
+    loop {
+        let mut body = format!(
+            "The vault has no API token for “{}”. It will be sent to {}.",
+            server.name, server.address
+        );
+        if is_unencrypted(&server.address) {
+            body += " This address is not encrypted, so others on the network can read the token.";
+        }
+        let form = Form::new(
+            "Enter the API token",
+            &body,
+            note.as_deref(),
+            "Save and sync",
+        );
+        let entry = form.add("API token", false);
+        let answer = safe.ask_while_open(form.dialog, false).await;
+        let token = dialogs::take_text(&entry);
+        if answer != CONTINUE {
+            return false;
+        }
+        match safe.vault.save_token(server.id, token).await {
+            Ok(()) => {
+                safe.changed();
+                return true;
+            }
+            Err(error @ VaultError::Token(_)) => note = Some(error.to_string()),
+            Err(error) => {
+                safe.problem(&error.to_string());
+                return false;
+            }
+        }
+    }
+}
+
 /// Syncs these servers, or all of them. The vault is needed for the tokens.
 pub fn sync_now(safe: &Rc<Safe>, only: Option<Id>) {
     let safe = safe.clone();
@@ -260,7 +301,7 @@ pub fn sync_now(safe: &Rc<Safe>, only: Option<Id>) {
             safe.say("There are no inventory servers yet.");
         }
         for server in servers {
-            if only.is_none_or(|only| only == server.id) {
+            if only.is_none_or(|only| only == server.id) && has_token(&safe, &server).await {
                 sync(&safe, server.id, false);
             }
         }

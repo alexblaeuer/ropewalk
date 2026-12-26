@@ -1,14 +1,14 @@
 //! The fields for the connection settings, the same in all edit dialogs.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use gtk::glib;
 use gtk::prelude::*;
 use ropewalk_core::settings::{
-    Field, Highlight, Jump, Label, LabelColor, Logging, Login, MAX_LABEL_CHARS, Origin, Scheme,
-    Settings,
+    Commands, Field, Highlight, Jump, Label, LabelColor, Logging, Login, MAX_LABEL_CHARS, Origin,
+    Scheme, Settings,
 };
 use ropewalk_core::tree::{Id, Tree, TreeError};
 
@@ -77,6 +77,9 @@ pub struct SettingsFields {
     lines: gtk::TextView,
     lines_box: gtk::ScrolledWindow,
     lines_note: gtk::Label,
+    /// Only there for lines from an import that were not confirmed yet.
+    lines_on: gtk::CheckButton,
+    imported_lines: Cell<bool>,
     logging: gtk::DropDown,
     log_note: gtk::Label,
     label: gtk::DropDown,
@@ -148,6 +151,8 @@ impl SettingsFields {
             lines_box: scrolled(&lines),
             lines,
             lines_note: note(words::COMMANDS_ARE_READABLE),
+            imported_lines: Cell::default(),
+            lines_on: gtk::CheckButton::with_label("Send these imported lines"),
             logging: list(&LOGGING.map(|(_, name)| name)),
             log_note: note(words::LOGS_ARE_PRIVATE),
             label: list(&["None", "Own label"]),
@@ -195,6 +200,7 @@ impl SettingsFields {
             ("", self.log_note.clone().upcast()),
             ("After login", self.commands.clone().upcast()),
             ("", self.lines_box.clone().upcast()),
+            ("", self.lines_on.clone().upcast()),
             ("", self.lines_note.clone().upcast()),
             ("Label", self.label.clone().upcast()),
             ("", self.own_label.clone().upcast()),
@@ -214,6 +220,12 @@ impl SettingsFields {
         }
         let weak = Rc::downgrade(self);
         self.lines.buffer().connect_changed(move |_| {
+            if let Some(fields) = weak.upgrade() {
+                (fields.changed)();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.lines_on.connect_toggled(move |_| {
             if let Some(fields) = weak.upgrade() {
                 (fields.changed)();
             }
@@ -270,13 +282,15 @@ impl SettingsFields {
                 words::jump(&self.tree, jump)
             }),
         );
-        let lines = settings.commands.as_deref().unwrap_or_default();
-        self.lines.buffer().set_text(&lines.join("\n"));
+        let commands = settings.commands.clone().unwrap_or_default();
+        self.lines.buffer().set_text(&commands.lines.join("\n"));
+        self.imported_lines.set(commands.off);
+        self.lines_on.set_active(!commands.off);
         choose(
             &self.commands,
             match &settings.commands {
                 None => FROM_FOLDER,
-                Some(lines) if lines.is_empty() => NO_COMMANDS,
+                Some(commands) if commands.lines.is_empty() => NO_COMMANDS,
                 Some(_) => COMMANDS,
             },
         );
@@ -351,7 +365,10 @@ impl SettingsFields {
         }
         // Not the same as "none", so it is not taken for that.
         if self.place(&self.commands) == COMMANDS
-            && settings.commands.as_ref().is_some_and(Vec::is_empty)
+            && settings
+                .commands
+                .as_ref()
+                .is_some_and(|commands| commands.lines.is_empty())
         {
             return Err(TreeError::BadCommands);
         }
@@ -403,12 +420,15 @@ impl SettingsFields {
         }
     }
 
-    fn commands(&self) -> Option<Vec<String>> {
+    fn commands(&self) -> Option<Commands> {
         match self.place(&self.commands) {
-            NO_COMMANDS => Some(Vec::new()),
+            NO_COMMANDS => Some(Commands::default()),
             COMMANDS => {
                 let text = text_of(&self.lines);
-                Some(text.trim_end().lines().map(str::to_owned).collect())
+                Some(Commands {
+                    lines: text.trim_end().lines().map(str::to_owned).collect(),
+                    off: self.imported_lines.get() && !self.lines_on.is_active(),
+                })
             }
             _ => None,
         }
@@ -466,6 +486,8 @@ impl SettingsFields {
         let own_lines = self.place(&self.commands) == COMMANDS;
         self.lines_box.set_visible(own_lines);
         self.lines_note.set_visible(own_lines);
+        self.lines_on
+            .set_visible(own_lines && self.imported_lines.get());
         let logging = self.settings().logging.unwrap_or_else(|| match &above {
             Above::Inventory(settings) => {
                 let above = settings.as_ref().and_then(|settings| settings.logging);
@@ -483,7 +505,7 @@ impl SettingsFields {
     fn or_default(&self, field: Field, settings: Settings) -> String {
         let scheme = self.safe.library.default_scheme();
         let all = Settings {
-            commands: settings.commands.or(Some(Vec::new())),
+            commands: settings.commands.or(Some(Commands::default())),
             logging: settings.logging.or(Some(Logging::default())),
             colors: settings.colors.or(Some(scheme)),
             highlight: settings.highlight.or(Some(Highlight::None)),

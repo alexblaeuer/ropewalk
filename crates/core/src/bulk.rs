@@ -90,7 +90,7 @@ mod tests {
     /// Every setting has a value that is different for each number.
     fn settings(number: usize) -> Settings {
         Settings {
-            commands: Some(vec![format!("cd /srv/{number}")]),
+            commands: Some(vec![format!("cd /srv/{number}")].into()),
             logging: Some(Logging::Raw),
             colors: Some(Scheme::HighContrast),
             highlight: Some(Highlight::Set(Id::from_u128(number as u128))),
@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn each_field_on_its_own_leaves_all_others_alone() {
         let new = Settings {
-            commands: Some(vec![]),
+            commands: Some(vec![].into()),
             logging: Some(Logging::Plain),
             colors: Some(Scheme::RopewalkLight),
             highlight: Some(Highlight::None),

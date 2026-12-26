@@ -15,6 +15,7 @@ use ropewalk_core::session::{
 };
 use ropewalk_core::settings::{Login, Settings};
 use ropewalk_core::storage::Storage;
+use ropewalk_core::transfer::{Contents, Current, Decisions, Package, Plan, Transfer};
 use ropewalk_core::tree::{Id, Item, Kind, Tree};
 use ropewalk_core::vault::{Credential, Secret, Vault};
 use russh::keys::ssh_key::LineEnding;
@@ -346,4 +347,61 @@ async fn use_secrets(folder: &Path) -> Vec<String> {
 /// Options are passed around, so printing them must be harmless too.
 fn errors_of(options: &Options, note: &mut dyn FnMut(&dyn std::error::Error)) {
     note(&std::io::Error::other(format!("{options:?}")));
+}
+
+/// Two computers, each with its own files. Only the export goes from one to
+/// the other.
+#[tokio::test]
+async fn an_exported_credential_logs_in_on_another_computer() {
+    let server = TestServer::start(Setup::password("MARKER-exported")).await;
+    let folders = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let [(_, first, export), (storage, second, import)] = folders.each_ref().map(|folder| {
+        let place = |name: &str| Some(folder.path().join(name));
+        let storage = Storage::new(Handle::current(), place("config"), place("cache"));
+        let vault = Vault::new(Handle::current(), place("data"));
+        let transfer = Transfer::new(storage.clone(), vault.clone());
+        (storage, vault, transfer)
+    });
+    first.create(MASTER.into()).await.unwrap();
+    let id = first.save(None, password("MARKER-exported")).await.unwrap();
+    let login = Some(Login::Credential { id });
+    let mut tree = Tree::default();
+    let top = tree.add(item("top", None, login, None)).unwrap();
+    let connection = item("web", Some(top), None, Some(server.port));
+    let connection = tree.add(connection).unwrap();
+    let package = Package {
+        tree: Some(tree),
+        ..Package::default()
+    };
+    let secrets = first.take_out(package.used_credentials(), [].into(), MASTER.into());
+    let contents = Contents {
+        secrets: secrets.await.unwrap(),
+        package,
+    };
+    let path = folders[1].path().join("export.ropewalk");
+    let passphrase = "a passphrase for the file";
+    export
+        .export_encrypted(contents, passphrase.into(), path.clone())
+        .await
+        .unwrap();
+
+    second.create("quite another one".into()).await.unwrap();
+    let received = import.receive(path).await.unwrap();
+    let contents = import.open(received, Some(passphrase.into()));
+    let contents = contents.await.unwrap();
+    let current = Current {
+        package: Package {
+            tree: Some(storage.load_tree().await.unwrap()),
+            ..Package::default()
+        },
+        secrets: import.secrets(),
+    };
+    let plan = Plan::new(contents, &current);
+    let merged = plan.merge(&Decisions::default(), &current).unwrap();
+    import.import(merged).await.unwrap();
+
+    let tree = storage.load_tree().await.unwrap();
+    let options = options(&tree, connection, &second, folders[1].path());
+    assert_eq!(connect(options, &[]).await, (Ok(()), 0));
+    assert_eq!(*server.user.lock().unwrap(), "tester");
 }

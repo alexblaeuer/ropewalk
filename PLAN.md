@@ -110,10 +110,10 @@ Done when:
 
 ## M12: Import and export
 Done when:
-- [ ] An export with credentials can be imported on a second computer and works there
-- [ ] It is impossible to export a credential or token unencrypted (shown by a test)
-- [ ] The import preview, all conflict choices and "Undo import" work
-- [ ] Imported commands after login stay off until confirmed
+- [x] An export with credentials can be imported on a second computer and works there
+- [x] It is impossible to export a credential or token unencrypted (shown by a test)
+- [x] The import preview, all conflict choices and "Undo import" work
+- [x] Imported commands after login stay off until confirmed
 
 ## M13: Release
 Settings page, shortcut overview, README, `.deb` package, app icon (original design).

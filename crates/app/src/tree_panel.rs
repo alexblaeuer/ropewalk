@@ -10,7 +10,7 @@ use gtk::{gdk, glib};
 use ropewalk_core::bulk::BulkEdit;
 use ropewalk_core::inventory::{Content, CopyPlan, Remote, Server};
 use ropewalk_core::rows::{self, ConnectionId, Row, RowId};
-use ropewalk_core::settings::{Effective, Jump, Label, Logging, Login, Settings};
+use ropewalk_core::settings::{Commands, Effective, Jump, Label, Logging, Login, Settings};
 use ropewalk_core::storage::WindowState;
 use ropewalk_core::template::Template;
 use ropewalk_core::tree::{Id, Item, Kind, Place, TreeError};
@@ -34,6 +34,7 @@ struct Applies {
     jump: Effective<Jump>,
     logging: Effective<Logging>,
     label: Effective<Label>,
+    commands: Effective<Commands>,
 }
 
 /// Gets the names of the actions that are possible now.
@@ -560,6 +561,7 @@ impl TreePanel {
             jump,
             logging,
             label,
+            commands,
         } = applies;
         let origin = words::origin(&tree, login);
         let word = words::login(&login.value, &self.workspace.safe.vault);
@@ -576,6 +578,11 @@ impl TreePanel {
             let origin = words::origin(&tree, label);
             let word = words::label(&label.value);
             self.add_detail(&format!("Label: {word}{origin}"), "");
+        }
+        if commands.value.off {
+            let origin = words::origin(&tree, commands);
+            let word = words::commands(&commands.value);
+            self.add_detail(&format!("After login: {word}{origin}"), "");
         }
     }
 
@@ -601,6 +608,7 @@ impl TreePanel {
             jump: tree.effective(id, |s| &s.jump),
             logging: tree.effective(id, |s| &s.logging),
             label: tree.effective(id, |s| &s.label),
+            commands: tree.effective(id, |s| &s.commands),
         };
         self.add_settings(&applies, Some(id));
         if item.is_folder() {
@@ -623,6 +631,7 @@ impl TreePanel {
             jump: remote.effective(at, |s| &s.jump),
             logging: remote.effective(at, |s| &s.logging),
             label: remote.effective(at, |s| &s.label),
+            commands: remote.effective(at, |s| &s.commands),
         }
     }
 

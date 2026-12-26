@@ -22,8 +22,8 @@ use crate::settings::{Scheme, Settings};
 use crate::template::{Template, check_all};
 use crate::tree::{Id, Item, Kind, Tree};
 
-const VERSION: u32 = 1;
-const MAX_FILE_SIZE: u64 = 64 * 1024 * 1024;
+pub(crate) const VERSION: u32 = 1;
+pub(crate) const MAX_FILE_SIZE: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum StorageError {
@@ -98,7 +98,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>, StorageError> {
     Ok(Some(bytes))
 }
 
-fn parse<T: DeserializeOwned>(path: &Path, bytes: &[u8]) -> Result<T, StorageError> {
+pub(crate) fn parse<T: DeserializeOwned>(path: &Path, bytes: &[u8]) -> Result<T, StorageError> {
     let damaged = |reason| StorageError::Damaged {
         path: path.to_owned(),
         reason,
@@ -170,7 +170,7 @@ pub(crate) fn plain_reason(error: &io::Error) -> String {
         .to_owned()
 }
 
-fn write_text<T: Serialize>(path: &Path, content: &T) -> Result<Vec<u8>, StorageError> {
+pub(crate) fn write_text<T: Serialize>(path: &Path, content: &T) -> Result<Vec<u8>, StorageError> {
     toml::to_string(content)
         .map(String::into_bytes)
         .map_err(|error| StorageError::Unwritable {
@@ -183,17 +183,17 @@ fn write_text<T: Serialize>(path: &Path, content: &T) -> Result<Vec<u8>, Storage
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct TreeContent {
-    version: u32,
+pub(crate) struct TreeContent {
+    pub version: u32,
     #[serde(default, rename = "folder", skip_serializing_if = "Vec::is_empty")]
-    folders: Vec<FolderEntry>,
+    pub folders: Vec<FolderEntry>,
     #[serde(default, rename = "connection", skip_serializing_if = "Vec::is_empty")]
-    connections: Vec<ConnectionEntry>,
+    pub connections: Vec<ConnectionEntry>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FolderEntry {
+pub(crate) struct FolderEntry {
     id: Id,
     name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -205,7 +205,7 @@ struct FolderEntry {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ConnectionEntry {
+pub(crate) struct ConnectionEntry {
     id: Id,
     name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -227,7 +227,7 @@ fn default_port() -> u16 {
 }
 
 impl TreeContent {
-    fn new(tree: &Tree) -> Self {
+    pub fn new(tree: &Tree) -> Self {
         let mut content = Self {
             version: VERSION,
             folders: Vec::new(),
@@ -278,7 +278,7 @@ impl TreeContent {
         content
     }
 
-    fn into_tree(self) -> Result<Tree, crate::tree::TreeError> {
+    pub fn into_tree(self) -> Result<Tree, crate::tree::TreeError> {
         let folders = self.folders.into_iter().map(|f| {
             let item = Item {
                 name: f.name,
@@ -576,6 +576,16 @@ fn save_inventory(path: &Path, inventory: &Inventory) -> Result<(), StorageError
 
 // settings.toml
 
+/// The settings that an export can contain. How the window looks belongs to
+/// this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AppSettings {
+    pub vault: VaultSettings,
+    pub log: LogSettings,
+    pub terminal: TerminalSettings,
+}
+
 /// How the window looked last time.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -676,6 +686,28 @@ fn load_settings(path: &Path) -> Result<SettingsContent, StorageError> {
         Some(bytes) => parse(path, &bytes),
         None => Ok(SettingsContent::default()),
     }
+}
+
+impl From<SettingsContent> for AppSettings {
+    fn from(content: SettingsContent) -> Self {
+        Self {
+            vault: content.vault,
+            log: content.log,
+            terminal: content.terminal,
+        }
+    }
+}
+
+pub(crate) fn load_app_settings(path: &Path) -> Result<AppSettings, StorageError> {
+    load_settings(path).map(Into::into)
+}
+
+pub(crate) fn change_app_settings(path: &Path, settings: AppSettings) -> Result<(), StorageError> {
+    change_settings(path, |content| {
+        content.vault = settings.vault;
+        content.log = settings.log;
+        content.terminal = settings.terminal;
+    })
 }
 
 /// Changes one part and keeps the others as they are in the file. With several
@@ -902,6 +934,32 @@ impl Storage {
             .await
     }
 
+    pub async fn load_app_settings(&self) -> Result<AppSettings, StorageError> {
+        self.load_part(Into::into).await
+    }
+
+    pub(crate) async fn save_app_settings(
+        &self,
+        settings: AppSettings,
+    ) -> Result<(), StorageError> {
+        self.run(|files| {
+            let path = files
+                .settings
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            change_app_settings(&path, settings)
+        })
+        .await
+    }
+
+    pub(crate) fn folder(&self) -> Option<&Path> {
+        self.files.as_ref().map(|files| files.folder.as_path())
+    }
+
+    pub(crate) fn runtime(&self) -> &tokio::runtime::Handle {
+        &self.runtime
+    }
+
     async fn load_part<T: Send + 'static>(
         &self,
         part: impl FnOnce(SettingsContent) -> T + Send + 'static,
@@ -937,7 +995,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
-    use crate::settings::{Highlight, Jump, Label, LabelColor, Logging, Login};
+    use crate::settings::{Commands, Highlight, Jump, Label, LabelColor, Logging, Login};
     use crate::tree::tests::{connection, folder, sample};
 
     struct Fixture {
@@ -997,7 +1055,10 @@ mod tests {
         ] {
             let mut item = connection(name, None);
             item.settings = Settings {
-                commands: Some(commands.into_iter().map(str::to_owned).collect()),
+                commands: Some(Commands {
+                    off: jump == Jump::Via(host),
+                    lines: commands.into_iter().map(str::to_owned).collect(),
+                }),
                 logging: Some(Logging::Plain),
                 jump: Some(jump),
                 login: Some(Login::Agent {

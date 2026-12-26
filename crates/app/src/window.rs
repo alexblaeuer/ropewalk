@@ -18,7 +18,7 @@ use crate::safe::Safe;
 use crate::side_split::SMALLEST_WINDOW;
 use crate::tree_panel::TreePanel;
 use crate::workspace::Workspace;
-use crate::{dialogs, highlights, inventories, templates};
+use crate::{dialogs, highlights, inventories, templates, transfers};
 
 /// How long closed connections may take to say goodbye.
 const GOODBYE: Duration = Duration::from_secs(3);
@@ -65,12 +65,15 @@ const TREE_ACTIONS: [(&str, Run<TreePanel>); 15] = [
     ("sync-server", TreePanel::sync_server),
 ];
 
-const VAULT_ACTIONS: [(&str, Run<Safe>); 5] = [
+const VAULT_ACTIONS: [(&str, Run<Safe>); 8] = [
     ("credentials", Safe::show_credentials),
     ("lock-vault", Safe::lock_now),
     ("unlock-vault", Safe::unlock),
     ("switch-vault", Safe::switch),
     ("manage-servers", inventories::show),
+    ("import", transfers::import),
+    ("export", transfers::export),
+    ("undo-import", transfers::undo),
 ];
 
 pub fn open(
@@ -188,6 +191,9 @@ fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
                 ("Quick connect…", "win.quick-connect", ""),
                 ("Open selected", "win.open-selected", ""),
                 ("Close pane", "win.close-pane", ""),
+                ("Import…", "win.import", ""),
+                ("Export…", "win.export", ""),
+                ("Undo import…", "win.undo-import", ""),
             ][..],
         ),
         (
@@ -358,6 +364,8 @@ fn show_vault_state(
         let status = workspace.safe.vault.status();
         enable(&window, &["lock-vault"], status == Status::Open);
         enable(&window, &["unlock-vault"], status != Status::Open);
+        let has_import = workspace.safe.library.last_import().is_some();
+        enable(&window, &["undo-import"], has_import);
         workspace.status.set_vault(status);
         panel.refresh();
         true

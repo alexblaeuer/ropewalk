@@ -7,9 +7,19 @@ use std::path::Path;
 
 /// Temporary file in the same folder, `fsync`, rename.
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mode = fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o777);
+    write(path, bytes, mode)
+}
+
+/// The same, but afterwards only the user can read it, also if the file was
+/// there before.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write(path, bytes, 0o600)
+}
+
+fn write(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     // Follow a symbolic link, so that it is not replaced by a plain file.
     let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let mode = fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o777);
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let temporary = folder.join(format!(".{name}.ropewalk-{}", std::process::id()));

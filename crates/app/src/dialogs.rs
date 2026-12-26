@@ -39,6 +39,11 @@ impl Queue {
         })
     }
 
+    /// For dialogs of the system.
+    pub fn window(&self) -> Option<adw::ApplicationWindow> {
+        self.window.upgrade()
+    }
+
     pub fn is_busy(&self) -> bool {
         self.showing.borrow().is_some()
     }
