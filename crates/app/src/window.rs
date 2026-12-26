@@ -256,6 +256,8 @@ fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
     bar.append_submenu(Some("Vault"), &vault);
     let help = menu(&[
         ("Keyboard shortcuts", "win.shortcuts", ""),
+        #[cfg(feature = "update-check")]
+        ("Check for updates…", "win.check-for-updates", ""),
         ("About Ropewalk", "win.about", ""),
     ]);
     bar.append_submenu(Some("Help"), &help);
@@ -323,6 +325,14 @@ fn add_actions(
     for (name, run) in VAULT_ACTIONS {
         add_action(window, dialogs, &workspace.safe, name, run);
     }
+    #[cfg(feature = "update-check")]
+    add_action(
+        window,
+        dialogs,
+        &workspace.safe,
+        "check-for-updates",
+        crate::updates::show,
+    );
     add_action(
         window,
         dialogs,

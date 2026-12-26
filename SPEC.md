@@ -271,7 +271,7 @@ Top row, in one line: logo and name, menu bar (`gtk::PopoverMenuBar`), then Comm
 | Session | Split right, Split down, Find in scrollback |
 | Inventory | Add NetBox server, Sync now, Manage servers |
 | Vault | Credentials, Lock now or Unlock |
-| Help | Keyboard shortcuts, About Ropewalk |
+| Help | Keyboard shortcuts, Check for updates, About Ropewalk |
 
 Menus show the keyboard shortcut next to each entry. Entries that cannot be used right now are greyed out.
 
@@ -480,7 +480,7 @@ Test: round trip with and without credentials, no secret readable in the encrypt
 - Then it asks GitHub for the latest release at most once a day. Drafts and pre-releases do not count. After a failure it tries again an hour later, without a message.
 - The request does not contain the version or anything about the user. It uses `https` only and ignores the proxy settings of the system.
 - A newer version is announced once, by a notification of the desktop that opens the download page, and in the status bar. Ropewalk never downloads or installs anything.
-- "Check now" in the settings looks right away and shows the result.
+- "Check for updates" in the Help menu and "Check now" in the settings look right away and show the result, also if the daily check is off.
 - The choice belongs to the computer and is not exported.
 - The answer is untrusted input: limited in size, and only a valid version number is shown.
 - `--no-default-features` builds Ropewalk without all this, for packages that are updated in another way.

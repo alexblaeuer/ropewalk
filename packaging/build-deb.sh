@@ -11,6 +11,8 @@ ROOT=$OUT/root
 VERSION=$(sed -n '/^\[workspace.package\]/,/^\[dep/s/^version = "\(.*\)"/\1/p' Cargo.toml)
 MAINTAINER=$(sed -n 's/^authors = \["\(.*\)"\]/\1/p' Cargo.toml)
 WEBSITE=$(sed -n 's/^repository = "\(.*\)"/\1/p' Cargo.toml)
+# A tilde sorts before the final release: 1.0.0~rc1 is older than 1.0.0.
+DEB_VERSION=$(echo "$VERSION" | sed 's/-/~/')
 ARCH=$(dpkg --print-architecture)
 
 # No paths of this computer in the program.
@@ -35,18 +37,22 @@ gzip -9nc packaging/ropewalk.1 > "$ROOT/usr/share/man/man1/ropewalk.1.gz"
 RELEASED=$(sed -n "s/.*<release version=\"$VERSION\" date=\"\(.*\)\".*/\1/p" "packaging/$ID.metainfo.xml")
 [ -n "$RELEASED" ] || { echo "version $VERSION is missing in $ID.metainfo.xml" >&2; exit 1; }
 gzip -9n > "$ROOT/$DOC/changelog.gz" <<END
-ropewalk ($VERSION) unstable; urgency=medium
+ropewalk ($DEB_VERSION) unstable; urgency=medium
 
   * Release $VERSION. See $WEBSITE
 
  -- $MAINTAINER  $(LC_ALL=C date -u -R -d "$RELEASED")
 END
+# The standard library of Rust is in the program too.
+RUST_NOTICE=$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html
+[ -f "$RUST_NOTICE" ] || { echo "$RUST_NOTICE is missing. Use a toolchain from rustup" >&2; exit 1; }
+gzip -9nc "$RUST_NOTICE" > "$ROOT/$DOC/rust-standard-library.html.gz"
 cat > "$ROOT/$DOC/copyright" <<END
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Ropewalk
 Source: $WEBSITE
 Comment: The program contains Rust crates under other licences. They are listed
- in third-party-licenses.gz in this folder.
+ in third-party-licenses.gz and rust-standard-library.html.gz in this folder.
 
 Files: *
 Copyright: 2026 Alex Bläuer
@@ -73,7 +79,7 @@ rm -r "$ROOT/debian"
 [ -n "$DEPENDS" ] || { echo "the needed libraries were not found" >&2; exit 1; }
 cat > "$ROOT/DEBIAN/control" <<END
 Package: ropewalk
-Version: $VERSION
+Version: $DEB_VERSION
 Architecture: $ARCH
 Maintainer: $MAINTAINER
 Installed-Size: $(du -sk "$ROOT/usr" | cut -f1)
@@ -89,6 +95,8 @@ Description: SSH session manager with tabs and split panes
  One command can be sent to many sessions. Sessions can be logged, go through
  jump hosts, and highlight chosen words. Devices can be read from NetBox.
 END
-DEB=$OUT/ropewalk_${VERSION}_$ARCH.deb
+# Without packages of earlier versions, so that only this one is published.
+rm -f "$OUT"/ropewalk_*.deb
+DEB=$OUT/ropewalk_${DEB_VERSION}_$ARCH.deb
 dpkg-deb --root-owner-group --build "$ROOT" "$DEB"
 echo "$DEB"

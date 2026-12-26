@@ -224,6 +224,40 @@ fn open_download_page(safe: &Rc<Safe>) {
     );
 }
 
+/// Looks right away, also if the daily check is off, and shows the result.
+pub fn show(safe: &Rc<Safe>) {
+    let dialog = adw::AlertDialog::new(Some("Check for updates"), Some("Checking…"));
+    dialog.add_responses(&[(CANCEL, "Close")]);
+    dialog.set_close_response(CANCEL);
+    let (safe, shown) = (safe.clone(), dialog.downgrade());
+    let asking = safe.clone();
+    glib::spawn_future_local(async move {
+        let newer = find_newer(&asking).await;
+        // It may have been closed meanwhile.
+        let Some(dialog) = shown.upgrade() else {
+            return;
+        };
+        match newer {
+            Ok(Some(version)) => {
+                dialog.set_heading(Some(&format!("Ropewalk {version} is available")));
+                dialog.set_body(&format!("You have version {VERSION}."));
+                dialog.add_responses(&[(CONTINUE, "Open download page")]);
+                dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Suggested);
+                dialog.set_default_response(Some(CONTINUE));
+            }
+            Ok(None) => dialog.set_body(&format!(
+                "No newer version found. You have version {VERSION}."
+            )),
+            Err(error) => dialog.set_body(&error.to_string()),
+        }
+    });
+    glib::spawn_future_local(async move {
+        if safe.ask(dialog, false).await == CONTINUE {
+            open_download_page(&safe);
+        }
+    });
+}
+
 /// For the settings: a button that looks right away, and the result next to it,
 /// where it is seen without scrolling. A link to a newer version takes the place
 /// of the button.
