@@ -47,6 +47,22 @@ ropewalk -i ~/.ssh/id_ed25519 admin@web-01 admin@web-02:2222
 
 **Help > Keyboard shortcuts** lists all keys.
 
+## NetBox
+
+Add a server under **Inventory**. It must run NetBox 4.7 or newer.
+
+**Token:** create a v2 API token with **Write enabled** off, best for a user of its own. Enter all of it, including `nbt_`. NetBox shows it only once. Old v1 tokens work too, but are due to disappear with NetBox 5.0.
+
+**Permissions:** the user of the token needs the action **view** for these object types:
+
+| Object types | Needed for |
+|---|---|
+| Region, site group, site, location, device role, platform | Every sync |
+| Device, virtual machine | Every sync, unless you leave out that kind in the server's settings |
+| Manufacturer, device type, tenant, tag | Only to choose values for these filters |
+
+If a permission has constraints, for example only one site, everything else is missing in Ropewalk without a message.
+
 ## Where things are kept
 
 | Place | Content |
