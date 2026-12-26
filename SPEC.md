@@ -26,13 +26,27 @@ Items marked **[assumed]** were not confirmed by the user. They are sensible def
 
 Do not build these in v1 and add no code for them. Only keep the data model open to them (stable IDs, a file version number).
 
-- **Connecting:** port forwarding, proxy support, smart cards, X11 forwarding, serial console, Telnet, local shell in a tab, RDP and VNC, SSH agent forwarding, SSH certificates
-- **Terminal:** copy on select, clickable links, own keyboard shortcuts, session lock
-- **Organising:** favourites and recent, import from CSV or SecureCRT, reopen last sessions, move a tab to its own window, online check
-- **Automation:** saved commands as buttons, scripting, daily log files and log headers
-- **Files:** SFTP file browser, Zmodem transfer
-- **Integration:** KeePass logins, device lists from a script, other remote inventories than NetBox (section 15 has the interface for them), updating copied devices from NetBox, team sharing, Proxmox, VMware and Hyper-V
+- **Connecting:** port forwarding, proxy support, smart cards, X11 forwarding, serial console, Telnet, local shell in a tab, RDP and VNC, SSH agent forwarding, SSH certificates, console server as a second way to a device, automatic reconnect
+- **Terminal:** copy on select, clickable links, own keyboard shortcuts, session lock, own colour schemes, cursor style and line height, number of matches in the search, saving the scrollback to a file, details on hover (manufacturer of a MAC address, NetBox entry of an IP address)
+- **Pasting:** editing the text before it is sent, clean-up rules (for example remove comments or prompts), pause between lines for slow devices, clipboard history
+- **Organising:** favourites and recent, import from CSV or SecureCRT, reopen last sessions, move a tab to its own window, online check, import from `~/.ssh/config`, PuTTY, MobaXterm, Termius and Excel, tags on connections, command palette, pinned tabs, "close other tabs", desktop notification when a session drops, restoring deleted items after a restart
+- **Automation:** saved commands as buttons, scripting, daily log files and log headers, saved command sets that run on many devices and keep the output of each, live typing to several sessions
+- **Logs:** search in all logs, compare two logs or outputs side by side, start and stop by hand, hide known secrets, encrypted logs, session recording with playback
+- **Files:** SFTP file browser, Zmodem transfer, SCP for devices without SFTP
+- **Network devices:** detect the manufacturer and choose a highlight set for it, command output as a table (TextFSM), search collected tables for a MAC or IP address, checks with expected values or against an earlier state, export of results as CSV or PDF
+- **Changes:** change plans with checks before and after, approval for each device and a way back, use of the device's own rollback (for example `commit confirmed`), history of changes, warning before dangerous commands, configurations from a template (Jinja) and a table of values
+- **Monitoring:** reachability, latency and packet loss of many hosts, also during a change, interface state and load over SNMP, network map from neighbour data, packet capture and a viewer for it
+- **Notes:** history of problems and solutions for each device, runbooks in Markdown
+- **AI assistant (optional):** explain output and suggest commands, with an own key or a local model, access for external assistants over MCP
+- **Integration:** KeePass logins, device lists from a script, other remote inventories than NetBox (section 15 has the interface for them), updating copied devices from NetBox, team sharing, Proxmox, VMware and Hyper-V, unlocking the vault through the keyring of the desktop, encrypted sync between own computers, shared terminals, requests to the REST API of a device, central server with roles and audit log
 - **Platforms:** Windows, macOS
+
+Some of these touch rules of this project. Before one is planned, the user decides on:
+
+- **AI assistant:** terminal output would leave the computer unless the model is local. At least: off by default, secrets removed before sending, nothing sent to a device without approval, no access to the vault.
+- **Clipboard history, saved outputs, recordings and collected tables:** they can contain secrets, so storage and encryption have to be settled first.
+- **Sync, shared terminals and central server:** they need a service outside this computer and a new security design.
+- **Checks, changes and monitoring:** together they turn a session manager into a network automation tool. Decide on that direction before building the first part.
 
 ## 2. Platform and libraries
 
