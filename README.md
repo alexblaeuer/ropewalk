@@ -106,8 +106,6 @@ For packages that a package manager updates, `cargo build --release --no-default
 
 The code, tests and documentation of Ropewalk were written by Claude, an AI model from Anthropic, in Claude Code. The maintainer decided the scope and features, and tries the app out. Commits written this way have a `Co-Authored-By: Claude` line, and [CLAUDE.md](CLAUDE.md) has the instructions the AI works with.
 
-Ropewalk handles passwords and keys, but no independent expert has reviewed its security so far. Keep that in mind when you decide what to store in it.
-
 ## Licence
 
 Copyright © 2026 Alex Bläuer
