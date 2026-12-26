@@ -365,6 +365,14 @@ impl Default for VaultSettings {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CommandBarSettings {
+    /// Height of the text box in pixels, if the user has changed it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+}
+
 /// Applies to all session logs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -394,6 +402,8 @@ struct SettingsContent {
     vault: VaultSettings,
     #[serde(default)]
     log: LogSettings,
+    #[serde(default)]
+    command_bar: CommandBarSettings,
 }
 
 impl Default for SettingsContent {
@@ -403,6 +413,7 @@ impl Default for SettingsContent {
             window: WindowState::default(),
             vault: VaultSettings::default(),
             log: LogSettings::default(),
+            command_bar: CommandBarSettings::default(),
         }
     }
 }
@@ -520,6 +531,15 @@ impl Storage {
 
     pub async fn load_log_settings(&self) -> Result<LogSettings, StorageError> {
         self.load_part(|content| content.log).await
+    }
+
+    pub async fn load_command_bar(&self) -> Result<CommandBarSettings, StorageError> {
+        self.load_part(|content| content.command_bar).await
+    }
+
+    pub async fn save_command_bar(&self, bar: CommandBarSettings) -> Result<(), StorageError> {
+        self.save_part(move |content| content.command_bar = bar)
+            .await
     }
 
     async fn load_part<T: Send + 'static>(
@@ -761,6 +781,11 @@ mod tests {
             storage.load_log_settings().await,
             Ok(LogSettings::default())
         );
+        let bar = CommandBarSettings { height: Some(150) };
+        storage.save_command_bar(bar.clone()).await.unwrap();
+        storage.save_window(state.clone()).await.unwrap();
+        assert_eq!(storage.load_command_bar().await, Ok(bar));
+        assert_eq!(storage.load_window().await, Ok(state.clone()));
         let text = "version = 1\n[log]\ntimestamps = true\n";
         fs::write(folder.join("settings.toml"), text).unwrap();
         storage.save_window(state.clone()).await.unwrap();

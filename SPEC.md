@@ -240,9 +240,10 @@ Settings: font, light/dark/system colours, scrollback lines (default 10,000).
 - Enter starts a new line. Ctrl+Enter or the Send button sends. Alt+Up in the box brings back the previous command.
 - Lines are sent in order, each followed by Enter, without waiting for the previous command to finish. Blank lines at the end are dropped.
 - The Send button states what will happen, for example "Send 3 lines to 4".
-- Targets: panes in this tab, all sessions, or a chosen set. The bar always shows the exact count, and target panes are marked.
+- Targets: panes in this tab, all sessions, or a chosen set. The set is chosen in the "Send to" menu from a list of the open sessions, grouped by tab. It starts with the current targets, and sessions opened later are not added.
+- The bar always shows the exact count, and target panes are marked.
 - Default is "panes in this tab". The choice resets when the app restarts.
-- Sending to more than 5 sessions asks first, and shows the targets and the full text **[assumed]**.
+- Sending to more than 5 sessions asks first, and shows the targets and the full text. Only connected sessions count.
 - Only connected sessions receive the text. Afterwards the status bar reports "Sent to 7 of 8" and names those skipped.
 - History is kept in memory only, because commands may contain secrets.
 - Mirroring every keystroke live is not in v1.
@@ -265,7 +266,7 @@ Top row, in one line: logo and name, menu bar (`gtk::PopoverMenuBar`), then Comm
 | File | New connection, New folder, Quick connect, Open selected, Close pane, Import, Export |
 | Edit | Undo, Edit selected, Templates, Highlight sets, Settings |
 | View | Light or dark theme, command bar, expand all folders, collapse all folders |
-| Session | Split right, Split down |
+| Session | Split right, Split down, Find in scrollback |
 | Inventory | Add NetBox server, Sync now, Manage servers |
 | Vault | Credentials, Lock now or Unlock |
 

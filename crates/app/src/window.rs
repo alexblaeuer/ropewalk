@@ -26,7 +26,8 @@ const GOODBYE: Duration = Duration::from_secs(3);
 type Run<T> = fn(&Rc<T>);
 
 /// Actions that need a pane to act on, with their shortcuts.
-const PANE_ACTIONS: [(&str, &str, Run<Workspace>); 3] = [
+const PANE_ACTIONS: [(&str, &str, Run<Workspace>); 4] = [
+    ("find", "<Control><Shift>f", Workspace::find),
     ("close-pane", "<Control><Shift>w", Workspace::close_active),
     ("split-right", "<Control><Shift>e", |workspace| {
         workspace.split_active(Side::Right);
@@ -35,6 +36,9 @@ const PANE_ACTIONS: [(&str, &str, Run<Workspace>); 3] = [
         workspace.split_active(Side::Bottom);
     }),
 ];
+
+const SHOW_BAR: &str = "Command bar";
+const HIDE_BAR: &str = "Hide command bar";
 
 const TAB_ACTIONS: [(&str, Run<Workspace>); 3] = [
     ("rename-tab", Workspace::rename_tab),
@@ -89,6 +93,12 @@ pub fn open(
             .build(),
     );
     header.pack_end(&theme_button());
+    let bar_button = gtk::Button::builder()
+        .label(SHOW_BAR)
+        .action_name("win.command-bar")
+        .focus_on_click(false)
+        .build();
+    header.pack_end(&bar_button);
 
     let window = adw::ApplicationWindow::builder()
         .application(app)
@@ -120,6 +130,12 @@ pub fn open(
         }
     });
     tree.replace(Rc::downgrade(&panel));
+    workspace
+        .command_bar
+        .root
+        .connect_visible_notify(move |bar| {
+            bar_button.set_label(if bar.is_visible() { HIDE_BAR } else { SHOW_BAR });
+        });
     add_actions(app, &window, &workspace, &panel);
     let safe = workspace.safe.clone();
     show_vault_state(&window, &workspace, &panel);
@@ -139,6 +155,7 @@ pub fn open(
     glib::spawn_future_local(async move {
         safe.load().await;
         panel.load().await;
+        workspace.load().await;
         window.present();
         if !workspace.has_pane() {
             panel.focus();
@@ -172,6 +189,7 @@ fn menu_bar() -> gtk::PopoverMenuBar {
             "View",
             &[
                 ("Light or dark theme", "win.switch-theme", ""),
+                ("Show or hide command bar", "win.command-bar", ""),
                 ("Expand all folders", "win.expand-all", ""),
                 ("Collapse all folders", "win.collapse-all", ""),
             ],
@@ -181,6 +199,7 @@ fn menu_bar() -> gtk::PopoverMenuBar {
             &[
                 ("Split right", "win.split-right", ""),
                 ("Split down", "win.split-down", ""),
+                ("Find in scrollback", "win.find", ""),
             ],
         ),
     ] {
@@ -258,6 +277,14 @@ fn add_actions(
         add_action(window, dialogs, &workspace.safe, name, run);
     }
     app.set_accels_for_action("win.open-selected", &["<Control><Shift>t"]);
+    add_action(
+        window,
+        dialogs,
+        workspace,
+        "command-bar",
+        Workspace::toggle_command_bar,
+    );
+    app.set_accels_for_action("win.command-bar", &["<Control><Shift>b"]);
     let theme = gio::SimpleAction::new("switch-theme", None);
     theme.connect_activate(|_, _| switch_theme());
     window.add_action(&theme);
@@ -331,6 +358,7 @@ fn close_with_care(
         }
         workspace.close_all();
         let safe = workspace.safe.clone();
+        let looks = workspace.clone();
         let (hold, sessions, panel) = (app.hold(), sessions.clone(), panel.clone());
         glib::spawn_future_local(async move {
             if glib::future_with_timeout(GOODBYE, panel.save_all())
@@ -338,6 +366,12 @@ fn close_with_care(
                 .is_err()
             {
                 tracing::warn!("the connections could not be saved in time");
+            }
+            if glib::future_with_timeout(GOODBYE, looks.save_all())
+                .await
+                .is_err()
+            {
+                tracing::warn!("the settings could not be saved in time");
             }
             let vault = &safe.vault;
             if glib::future_with_timeout(GOODBYE, vault.finished())

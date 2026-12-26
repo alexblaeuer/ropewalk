@@ -2,6 +2,7 @@
 
 pub mod address;
 pub mod book;
+pub mod broadcast;
 mod files;
 pub mod known_hosts;
 pub mod layout;

@@ -110,7 +110,7 @@ impl TreePanel {
             side.append(&details);
             menu.set_parent(&side);
             let this = weak.clone();
-            let split = SideSplit::new(&side, &workspace.root, move |width| {
+            let split = SideSplit::new(&side, &workspace.area, move |width| {
                 if let Some(panel) = this.upgrade() {
                     panel.looks.borrow_mut().tree_width = Some(width);
                     panel.save_looks_soon();
@@ -432,7 +432,7 @@ impl TreePanel {
                 }
                 if let Some(panel) = weak.upgrade() {
                     let focus = split.root().and_then(|root| root.focus());
-                    let sessions = &panel.workspace.root;
+                    let sessions = &panel.workspace.area;
                     if focus.is_none_or(|focus| !focus.is_ancestor(sessions))
                         && !panel.workspace.dialogs.is_busy()
                     {

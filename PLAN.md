@@ -58,11 +58,11 @@ Done when:
 
 ## M6: Command bar
 Done when:
-- [ ] One line and several lines reach exactly the marked panes and no others, in order
-- [ ] The text box can be resized and remembers its height
-- [ ] Disconnected targets are skipped and reported
-- [ ] Confirmations appear as specified
-- [ ] Ctrl+Shift+F finds text in the scrollback
+- [x] One line and several lines reach exactly the marked panes and no others, in order
+- [x] The text box can be resized and remembers its height
+- [x] Disconnected targets are skipped and reported
+- [x] Confirmations appear as specified
+- [x] Ctrl+Shift+F finds text in the scrollback
 
 **Checkpoint: from here Ropewalk is usable for daily work.** Use it for a few days and collect what bothers you before going on.
 

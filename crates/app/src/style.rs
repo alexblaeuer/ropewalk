@@ -107,6 +107,27 @@ headerbar {{ border-bottom: 1px solid {line}; }}
     color: #A6B9BB;
 }}
 .pane-header button:hover {{ color: #F6F8F8; background: #24383D; }}
+.pane-header.receives {{ box-shadow: inset 0 2px #F0B429; }}
+.receives-dot {{
+    min-width: 7px;
+    min-height: 7px;
+    border-radius: 50%;
+    background: #F0B429;
+}}
+.find {{ padding: 3px 6px 3px 12px; border-top: 1px solid #24383D; border-bottom: 1px solid #24383D; }}
+.find entry {{ min-height: 26px; background: #1C2C30; color: #E3ECEC; }}
+.find button {{ min-width: 24px; min-height: 22px; padding: 0; color: #A6B9BB; }}
+.command-bar {{ background: {window}; border-top: 1px solid {line}; padding: 0 10px 8px 10px; }}
+.command-bar .grip {{ min-height: 11px; }}
+.command-bar .handle {{ min-width: 32px; min-height: 3px; border-radius: 2px; background: {text_secondary}; }}
+.command-bar .grip:hover .handle {{ background: {main_button}; }}
+.command-bar .grip:focus-visible .handle {{ background: #F0B429; }}
+.command-bar .controls {{ padding: 0 0 6px 2px; }}
+.command-bar .controls button {{ padding: 3px 10px; min-height: 22px; }}
+.command-bar button.send {{ background: {panel}; border: 1px solid {line}; }}
+.command-bar .lines {{ background: {panel}; border: 1px solid {line}; border-radius: 6px; }}
+.command-bar .lines textview, .command-bar .lines textview > text {{ background: none; }}
+.command-bar .lines:focus-within {{ outline: 2px solid #F0B429; outline-offset: -2px; }}
 .drop-mark {{ background: alpha(#74CBC3, 0.3); border: 2px solid #74CBC3; }}
 paned > separator.wide {{
     min-width: {divider}px;

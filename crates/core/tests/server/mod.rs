@@ -1,6 +1,7 @@
 //! A small SSH server for tests. Its "shell" repeats what it gets and knows a
 //! few commands: `exit`, `drop` and `flood <bytes>`.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -57,6 +58,8 @@ impl Setup {
     }
 }
 
+type Received = Arc<Mutex<HashMap<usize, Vec<u8>>>>;
+
 pub struct TestServer {
     pub port: u16,
     pub host_key: PublicKey,
@@ -65,6 +68,8 @@ pub struct TestServer {
     pub open: Arc<AtomicUsize>,
     /// Who tried to log in last with a password.
     pub user: Arc<Mutex<String>>,
+    /// Everything typed, by connection.
+    pub received: Received,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -92,11 +97,17 @@ impl TestServer {
             logins: logins.clone(),
             user: user.clone(),
             line: Vec::new(),
+            received: Received::default(),
+            number: 0,
         };
+        let received = shell.received.clone();
         let counter = open.clone();
         let task = tokio::spawn(async move {
+            let mut number = 0;
             while let Ok((stream, _)) = listener.accept().await {
-                let (config, shell, counter) = (config.clone(), shell.clone(), counter.clone());
+                number += 1;
+                let (config, mut shell, counter) = (config.clone(), shell.clone(), counter.clone());
+                shell.number = number;
                 tokio::spawn(async move {
                     counter.fetch_add(1, Ordering::SeqCst);
                     if let Ok(session) = server::run_stream(config, stream, shell).await {
@@ -112,6 +123,7 @@ impl TestServer {
             logins,
             open,
             user,
+            received,
             task,
         }
     }
@@ -123,6 +135,8 @@ struct Shell {
     logins: Arc<AtomicUsize>,
     user: Arc<Mutex<String>>,
     line: Vec<u8>,
+    received: Received,
+    number: usize,
 }
 
 impl Shell {
@@ -245,6 +259,9 @@ impl server::Handler for Shell {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        let mut received = self.received.lock().unwrap();
+        received.entry(self.number).or_default().extend(data);
+        drop(received);
         self.line.extend_from_slice(data);
         if !self.line.ends_with(b"\r") {
             session.data(channel, data.to_vec())?;

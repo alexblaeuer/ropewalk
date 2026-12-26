@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{glib, pango};
+use ropewalk_core::broadcast::{Lines, button_text};
 use ropewalk_core::session::{HostKeyChoice, HostKeyProblem, HostKeyPrompt, Prompt, SecretKind};
 use secrecy::SecretString;
 
@@ -291,25 +292,7 @@ pub fn paste(text: &str, confirmed: impl FnOnce() + 'static) -> adw::AlertDialog
         Some(&heading),
         Some("The server may run each line at once."),
     );
-    let view = gtk::TextView::builder()
-        .editable(false)
-        .cursor_visible(false)
-        .monospace(true)
-        .top_margin(8)
-        .bottom_margin(8)
-        .left_margin(8)
-        .right_margin(8)
-        .build();
-    view.buffer().set_text(text);
-    let scrolled = gtk::ScrolledWindow::builder()
-        .child(&view)
-        .min_content_height(120)
-        .max_content_height(320)
-        .propagate_natural_height(true)
-        .width_request(480)
-        .has_frame(true)
-        .build();
-    dialog.set_extra_child(Some(&scrolled));
+    dialog.set_extra_child(Some(&show_text(text)));
     dialog.add_responses(&[(CANCEL, "Cancel"), (CONTINUE, "Paste")]);
     dialog.set_default_response(Some(CONTINUE));
     dialog.set_close_response(CANCEL);
@@ -320,6 +303,41 @@ pub fn paste(text: &str, confirmed: impl FnOnce() + 'static) -> adw::AlertDialog
         }
     });
     dialog
+}
+
+/// Asks before lines are sent to many sessions, and shows both.
+pub fn send(names: &[&str], lines: &Lines, confirmed: impl FnOnce() + 'static) -> adw::AlertDialog {
+    let heading = format!("{}?", button_text(lines.count(), names.len()));
+    let body = format!(
+        "These sessions run each line at once:\n{}",
+        names.join(", ")
+    );
+    let dialog = confirm(&heading, &body, "Send", confirmed);
+    dialog.set_extra_child(Some(&show_text(lines.text())));
+    // Holding Ctrl+Enter a little too long must not answer this.
+    dialog.set_default_response(Some(CANCEL));
+    dialog
+}
+
+fn show_text(text: &str) -> gtk::ScrolledWindow {
+    let view = gtk::TextView::builder()
+        .editable(false)
+        .cursor_visible(false)
+        .monospace(true)
+        .top_margin(8)
+        .bottom_margin(8)
+        .left_margin(8)
+        .right_margin(8)
+        .build();
+    view.buffer().set_text(text);
+    gtk::ScrolledWindow::builder()
+        .child(&view)
+        .min_content_height(120)
+        .max_content_height(320)
+        .propagate_natural_height(true)
+        .width_request(480)
+        .has_frame(true)
+        .build()
 }
 
 fn host_key(prompt: &HostKeyPrompt) -> adw::AlertDialog {

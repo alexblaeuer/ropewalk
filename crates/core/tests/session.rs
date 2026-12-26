@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use async_channel::Receiver;
 use ropewalk_core::Target;
+use ropewalk_core::broadcast::{Candidate, Choice, Lines};
 use ropewalk_core::known_hosts::KnownHosts;
 use ropewalk_core::log::{self, LocalTime};
 use ropewalk_core::session::{
@@ -868,4 +869,49 @@ async fn large_output_is_logged_completely() {
             assert_eq!(log, user.output);
         }
     }
+}
+
+#[tokio::test]
+async fn lines_reach_exactly_the_chosen_sessions_in_order() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    let mut users = Vec::new();
+    for _ in 0..4 {
+        let mut user = User::start(fixture.options(server.port), &["right"]);
+        user.connected().await.unwrap();
+        users.push(user);
+    }
+    // The last one is disconnected, the one before was not chosen.
+    users[3].type_text("exit\r");
+    users[3].end().await;
+    let candidates: Vec<_> = (0..4)
+        .map(|pane| Candidate {
+            pane,
+            name: format!("host-{pane}"),
+            in_tab: true,
+            connected: pane != 3,
+        })
+        .collect();
+    let targets = Choice::Chosen([0, 1, 3].into()).pick(&candidates);
+    let lines = Lines::new("first\n\nsecond\nthird\n\n").unwrap();
+    for target in &targets.receiving {
+        let user = &users[target.pane as usize];
+        user.session.as_ref().unwrap().send(lines.bytes()).unwrap();
+        // Shows that everything before has arrived. Without Enter, the test
+        // server repeats what it has.
+        user.type_text("<end>");
+    }
+    users[2].type_text("<end>");
+    for user in &mut users[..3] {
+        user.until_output("<end>").await;
+    }
+    let received = server.received.lock().unwrap().clone();
+    let expected = "first\r\rsecond\rthird\r<end>";
+    let mut received: Vec<_> = received
+        .into_values()
+        .map(|bytes| String::from_utf8(bytes).unwrap())
+        .collect();
+    received.sort();
+    assert_eq!(received, ["<end>", "exit\r", expected, expected]);
+    assert_eq!(targets.skipped[0].name, "host-3");
 }

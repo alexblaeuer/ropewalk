@@ -1,9 +1,12 @@
 //! Ropewalk: SSH sessions in a GTK window.
 
 mod args;
+mod bar_split;
+mod command_bar;
 mod credentials;
 mod dialogs;
 mod edit_dialog;
+mod find;
 mod icons;
 mod library;
 mod pane;

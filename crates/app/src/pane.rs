@@ -16,12 +16,14 @@ use ropewalk_core::tree::Id;
 use ropewalk_core::vault::{Credential, Status};
 use vte4::prelude::*;
 
+use crate::find::Find;
 use crate::library::Library;
 use crate::safe::{Found, Safe};
 use crate::term_view::TermView;
 use crate::tree_view::DraggedItems;
 use crate::{dialogs, icons};
 
+const RECEIVES: &str = "Receives commands";
 /// After this much output the window gets time to draw and react.
 const FEED_BEFORE_PAUSE: usize = 256 * 1024;
 
@@ -105,6 +107,9 @@ pub struct Pane {
     /// Covers the half that a dropped pane would get.
     drop_mark: gtk::Box,
     name_label: gtk::Label,
+    /// Shown while the command bar sends to this pane.
+    receives_dot: gtk::Box,
+    find: Rc<Find>,
     pub source: Source,
     /// Name and address as used last. For a saved connection that has been
     /// deleted, they stay.
@@ -153,14 +158,24 @@ impl Pane {
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .css_classes(["state"])
             .build();
+        let receives_dot = gtk::Box::builder()
+            .valign(gtk::Align::Center)
+            .visible(false)
+            .tooltip_text(RECEIVES)
+            .accessible_role(gtk::AccessibleRole::Img)
+            .css_classes(["receives-dot"])
+            .build();
+        receives_dot.update_property(&[gtk::accessible::Property::Label(RECEIVES)]);
         let header = gtk::Box::builder()
             .spacing(8)
             .css_classes(["pane-header"])
             .build();
+        header.append(&receives_dot);
         header.append(&name_label);
         header.append(&state_label);
 
         let view = TermView::new();
+        let find = Find::new(view.vte());
         let message = gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
@@ -175,6 +190,7 @@ impl Pane {
             .css_classes(["pane"])
             .build();
         content.append(&header);
+        content.append(&find.root);
         content.append(&view);
         content.append(&message);
         let drop_mark = gtk::Box::builder()
@@ -197,6 +213,8 @@ impl Pane {
             message,
             drop_mark,
             name_label,
+            receives_dot,
+            find,
             source,
             current: RefCell::new(current),
             library: library.clone(),
@@ -264,6 +282,28 @@ impl Pane {
         if self.active.replace(active) != active {
             self.show_state();
         }
+    }
+
+    /// Marks the pane as a target of the command bar.
+    pub fn set_receives(&self, receives: bool) {
+        self.receives_dot.set_visible(receives);
+        if receives {
+            self.header.add_css_class("receives");
+        } else {
+            self.header.remove_css_class("receives");
+        }
+    }
+
+    /// Sends what the command bar contains. Returns whether the session took it.
+    pub fn send(&self, bytes: Vec<u8>) -> bool {
+        match &*self.session.borrow() {
+            Some(session) if self.is_connected() => session.send(bytes).is_ok(),
+            _ => false,
+        }
+    }
+
+    pub fn find(&self) {
+        self.find.open();
     }
 
     /// Ends the session and the connection.

@@ -3,14 +3,19 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
+use ropewalk_core::broadcast::{Candidate, Choice, Lines, Target, report};
 use ropewalk_core::layout::{Layout, Node, PaneId, Side, Size};
 use ropewalk_core::session::Sessions;
+use ropewalk_core::storage::CommandBarSettings;
 use ropewalk_core::tree::Id;
 use ropewalk_core::vault::Vault;
 
+use crate::bar_split::BarSplit;
+use crate::command_bar::{self, CommandBar, TabChoice};
 use crate::dialogs;
 use crate::library::Library;
 use crate::pane::{DraggedPane, Pane, Request, Source, State};
@@ -22,10 +27,18 @@ use crate::tree_view::DraggedItems;
 const DELETED: &str = "This connection was deleted, so it cannot be opened again.";
 /// More sessions than this at once are opened only after asking.
 const OPEN_WITHOUT_ASKING: usize = 10;
+const SAVE_HEIGHT_AFTER: Duration = Duration::from_millis(500);
 
 pub struct Workspace {
+    /// The sessions and the command bar.
+    pub area: BarSplit,
     /// The tabs, or a hint if there are none.
-    pub root: gtk::Stack,
+    root: gtk::Stack,
+    pub command_bar: Rc<CommandBar>,
+    /// Who gets what the command bar sends.
+    choice: RefCell<Choice>,
+    saving_height: RefCell<Option<glib::SourceId>>,
+    bar_height: Cell<Option<u32>>,
     pub status: StatusBar,
     pub dialogs: Rc<dialogs::Queue>,
     pub safe: Rc<Safe>,
@@ -59,6 +72,12 @@ impl Tab {
 
     fn active_pane(&self) -> Option<Rc<Pane>> {
         self.pane(self.active.get())
+    }
+
+    /// The name given by the user, or that of the active pane.
+    fn title(&self) -> Option<String> {
+        let given = self.name.borrow().clone();
+        given.or_else(|| Some(self.active_pane()?.name()))
     }
 
     fn connected(&self) -> Vec<String> {
@@ -116,11 +135,7 @@ impl Tab {
             pane.set_active(panes.len() > 1 && pane.id == active);
         }
         let states: Vec<_> = panes.iter().map(|pane| pane.state()).collect();
-        let name = match (&*self.name.borrow(), self.active_pane()) {
-            (Some(name), _) => name.clone(),
-            (None, Some(pane)) => pane.name(),
-            (None, None) => return,
-        };
+        let Some(name) = self.title() else { return };
         // The state comes first, because long titles are cut off at the end.
         self.page.set_title(&match summary(&states) {
             Some(state) => format!("{state}: {name}"),
@@ -226,8 +241,19 @@ impl Workspace {
                     workspace.status.show(text);
                 }
             });
+            let this = weak.clone();
+            let command_bar = CommandBar::new(move |request| {
+                if let Some(workspace) = this.upgrade() {
+                    workspace.handle_bar(request);
+                }
+            });
             Self {
+                area: command_bar.below(&root),
                 root,
+                command_bar,
+                choice: RefCell::default(),
+                saving_height: RefCell::default(),
+                bar_height: Cell::default(),
                 status,
                 dialogs,
                 safe,
@@ -250,6 +276,10 @@ impl Workspace {
     fn connect_view(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.view.connect_selected_page_notify(move |_| {
+            // At once, so that nothing is sent to the tab that was shown before.
+            if let Some(workspace) = weak.upgrade() {
+                workspace.show_targets();
+            }
             let weak = weak.clone();
             // The new page takes the keyboard only once it is visible.
             glib::idle_add_local_once(move || {
@@ -387,8 +417,9 @@ impl Workspace {
     }
 
     fn focus_active(&self) {
-        // A dialog keeps the keyboard.
+        // A dialog keeps the keyboard, and so does the command bar.
         if !self.dialogs.is_busy()
+            && !self.command_bar.has_focus()
             && let Some(pane) = self.active_pane()
         {
             pane.focus();
@@ -401,6 +432,12 @@ impl Workspace {
 
     /// The keyboard goes back to where it was: the tree or a terminal.
     fn focus_after_dialog(self: &Rc<Self>, before: Option<gtk::Widget>) {
+        if let Some(before) = &before
+            && before.is_ancestor(&self.command_bar.root)
+        {
+            self.command_bar.focus();
+            return;
+        }
         if before.is_none_or(|before| before.is_ancestor(&self.root)) {
             self.focus_active();
             return;
@@ -444,7 +481,181 @@ impl Workspace {
         self.status.set_logging(logging);
         self.root
             .set_visible_child_name(if all == 0 { "hint" } else { "tabs" });
+        self.show_targets();
         (self.changed)(self);
+    }
+
+    // Command bar
+
+    pub fn toggle_command_bar(self: &Rc<Self>) {
+        let root = &self.command_bar.root;
+        if root.is_visible() {
+            let had_focus = self.command_bar.has_focus();
+            root.set_visible(false);
+            if had_focus {
+                self.leave_command_bar();
+            }
+        } else {
+            root.set_visible(true);
+            self.command_bar.focus();
+        }
+        self.show_targets();
+    }
+
+    fn leave_command_bar(&self) {
+        match self.active_pane() {
+            Some(pane) => pane.focus(),
+            None => {
+                if let Some(focus) = &*self.focus_tree.borrow() {
+                    focus();
+                }
+            }
+        }
+    }
+
+    /// Finds out who gets what is sent, and shows it on the bar and the panes.
+    fn show_targets(&self) {
+        let selected = self.view.selected_page();
+        let tabs = self.tabs.borrow();
+        // In the order in which the tabs are shown.
+        let choices: Vec<_> = (0..self.view.n_pages())
+            .filter_map(|n| {
+                let page = self.view.nth_page(n);
+                let tab = tabs.iter().find(|tab| tab.page == page)?;
+                let order = tab.layout.borrow().panes();
+                let panes = order.into_iter().filter_map(|id| tab.pane(id));
+                Some(TabChoice {
+                    title: tab.title()?,
+                    panes: panes
+                        .map(|pane| Candidate {
+                            pane: pane.id,
+                            name: pane.name(),
+                            in_tab: selected.as_ref() == Some(&page),
+                            connected: pane.is_connected(),
+                        })
+                        .collect(),
+                })
+            })
+            .collect();
+        let candidates: Vec<_> = choices.iter().flat_map(|tab| tab.panes.clone()).collect();
+        let targets = self.choice.borrow().pick(&candidates);
+        let visible = self.command_bar.root.is_visible();
+        for tab in &*tabs {
+            for pane in &*tab.panes.borrow() {
+                pane.set_receives(visible && targets.receives(pane.id));
+            }
+        }
+        let choice = self.choice.borrow().clone();
+        self.command_bar.show_targets(&choice, choices, targets);
+    }
+
+    fn handle_bar(self: &Rc<Self>, request: command_bar::Request) {
+        use command_bar::Request;
+        match request {
+            Request::Send => self.send_lines(),
+            Request::Choose(choice) => {
+                self.choice.replace(choice);
+                self.show_targets();
+            }
+            Request::Resized(height) => self.save_height_soon(height),
+            Request::Leave => self.leave_command_bar(),
+        }
+    }
+
+    fn send_lines(self: &Rc<Self>) {
+        let Some(lines) = self.command_bar.lines() else {
+            return;
+        };
+        if self.dialogs.is_busy() {
+            return;
+        }
+        // Those that are marked, and no others.
+        let targets = self.command_bar.targets();
+        if targets.receiving.is_empty() {
+            self.status
+                .show("Nothing was sent, because no target is connected.");
+            return;
+        }
+        if !targets.needs_confirmation() {
+            self.send_now(&targets.receiving, &targets.skipped, lines);
+            return;
+        }
+        let names: Vec<_> = targets.receiving.iter().map(|t| t.name.as_str()).collect();
+        let (weak, confirmed) = (Rc::downgrade(self), lines.clone());
+        let known = targets.clone();
+        self.dialogs.show(dialogs::send(&names, &lines, move || {
+            if let Some(workspace) = weak.upgrade() {
+                workspace.send_now(&known.receiving, &known.skipped, confirmed);
+            }
+        }));
+    }
+
+    /// Some may have been disconnected or closed since they were listed.
+    fn send_now(&self, receiving: &[Target], skipped: &[Target], lines: Lines) {
+        let mut missed: Vec<_> = skipped.iter().map(|target| target.name.clone()).collect();
+        let mut sent = 0;
+        for target in receiving {
+            let tab = self.tab_with(target.pane);
+            let pane = tab.and_then(|tab| tab.pane(target.pane));
+            if pane.is_some_and(|pane| pane.send(lines.bytes())) {
+                sent += 1;
+            } else {
+                missed.push(target.name.clone());
+            }
+        }
+        self.status.show(&report(sent, &missed));
+        if sent > 0 {
+            self.command_bar.sent(lines);
+        }
+    }
+
+    pub fn find(self: &Rc<Self>) {
+        if let Some(pane) = self.active_pane() {
+            pane.find();
+        }
+    }
+
+    pub async fn load(&self) {
+        match self.library.storage.load_command_bar().await {
+            Ok(settings) => {
+                self.bar_height.set(settings.height);
+                self.command_bar.set_height(settings.height);
+            }
+            Err(error) => self.status.show(&error.to_string()),
+        }
+    }
+
+    fn save_height_soon(self: &Rc<Self>, height: Option<u32>) {
+        self.bar_height.set(height);
+        let weak = Rc::downgrade(self);
+        let timer = glib::timeout_add_local_once(SAVE_HEIGHT_AFTER, move || {
+            let Some(workspace) = weak.upgrade() else {
+                return;
+            };
+            workspace.saving_height.take();
+            glib::spawn_future_local(async move { workspace.save_height().await });
+        });
+        if let Some(old) = self.saving_height.replace(Some(timer)) {
+            old.remove();
+        }
+    }
+
+    async fn save_height(&self) {
+        let settings = CommandBarSettings {
+            height: self.bar_height.get(),
+        };
+        if let Err(error) = self.library.storage.save_command_bar(settings).await {
+            self.status.show(&error.to_string());
+        }
+    }
+
+    /// Before the program ends.
+    pub async fn save_all(&self) {
+        let waiting = self.saving_height.take();
+        if let Some(timer) = waiting {
+            timer.remove();
+            self.save_height().await;
+        }
     }
 
     // Opening
