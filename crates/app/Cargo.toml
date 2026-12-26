@@ -8,6 +8,12 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = ["update-check"]
+# Tells about new releases on GitHub. Leave it out where a package manager does
+# that.
+update-check = []
+
 [dependencies]
 adw.workspace = true
 async-channel.workspace = true

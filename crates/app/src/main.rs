@@ -33,6 +33,8 @@ mod term_view;
 mod transfers;
 mod tree_panel;
 mod tree_view;
+#[cfg(feature = "update-check")]
+mod updates;
 mod window;
 mod words;
 mod workspace;
@@ -114,12 +116,16 @@ fn main() -> ExitCode {
     );
     let vault = Vault::new(runtime.handle().clone(), storage::data_folder());
     let sources = Sources::new(runtime.handle().clone());
+    #[cfg(feature = "update-check")]
+    let releases = updates::releases(runtime.handle().clone());
     app.connect_activate(move |app| {
         let library = Library::new(
             storage.clone(),
             Transfer::new(storage.clone(), vault.clone()),
             sessions.clone(),
             sources.clone(),
+            #[cfg(feature = "update-check")]
+            releases.clone(),
         );
         window::open(app, &sessions, &library, &vault, start.clone());
     });

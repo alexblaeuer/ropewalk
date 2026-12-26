@@ -14,6 +14,8 @@ use ropewalk_core::book::Book;
 use ropewalk_core::highlight::{HighlightSet, Highlighter, ReadySet};
 use ropewalk_core::inventory::{Inventory, ObjectRef, Remote, Server, Sources};
 use ropewalk_core::log::{self, LocalTime};
+#[cfg(feature = "update-check")]
+use ropewalk_core::releases::Releases;
 use ropewalk_core::rows::ConnectionId;
 use ropewalk_core::session::{Hop, Sessions};
 use ropewalk_core::settings::{Label, Logging, Login, Origin, Scheme, Settings};
@@ -98,6 +100,8 @@ pub struct Library {
     last_import: Cell<Option<Undo>>,
     pub sessions: Sessions,
     pub sources: Sources,
+    #[cfg(feature = "update-check")]
+    pub releases: Releases,
     book: RefCell<Book>,
     /// What the file contains.
     saved: RefCell<Book>,
@@ -135,6 +139,7 @@ impl Library {
         transfer: Transfer,
         sessions: Sessions,
         sources: Sources,
+        #[cfg(feature = "update-check")] releases: Releases,
     ) -> Rc<Self> {
         Rc::new(Self {
             storage,
@@ -142,6 +147,8 @@ impl Library {
             last_import: Cell::default(),
             sessions,
             sources,
+            #[cfg(feature = "update-check")]
+            releases,
             book: RefCell::default(),
             saved: RefCell::default(),
             saving: Cell::default(),

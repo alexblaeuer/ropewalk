@@ -671,6 +671,21 @@ pub struct CommandBarSettings {
     pub height: Option<u32>,
 }
 
+/// About looking for new versions. It belongs to this computer and is not
+/// exported.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Updates {
+    /// Whether to look. `None` if the user was not asked yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<bool>,
+    /// In seconds since 1970.
+    pub last_check: u64,
+    /// The last version that the user was told about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub announced: Option<String>,
+}
+
 /// Applies to all session logs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -731,6 +746,8 @@ struct SettingsContent {
     terminal: TerminalSettings,
     #[serde(default)]
     appearance: AppearanceSettings,
+    #[serde(default)]
+    updates: Updates,
 }
 
 impl Default for SettingsContent {
@@ -743,6 +760,7 @@ impl Default for SettingsContent {
             command_bar: CommandBarSettings::default(),
             terminal: TerminalSettings::default(),
             appearance: AppearanceSettings::default(),
+            updates: Updates::default(),
         }
     }
 }
@@ -1002,6 +1020,18 @@ impl Storage {
 
     pub async fn save_command_bar(&self, bar: CommandBarSettings) -> Result<(), StorageError> {
         self.save_part(move |content| content.command_bar = bar)
+            .await
+    }
+
+    pub async fn load_updates(&self) -> Result<Updates, StorageError> {
+        self.load_part(|content| content.updates).await
+    }
+
+    pub async fn edit_updates(
+        &self,
+        change: impl FnOnce(&mut Updates) + Send + 'static,
+    ) -> Result<(), StorageError> {
+        self.save_part(move |content| change(&mut content.updates))
             .await
     }
 
@@ -1396,6 +1426,11 @@ mod tests {
         assert_eq!(storage.load_app_settings().await, Ok(expected.clone()));
         assert_eq!(expected.vault.lock_after_minutes, 5);
         assert_eq!(storage.load_window().await.unwrap().tree_width, Some(300));
+        assert_eq!(storage.load_updates().await, Ok(Updates::default()));
+        let edit = |updates: &mut Updates| updates.look = Some(false);
+        storage.edit_updates(edit).await.unwrap();
+        assert_eq!(storage.load_updates().await.unwrap().look, Some(false));
+        assert_eq!(storage.load_app_settings().await, Ok(expected.clone()));
 
         // Values outside the limits are neither saved nor used
         let before = fs::read_to_string(&path).unwrap();

@@ -1,5 +1,6 @@
 //! The settings page.
 
+use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
@@ -34,12 +35,25 @@ async fn edit(safe: &Rc<Safe>) {
             return;
         }
     };
+    #[cfg(feature = "update-check")]
+    let mut look = crate::updates::choice(safe).await;
     loop {
         let page = Page::new(settings);
+        #[cfg(feature = "update-check")]
+        let look_box = page.add_updates(safe, look);
         if safe.ask(page.dialog.clone(), false).await != CONTINUE {
             return;
         }
         settings = page.read();
+        #[cfg(feature = "update-check")]
+        if look != Some(look_box.is_active()) {
+            look = Some(look_box.is_active());
+            if let Err(error) = crate::updates::save_choice(safe, look_box.is_active()).await {
+                let dialog = dialogs::problem("The settings were not saved", &error);
+                safe.ask(dialog, false).await;
+                continue;
+            }
+        }
         let Err(error) = safe.library.save_settings(settings.clone()).await else {
             safe.say("The settings were saved.");
             return;
@@ -52,6 +66,8 @@ async fn edit(safe: &Rc<Safe>) {
 
 struct Page {
     dialog: adw::AlertDialog,
+    grid: gtk::Grid,
+    rows: Cell<i32>,
     /// As they were when the dialog opened.
     start: AppSettings,
     theme: gtk::DropDown,
@@ -117,6 +133,8 @@ impl Page {
         scrollback.set_halign(gtk::Align::Start);
         let page = Rc::new(Self {
             dialog: save_dialog("Settings", None),
+            grid: grid(),
+            rows: Cell::default(),
             theme,
             scheme,
             system_font: check("Monospace font of the system", terminal.font.is_none()),
@@ -150,7 +168,6 @@ impl Page {
     }
 
     fn arrange(&self) {
-        let grid = grid();
         let logs = storage::data_folder().map(|folder| folder.join("logs"));
         let logs = logs.map_or_else(String::new, |folder| {
             format!("They are in {}.", folder.display())
@@ -200,24 +217,54 @@ impl Page {
                 ],
             ),
         ];
-        let mut row = 0;
         for (title, rows) in sections {
-            let title = gtk::Label::builder()
-                .label(title)
-                .xalign(0.0)
-                .margin_top(if row == 0 { 0 } else { 10 })
-                .css_classes(["heading"])
-                .accessible_role(gtk::AccessibleRole::Heading)
-                .build();
-            grid.attach(&title, 0, row, 2, 1);
-            row += 1;
-            for (label, widget) in rows {
-                grid_row(&grid, row, label, &widget);
-                row += 1;
-            }
+            self.add_section(title, rows);
         }
-        let content = with_footer(&grid, &[&self.error]);
+        let content = with_footer(&self.grid, &[&self.error]);
         self.dialog.set_extra_child(Some(&content));
+    }
+
+    /// Returns the box that switches the daily check on.
+    #[cfg(feature = "update-check")]
+    fn add_updates(&self, safe: &Rc<Safe>, look: Option<bool>) -> gtk::CheckButton {
+        let look = gtk::CheckButton::builder()
+            .label("Look for new versions once a day")
+            .active(look == Some(true))
+            .build();
+        self.add_section(
+            "Updates",
+            vec![
+                ("", look.clone().upcast()),
+                (
+                    "",
+                    note(
+                        "Asks GitHub, which sees your IP address but not your version. Nothing \
+                         is installed.",
+                    )
+                    .upcast(),
+                ),
+                ("", crate::updates::check_now(safe).upcast()),
+            ],
+        );
+        look
+    }
+
+    fn add_section(&self, title: &str, rows: Vec<(&str, gtk::Widget)>) {
+        let mut row = self.rows.get();
+        let title = gtk::Label::builder()
+            .label(title)
+            .xalign(0.0)
+            .margin_top(if row == 0 { 0 } else { 10 })
+            .css_classes(["heading"])
+            .accessible_role(gtk::AccessibleRole::Heading)
+            .build();
+        self.grid.attach(&title, 0, row, 2, 1);
+        row += 1;
+        for (label, widget) in rows {
+            grid_row(&self.grid, row, label, &widget);
+            row += 1;
+        }
+        self.rows.set(row);
     }
 
     fn refresh(&self) {

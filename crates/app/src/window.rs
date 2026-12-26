@@ -182,6 +182,8 @@ pub fn open(
         if !workspace.has_pane() {
             panel.focus();
         }
+        #[cfg(feature = "update-check")]
+        crate::updates::start(&safe);
     });
 }
 

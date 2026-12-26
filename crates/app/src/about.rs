@@ -10,7 +10,7 @@ use crate::safe::Safe;
 use crate::window::logo;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const WEBSITE: &str = env!("CARGO_PKG_REPOSITORY");
+pub const WEBSITE: &str = env!("CARGO_PKG_REPOSITORY");
 const LICENSE: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
 
 pub fn show(safe: &Rc<Safe>) {

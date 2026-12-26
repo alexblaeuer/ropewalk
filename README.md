@@ -25,6 +25,8 @@ Ropewalk needs Ubuntu 24.04 or newer, or another distribution with GTK 4.12, lib
 sudo apt install ./ropewalk_0.1.0_amd64.deb
 ```
 
+**Updates:** at the first start, Ropewalk asks whether it may look for new versions. If you agree, it asks GitHub once a day and notifies you. GitHub sees your IP address, but not your version. You can change this under **Edit > Settings**. It never installs anything: download the new package from the [latest release](https://github.com/alexblaeuer/ropewalk/releases/latest) and install it in the same way.
+
 To remove it, run `sudo apt remove ropewalk`. Your connections, vault and logs stay.
 
 ## First steps
@@ -90,6 +92,8 @@ The package, written to `target/deb/`, also needs `dpkg-dev` and `python3`:
 ```
 packaging/build-deb.sh
 ```
+
+For packages that a package manager updates, `cargo build --release --no-default-features` leaves out the check for new versions.
 
 [SPEC.md](SPEC.md) describes in detail what Ropewalk does.
 

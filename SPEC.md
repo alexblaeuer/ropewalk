@@ -20,6 +20,7 @@ Items marked **[assumed]** were not confirmed by the user. They are sensible def
 | Templates, editing many connections at once | 14 |
 | Remote inventory from one or more NetBox servers, read-only | 15 |
 | Encrypted import and export of the configuration | 16 |
+| Notification about new releases | 17 |
 
 ### Considered for future releases
 
@@ -64,7 +65,7 @@ Why VTE: it is the terminal engine behind GNOME Terminal, so colours, Unicode, s
 | `$XDG_CONFIG_HOME/ropewalk/templates.toml` | Connection templates |
 | `$XDG_CONFIG_HOME/ropewalk/highlights.toml` | Highlight sets |
 | `$XDG_CONFIG_HOME/ropewalk/inventories.toml` | Inventory servers with their source (for now only NetBox), filters and local connection settings. No tokens |
-| `$XDG_CONFIG_HOME/ropewalk/settings.toml` | App settings |
+| `$XDG_CONFIG_HOME/ropewalk/settings.toml` | App settings, and when the last check for a new release was |
 | `$XDG_DATA_HOME/ropewalk/vault.bin` | Encrypted credentials and tokens of inventory servers |
 | `$XDG_DATA_HOME/ropewalk/before-import/` | The files that the last import changed, as they were before, for "Undo import" (section 16) |
 | `$XDG_CACHE_HOME/ropewalk/inventory/<id>.json` | Last synced state of each inventory server, mode 0600 |
@@ -251,7 +252,7 @@ Settings: font, light/dark/system colours, scrollback lines (default 10,000).
 
 ## 9. Tests
 
-- Every section from 11 to 16 lists what must be tested there.
+- Every section from 11 to 17 lists what must be tested there.
 - Unit tests in `core`: storage round trip, damaged and newer files, folder move rules, inheritance of credentials and logging (several levels, override, off below on, after a move), vault (wrong password, changed bytes, changed header), known-hosts cases from section 6, log cleaning, file name cleaning, target selection.
 - Integration tests run a `russh` test server inside the test process: password, key, keyboard-interactive, wrong password, changed host key, sudden disconnect, resize, large output.
 - One manual check per release against a real OpenSSH server with `vim`, `htop` and `tmux`.
@@ -472,3 +473,16 @@ Test with `wiremock`: several pages, both token kinds, page address on another h
 - A damaged file, a wrong passphrase or a newer version gives a clear message and changes nothing.
 
 Test: round trip with and without credentials, no secret readable in the encrypted file, a plain export contains no secret, wrong passphrase, damaged file, each conflict choice, undo, file from a newer version, failed import, commands stay off, token not sent to a changed address.
+
+## 17. New releases
+
+- At the first start, Ropewalk asks once whether it may look for new versions. Without a yes, nothing is sent. The settings can change it.
+- Then it asks GitHub for the latest release at most once a day. Drafts and pre-releases do not count. After a failure it tries again an hour later, without a message.
+- The request does not contain the version or anything about the user. It uses `https` only and ignores the proxy settings of the system.
+- A newer version is announced once, by a notification of the desktop that opens the download page, and in the status bar. Ropewalk never downloads or installs anything.
+- "Check now" in the settings looks right away and shows the result.
+- The choice belongs to the computer and is not exported.
+- The answer is untrusted input: limited in size, and only a valid version number is shown.
+- `--no-default-features` builds Ropewalk without all this, for packages that are updated in another way.
+
+Test: comparing versions, strange answers, one check a day, no version in the request, errors of the server.
