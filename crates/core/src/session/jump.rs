@@ -52,8 +52,16 @@ impl Hop {
     /// The jump hosts of a connection, starting with the first one to connect
     /// to. `agent` is where the SSH agent listens.
     pub fn chain(tree: &Tree, id: Id, agent: Option<PathBuf>) -> Result<Vec<Self>, TreeError> {
-        tree.jumps(id)?
-            .into_iter()
+        Self::through(tree, tree.jumps(id)?, agent)
+    }
+
+    /// These connections one after the other.
+    pub fn through(
+        tree: &Tree,
+        ids: Vec<Id>,
+        agent: Option<PathBuf>,
+    ) -> Result<Vec<Self>, TreeError> {
+        ids.into_iter()
             .map(|id| {
                 let (item, target) = tree.get(id).zip(tree.target(id)).ok_or(TreeError::NoItem)?;
                 let login = match tree.effective(id, |s| &s.login).value {

@@ -3,6 +3,8 @@
 //! devices. Ropewalk only reads there, and what it reads is untrusted.
 
 mod address;
+mod copy;
+mod remote;
 mod source;
 mod view;
 
@@ -13,16 +15,41 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::address::DEFAULT_PORT;
+use crate::settings::{Highlight, Login, Settings};
 use crate::text::{clean, is_plain};
-use crate::tree::Id;
+use crate::tree::{Id, TreeError};
 
 pub(crate) use address::parse_address;
 pub use address::{is_same_server, is_unencrypted, tidy_address};
+pub use copy::{Copied, CopyPlan};
+pub use remote::{Content, GroupPath, Remote};
 pub use source::{Access, Answer, Catalog, Found, ReadError, Source, SourceError, Sources};
-pub use view::{Device, Group, Groups, Inventory, Node, Summary, View};
+pub use view::{Changes, Device, Group, Groups, Inventory, Node, Summary, View};
 
 pub(crate) const MAX_NAME: usize = 200;
 const MAX_CHOICES: usize = 500;
+/// So long the settings of a group are kept that the server no longer has, in
+/// case it returns.
+const KEEP_SETTINGS_SECONDS: u64 = 90 * 24 * 60 * 60;
+
+/// How often a server can be read by itself.
+pub const SYNC_MINUTES: [u32; 7] = [15, 30, 60, 4 * 60, 8 * 60, 12 * 60, 24 * 60];
+
+/// An object on a server. All texts are those of the source.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectRef {
+    pub server: Id,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: String,
+}
+
+impl ObjectRef {
+    pub(crate) fn is_valid(&self) -> bool {
+        is_key(&self.kind) && is_key(&self.id)
+    }
+}
 
 /// A kind of device, for example virtual machines.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,8 +201,31 @@ pub struct Server {
     pub levels: BTreeSet<String>,
     #[serde(default = "yes")]
     pub hide_empty: bool,
+    /// Read again by itself after so many minutes. One of [`SYNC_MINUTES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_minutes: Option<u32>,
     #[serde(default)]
     pub filters: Filters,
+    /// Apply to all of its devices. Like those of the groups, they are only
+    /// stored here and never sent anywhere.
+    #[serde(default, skip_serializing_if = "Settings::is_empty")]
+    pub settings: Settings,
+    #[serde(default, rename = "group", skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<GroupSettings>,
+}
+
+/// The settings of a group on a server. They apply wherever it appears.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupSettings {
+    pub level: String,
+    pub id: String,
+    /// As it was called last, to show it while the state is not known.
+    pub name: String,
+    /// Since when the server no longer has it, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone_since: Option<u64>,
+    pub settings: Settings,
 }
 
 fn default_port() -> u16 {
@@ -218,6 +268,12 @@ pub enum ServerError {
     NoToken,
     #[error("The API token contains characters that are not allowed.")]
     BadToken,
+    #[error("The time between two syncs must be from 15 minutes to 24 hours.")]
+    BadInterval,
+    #[error("Two groups have the same ID.")]
+    SameGroup,
+    #[error("{0}")]
+    Settings(#[from] TreeError),
 }
 
 fn is_key(text: &str) -> bool {
@@ -236,7 +292,10 @@ impl Server {
             connect_by_name: false,
             levels: BTreeSet::new(),
             hide_empty: true,
+            sync_minutes: None,
             filters: Filters::default(),
+            settings: Settings::default(),
+            groups: Vec::new(),
         }
     }
 
@@ -275,7 +334,117 @@ impl Server {
         if !choices().all(|choice| is_plain(&choice.name)) {
             return Err(ServerError::BadName);
         }
+        if self
+            .sync_minutes
+            .is_some_and(|m| !SYNC_MINUTES.contains(&m))
+        {
+            return Err(ServerError::BadInterval);
+        }
+        self.settings.check()?;
+        let mut seen = HashSet::new();
+        for group in &self.groups {
+            if !is_key(&group.level) || !is_key(&group.id) {
+                return Err(ServerError::BadKey);
+            }
+            if !is_plain(&group.name) {
+                return Err(ServerError::BadName);
+            }
+            if !seen.insert((&group.level, &group.id)) {
+                return Err(ServerError::SameGroup);
+            }
+            group.settings.check()?;
+        }
         Ok(())
+    }
+
+    /// Whether what was read with these settings is also enough for the others,
+    /// so that nothing has to be read again.
+    pub fn is_enough_for(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.address == other.address
+            && self.ca_file == other.ca_file
+            // Groups without devices may not have been read.
+            && (!self.hide_empty || other.hide_empty)
+            && self.filters.is_same_query(&other.filters)
+    }
+
+    /// Whether it is time to read it: once after each start, and then as often
+    /// as it is set. The times are in seconds since 1970.
+    pub fn is_due(&self, last_try: Option<u64>, now: u64) -> bool {
+        match (last_try, self.sync_minutes) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            // Also if the clock was set back.
+            (Some(last), Some(minutes)) => now < last || now - last >= u64::from(minutes) * 60,
+        }
+    }
+
+    // Settings
+
+    pub fn group_settings(&self, level: &str, id: &str) -> Option<&Settings> {
+        let mut groups = self.groups.iter();
+        let group = groups.find(|group| group.level == level && group.id == id)?;
+        Some(&group.settings)
+    }
+
+    pub fn set_group(&mut self, level: &str, id: &str, name: &str, settings: Settings) {
+        self.groups
+            .retain(|group| group.level != level || group.id != id);
+        if !settings.is_empty() {
+            self.groups.push(GroupSettings {
+                level: level.to_owned(),
+                id: id.to_owned(),
+                name: name.to_owned(),
+                gone_since: None,
+                settings,
+            });
+        }
+    }
+
+    /// After a complete sync: takes over new names, and forgets the settings of
+    /// groups that have been gone for a long time.
+    pub fn follow_groups(&mut self, groups: &Groups, now: u64) {
+        self.groups.retain_mut(|own| {
+            if let Some(group) = groups.get(&own.level, &own.id) {
+                own.name.clone_from(&group.name);
+                own.gone_since = None;
+                return true;
+            }
+            let since = *own.gone_since.get_or_insert(now);
+            now.saturating_sub(since) < KEEP_SETTINGS_SECONDS
+        });
+    }
+
+    /// Itself and its groups, as far as their own settings match. In words like
+    /// "HQ / Zurich".
+    pub fn uses(&self, matches: impl Fn(&Settings) -> bool) -> Vec<String> {
+        let own = matches(&self.settings).then(|| self.name.clone());
+        let groups = self.groups.iter().filter(|group| matches(&group.settings));
+        let groups = groups.map(|group| format!("{} / {}", self.name, group.name));
+        own.into_iter().chain(groups).collect()
+    }
+
+    fn all_settings(&mut self) -> impl Iterator<Item = &mut Settings> {
+        let groups = self.groups.iter_mut().map(|group| &mut group.settings);
+        std::iter::once(&mut self.settings).chain(groups)
+    }
+
+    /// Whatever uses this credential asks for the login instead.
+    pub fn forget_credential(&mut self, credential: Id) {
+        for settings in self.all_settings() {
+            if settings.uses_credential(credential) {
+                settings.login = Some(Login::default());
+            }
+        }
+    }
+
+    /// Whatever uses this highlight set has none from now on.
+    pub fn forget_highlight(&mut self, set: Id) {
+        for settings in self.all_settings() {
+            if settings.uses_highlight(set) {
+                settings.highlight = Some(Highlight::None);
+            }
+        }
     }
 }
 
@@ -313,7 +482,8 @@ pub(crate) fn clean_line(text: &str, max_chars: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    pub use super::view::tests::{sample, server};
     use super::*;
 
     #[test]
@@ -357,5 +527,61 @@ mod tests {
         server.filters.chosen.insert("sites".into(), vec![]);
         let unknown = ServerError::Unknown("sites".into());
         assert_eq!(shape.check(&server), Err(unknown));
+    }
+
+    #[test]
+    fn when_to_read_again() {
+        let mut server = server(&["site"]);
+        assert!(server.is_due(None, 1000));
+        assert!(!server.is_due(Some(1000), 1_000_000));
+        server.sync_minutes = Some(15);
+        assert!(!server.is_due(Some(1000), 1000 + 899));
+        assert!(server.is_due(Some(1000), 1000 + 900));
+        assert!(server.is_due(Some(1000), 10));
+        server.name = "HQ".into();
+        server.address = "https://n.example".into();
+        assert_eq!(server.check(), Ok(()));
+        server.sync_minutes = Some(1);
+        assert_eq!(server.check(), Err(ServerError::BadInterval));
+    }
+
+    #[test]
+    fn what_needs_another_read() {
+        let read = server(&["site"]);
+        let mut now = read.clone();
+        now.levels.clear();
+        now.name = "Other".into();
+        now.settings.login = Some(Login::default());
+        assert!(read.is_enough_for(&now));
+        now.hide_empty = false;
+        assert!(!read.is_enough_for(&now));
+        // But not the other way round
+        assert!(now.is_enough_for(&read));
+        now = read.clone();
+        now.filters.chosen.clear();
+        assert!(!read.is_enough_for(&now));
+    }
+
+    #[test]
+    fn deleted_things_are_no_longer_used() {
+        let (id, other) = (Id::new_v4(), Id::new_v4());
+        let settings = Settings {
+            login: Some(Login::Credential { id }),
+            highlight: Some(Highlight::Set(id)),
+            ..Settings::default()
+        };
+        let mut server = server(&["site"]);
+        server.name = "HQ".into();
+        server.settings = settings.clone();
+        server.set_group("site", "1", "Zurich", settings);
+        assert!(server.uses(|s| s.uses_credential(other)).is_empty());
+        let both = ["HQ", "HQ / Zurich"];
+        assert_eq!(server.uses(|s| s.uses_credential(id)), both);
+        assert_eq!(server.uses(|s| s.uses_highlight(id)), both);
+        server.forget_credential(id);
+        server.forget_highlight(id);
+        assert!(server.uses(|s| s.uses_credential(id)).is_empty());
+        assert_eq!(server.settings.login, Some(Login::default()));
+        assert_eq!(server.groups[0].settings.highlight, Some(Highlight::None));
     }
 }

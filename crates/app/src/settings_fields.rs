@@ -44,14 +44,18 @@ pub enum Purpose {
     /// One item, or `None` for a new one.
     Item(Option<Id>),
     Template,
+    /// An inventory server or one of its groups.
+    Inventory,
     /// Every list starts with "Leave unchanged".
     Several,
 }
 
 /// Where the values come from that are not set.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Above {
     Folder(Option<Id>),
+    /// What a group inherits, or `None` for the server itself.
+    Inventory(Option<Settings>),
     /// Not known yet, or not the same for all.
     Unknown,
 }
@@ -108,7 +112,7 @@ impl SettingsFields {
         };
         let own = match purpose {
             Purpose::Item(id) => id,
-            Purpose::Template | Purpose::Several => None,
+            Purpose::Template | Purpose::Inventory | Purpose::Several => None,
         };
         let (jumps, jump_names) = jumps(tree, own);
         let (highlights, highlight_names) = highlights(safe);
@@ -354,6 +358,19 @@ impl SettingsFields {
         Ok(settings)
     }
 
+    /// For an inventory server or a group with this name: also refuses a jump
+    /// host with too many others before it. One that is gone can stay, and is
+    /// reported when connecting.
+    pub fn read_for_inventory(&self, name: &str) -> Result<Settings, TreeError> {
+        let settings = self.read()?;
+        settings.check()?;
+        let jump = settings.jump.unwrap_or_default();
+        match self.tree.jumps_for_device(name, jump) {
+            Ok(_) | Err(TreeError::LostInventoryJump(_)) => Ok(settings),
+            Err(error) => Err(error),
+        }
+    }
+
     fn settings(&self) -> Settings {
         let at = |list| (self.place(list) as usize).checked_sub(1);
         Settings {
@@ -413,16 +430,23 @@ impl SettingsFields {
 
     /// Shows what is inherited, and only the fields that are needed.
     pub fn refresh(&self, above: Above) {
+        let from = match above {
+            Above::Folder(None) | Above::Inventory(None) => "Not set",
+            Above::Folder(Some(_)) | Above::Unknown => "From folder",
+            Above::Inventory(Some(_)) => "From above",
+        };
         for field in Field::ALL {
-            let text = match above {
-                Above::Unknown => "From folder".into(),
-                Above::Folder(parent) => {
-                    let from = match parent {
-                        Some(_) => "From folder",
-                        None => "Not set",
-                    };
-                    format!("{from} ({})", self.inherited(field, parent))
+            let value = match &above {
+                Above::Unknown => None,
+                Above::Folder(parent) => Some(self.inherited(field, *parent)),
+                Above::Inventory(settings) => {
+                    let settings = settings.clone().unwrap_or_default();
+                    Some(self.or_default(field, settings))
                 }
+            };
+            let text = match value {
+                Some(value) => format!("{from} ({value})"),
+                None => from.into(),
             };
             rename(self.list(field), self.before, &text);
         }
@@ -442,13 +466,32 @@ impl SettingsFields {
         let own_lines = self.place(&self.commands) == COMMANDS;
         self.lines_box.set_visible(own_lines);
         self.lines_note.set_visible(own_lines);
-        let logging = self.settings().logging.unwrap_or_else(|| match above {
+        let logging = self.settings().logging.unwrap_or_else(|| match &above {
+            Above::Inventory(settings) => {
+                let above = settings.as_ref().and_then(|settings| settings.logging);
+                above.unwrap_or_default()
+            }
             Above::Folder(parent) if self.purpose != Purpose::Several => {
-                self.tree.inherited(parent, |s| &s.logging).value
+                self.tree.inherited(*parent, |s| &s.logging).value
             }
             Above::Folder(_) | Above::Unknown => Logging::Off,
         });
         self.log_note.set_visible(logging != Logging::Off);
+    }
+
+    /// In words, one of these settings. What is not set has its usual value.
+    fn or_default(&self, field: Field, settings: Settings) -> String {
+        let scheme = self.safe.library.default_scheme();
+        let all = Settings {
+            commands: settings.commands.or(Some(Vec::new())),
+            logging: settings.logging.or(Some(Logging::default())),
+            colors: settings.colors.or(Some(scheme)),
+            highlight: settings.highlight.or(Some(Highlight::None)),
+            label: settings.label.or(Some(Label::None)),
+            jump: settings.jump.or(Some(Jump::None)),
+            login: settings.login.or(Some(Login::default())),
+        };
+        words::setting(field, &all, &self.tree, &self.safe)
     }
 
     /// In words, what something in this folder inherits.
@@ -473,7 +516,7 @@ impl SettingsFields {
                 let colors = tree.inherited(parent, |s| &s.colors);
                 values.colors = Some(match colors.origin {
                     Origin::Default => library.default_scheme(),
-                    Origin::Own | Origin::Folder(_) => colors.value,
+                    _ => colors.value,
                 });
             }
             Field::Highlight => {

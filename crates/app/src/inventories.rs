@@ -3,20 +3,25 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{glib, pango};
 use ropewalk_core::inventory::{Server, Source};
 use ropewalk_core::tree::Id;
+use ropewalk_core::vault::Status;
 
 use crate::dialogs::{self, CANCEL, CONTINUE};
 use crate::edit_dialog::note;
+use crate::library::{self, Library};
 use crate::safe::Safe;
 use crate::server_dialog::{Draft, ServerDialog};
 use crate::words;
 
-const UNUSABLE: &str = "The inventory servers cannot be used";
+pub const UNUSABLE: &str = "The inventory servers cannot be used";
 const NOT_SAVED: &str = "The server was not saved";
+/// How often to look whether it is time for a sync.
+const LOOK_EVERY: Duration = Duration::from_secs(60);
 
 /// The vault is needed for the tokens. Says so if there is a problem with the
 /// file, which may have been repaired in the meantime.
@@ -77,9 +82,13 @@ async fn edit(
             continue;
         }
         draft = editor.draft();
+        let id = draft.server.id;
+        let needs_sync = needs_sync(&safe.library, &draft.server, draft.token.is_some());
         match save(safe, &draft, is_new).await {
             Ok(()) => {
-                read(safe, draft.server.clone());
+                if needs_sync {
+                    sync(safe, id, true);
+                }
                 return Some(draft.server.id);
             }
             Err(problem) => {
@@ -101,12 +110,16 @@ async fn save(safe: &Rc<Safe>, draft: &Draft, is_new: bool) -> Result<(), String
         safe.changed();
         saved.map_err(|error| error.to_string())?;
     }
-    let mut all = safe.library.servers();
-    match all.iter_mut().find(|other| other.id == id) {
-        Some(old) => *old = draft.server.clone(),
-        None => all.push(draft.server.clone()),
-    }
-    let saved = safe.library.save_servers(all).await;
+    let mut server = draft.server.clone();
+    let change = |all: &mut Vec<Server>| match all.iter_mut().find(|other| other.id == id) {
+        Some(old) => {
+            // The dialog does not show these, and a sync may have changed them.
+            server.groups.clone_from(&old.groups);
+            *old = server;
+        }
+        None => all.push(server),
+    };
+    let saved = safe.library.change_servers(change).await;
     if saved.is_err() && is_new {
         // Nothing would ever use it.
         if let Err(error) = safe.vault.remove_token(id).await {
@@ -116,40 +129,169 @@ async fn save(safe: &Rc<Safe>, draft: &Draft, is_new: bool) -> Result<(), String
     saved.map_err(|error| error.to_string())
 }
 
-/// Reads a server in the background and keeps its state.
-fn read(safe: &Rc<Safe>, server: Server) {
+/// Edits one server, for example from the tree.
+pub fn edit_server(safe: &Rc<Safe>, id: Id) {
     let safe = safe.clone();
     glib::spawn_future_local(async move {
-        let name = &server.name;
-        safe.say(&format!("Reading “{name}”…"));
-        let token = match safe.vault.token(server.id) {
-            Ok(token) => token,
-            Err(error) => {
-                safe.say(&format!("“{name}” was not read. {error}"));
-                return;
-            }
-        };
-        let inventory = match safe.library.sources.sync(server.clone(), token).await {
-            Ok(inventory) => Arc::new(inventory),
-            Err(error) => {
-                safe.say(&format!("“{name}” was not read. {error}"));
-                return;
-            }
-        };
-        // It may have been removed or changed while it was being read.
-        if !safe.library.servers().contains(&server) {
+        if !is_usable(&safe).await {
             return;
         }
-        let summary = inventory.view(&server).summary;
-        let saved = safe.library.storage.save_inventory(server.id, inventory);
-        match saved.await {
-            Ok(()) => {
-                let text = words::summary(&summary);
-                safe.say(&format!("Read “{name}”: {text}."));
+        let Some(server) = safe.library.server(id) else {
+            return;
+        };
+        match safe.library.sources.get(&server.source) {
+            Ok(source) => {
+                edit(&safe, source, Some(server), false).await;
             }
-            Err(error) => safe.say(&error.to_string()),
+            Err(error) => {
+                safe.ask(dialogs::problem(UNUSABLE, &error.to_string()), false)
+                    .await;
+            }
         }
-        safe.changed();
+    });
+}
+
+// Sync
+
+/// Whether a server has to be read after it was changed like this.
+pub fn needs_sync(library: &Library, server: &Server, has_new_token: bool) -> bool {
+    let is_enough = library
+        .server(server.id)
+        .is_some_and(|old| old.is_enough_for(server));
+    let is_known = library
+        .remote(server.id)
+        .is_some_and(|remote| remote.state.is_some());
+    has_new_token || !is_enough || !is_known || library.sync_state(server.id).problem.is_some()
+}
+
+/// Reads a server in the background. Its last state stays until all of the new
+/// one is there. With `again`, a sync that is running starts from the
+/// beginning, because the server was changed.
+fn sync(safe: &Rc<Safe>, id: Id, again: bool) {
+    let library = &safe.library;
+    if library.sync_state(id).is_reading && !again {
+        return;
+    }
+    let running = library.syncs.borrow_mut().remove(&id);
+    if let Some(running) = running {
+        running.abort();
+    }
+    let Some(server) = library.server(id) else {
+        return;
+    };
+    library.set_sync(id, |sync| {
+        sync.is_reading = true;
+        sync.last_try = Some(library::now());
+    });
+    let work = {
+        let safe = safe.clone();
+        async move {
+            safe.say(&format!("Syncing “{}”…", server.name));
+            let result = read(&safe, &server).await;
+            safe.library.syncs.borrow_mut().remove(&id);
+            // It may have been removed meanwhile.
+            if safe.library.server(id).is_none() {
+                return;
+            }
+            let (text, problem) = match result {
+                Ok(text) => (text, None),
+                Err(problem) => {
+                    let text = format!("“{}” was not synced. {problem}", server.name);
+                    (text, Some(problem))
+                }
+            };
+            safe.library.set_sync(id, |sync| {
+                sync.is_reading = false;
+                sync.problem = problem;
+            });
+            safe.say(&text);
+            safe.changed();
+        }
+    };
+    // Starts later, so it cannot be done before it is in the list.
+    let running = glib::spawn_future_local(work);
+    library.syncs.borrow_mut().insert(id, running);
+}
+
+/// Returns what to tell the user.
+async fn read(safe: &Rc<Safe>, server: &Server) -> Result<String, String> {
+    let (library, id) = (&safe.library, server.id);
+    let token = safe.vault.token(id).map_err(|error| error.to_string())?;
+    let state = library.sources.sync(server.clone(), token).await;
+    let state = Arc::new(state.map_err(|error| error.to_string())?);
+    let (Some(now), Some(before)) = (library.server(id), library.remote(id)) else {
+        return Ok(String::new());
+    };
+    let text = match &before.state {
+        None => format!(
+            "Read “{}”: {}.",
+            now.name,
+            words::summary(&state.view(&now).summary)
+        ),
+        Some(old) => match words::changes(state.changes_since(old)) {
+            Some(changes) => format!("Synced “{}”: {changes}.", now.name),
+            None => format!("Synced “{}”: nothing has changed.", now.name),
+        },
+    };
+    library.set_state(id, state.clone());
+    let follow = |servers: &mut Vec<Server>| {
+        if let Some(server) = servers.iter_mut().find(|server| server.id == id) {
+            server.follow_groups(&state.groups, library::now());
+        }
+    };
+    let followed = library.change_servers(follow).await;
+    let saved = library.storage.save_inventory(id, state.clone()).await;
+    // It is shown all the same, but may be gone after a restart.
+    match followed.and(saved) {
+        Ok(()) => Ok(text),
+        Err(error) => Ok(format!("{text} {error}")),
+    }
+}
+
+/// Syncs these servers, or all of them. The vault is needed for the tokens.
+pub fn sync_now(safe: &Rc<Safe>, only: Option<Id>) {
+    let safe = safe.clone();
+    glib::spawn_future_local(async move {
+        if !is_usable(&safe).await {
+            return;
+        }
+        let servers = safe.library.servers();
+        if servers.is_empty() {
+            safe.say("There are no inventory servers yet.");
+        }
+        for server in servers {
+            if only.is_none_or(|only| only == server.id) {
+                sync(&safe, server.id, false);
+            }
+        }
+    });
+}
+
+/// Once after the start and then as often as it is set. Only while the vault is
+/// open: nobody is asked for the master password just for this.
+pub fn sync_by_itself(safe: &Rc<Safe>) {
+    let sync_due = {
+        let safe = Rc::downgrade(safe);
+        move || {
+            let Some(safe) = safe.upgrade() else {
+                return false;
+            };
+            if safe.vault.status() == Status::Open {
+                for server in safe.library.servers() {
+                    let last_try = safe.library.sync_state(server.id).last_try;
+                    let is_known = safe.library.sources.get(&server.source).is_ok();
+                    if is_known && server.is_due(last_try, library::now()) {
+                        sync(&safe, server.id, false);
+                    }
+                }
+            }
+            true
+        }
+    };
+    safe.on_change(sync_due.clone());
+    glib::timeout_add_local(LOOK_EVERY, move || match sync_due() {
+        true => glib::ControlFlow::Continue,
+        false => glib::ControlFlow::Break,
     });
 }
 
@@ -234,16 +376,14 @@ async fn manage(safe: &Rc<Safe>) {
         let manager = manager.clone();
         glib::spawn_future_local(async move { manager.remove_selected().await });
     });
-    manager.refresh(None).await;
+    manager.refresh(None);
     // A server that was just read.
     let weak = Rc::downgrade(&manager);
     safe.on_change(move || {
         let manager = weak.upgrade();
         if let Some(manager) = manager.clone() {
-            glib::spawn_future_local(async move {
-                let selected = manager.selected().map(|server| server.id);
-                manager.refresh(selected).await;
-            });
+            let selected = manager.selected().map(|server| server.id);
+            manager.refresh(selected);
         }
         manager.is_some()
     });
@@ -290,27 +430,31 @@ impl Manager {
     }
 
     /// What is known of a server.
-    async fn state(&self, server: &Server) -> String {
-        match self.safe.library.storage.load_inventory(server.id).await {
-            Ok(Some(inventory)) => {
-                let summary = inventory.view(server).summary;
-                let text = words::summary(&summary);
-                format!("{text}, read {}", words::time(inventory.read_at))
-            }
-            Ok(None) => "Not read yet".into(),
-            Err(error) => error.to_string(),
+    fn state(&self, server: &Server) -> String {
+        let library = &self.safe.library;
+        let sync = library.sync_state(server.id);
+        let remote = library.remote(server.id);
+        let state = remote.and_then(|remote| {
+            let read_at = remote.state.as_ref()?.read_at;
+            let text = words::summary(&remote.summary);
+            Some(format!("{text}, synced {}", words::time(read_at)))
+        });
+        match (sync.is_reading, sync.problem) {
+            (true, _) => "Syncing…".into(),
+            (false, Some(problem)) => problem,
+            (false, None) => state.unwrap_or("Not synced yet".into()),
         }
     }
 
     /// Shows the servers and selects this one, or the first one.
-    async fn refresh(&self, select: Option<Id>) {
+    fn refresh(&self, select: Option<Id>) {
         let servers = self.safe.library.servers();
         let mut texts = Vec::new();
         for server in &servers {
             texts.push([
                 (server.name.clone(), "title"),
                 (self.place(server), "secondary"),
-                (self.state(server).await, "secondary"),
+                (self.state(server), "secondary"),
             ]);
         }
         // Not `remove_all`, which also removes the text for an empty list.
@@ -342,8 +486,8 @@ impl Manager {
 
     /// The row and the button that had the keyboard may be gone. Without a
     /// focus, Escape would not close the dialog.
-    async fn refresh_and_focus(&self, select: Option<Id>) {
-        self.refresh(select).await;
+    fn refresh_and_focus(&self, select: Option<Id>) {
+        self.refresh(select);
         match self.list.selected_row() {
             Some(row) => row.grab_focus(),
             None => self.add.first().is_some_and(|add| add.grab_focus()),
@@ -369,7 +513,7 @@ impl Manager {
         glib::spawn_future_local(async move {
             let before = manager.selected().map(|server| server.id);
             let saved = edit(&manager.safe, source, server, true).await;
-            manager.refresh_and_focus(saved.or(before)).await;
+            manager.refresh_and_focus(saved.or(before));
         });
     }
 
@@ -379,7 +523,8 @@ impl Manager {
         };
         let heading = format!("Remove “{}”?", server.name);
         let body = "Its settings in Ropewalk, its API token and what was read from it are \
-                    deleted. Nothing changes on the server. You cannot undo this.";
+                    deleted. Copies in the local inventory and open sessions stay. Nothing \
+                    changes on the server. You cannot undo this.";
         let dialog = dialogs::delete(&heading, body, || {});
         dialog.set_response_label(CONTINUE, "Remove");
         dialog.set_default_response(Some(CANCEL));
@@ -387,9 +532,13 @@ impl Manager {
             return;
         }
         let library = &self.safe.library;
-        let mut servers = library.servers();
-        servers.retain(|other| other.id != server.id);
-        if let Err(error) = library.save_servers(servers).await {
+        let running = library.syncs.borrow_mut().remove(&server.id);
+        if let Some(running) = running {
+            running.abort();
+        }
+        let id = server.id;
+        let removed = library.change_servers(|all| all.retain(|other| other.id != id));
+        if let Err(error) = removed.await {
             let dialog = dialogs::problem(NOT_SAVED, &error.to_string());
             self.safe.ask(dialog, true).await;
         } else {
@@ -402,6 +551,6 @@ impl Manager {
             }
             self.safe.say(&said);
         }
-        self.refresh_and_focus(None).await;
+        self.refresh_and_focus(None);
     }
 }

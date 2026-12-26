@@ -1,6 +1,6 @@
 //! What was read from a server, and how it becomes a tree.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
@@ -164,6 +164,14 @@ pub struct Node {
     pub devices: Vec<usize>,
 }
 
+/// How many devices differ between two states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Changes {
+    pub new: usize,
+    pub removed: usize,
+    pub changed: usize,
+}
+
 type Path = Vec<(String, String)>;
 
 /// While it is being built.
@@ -298,6 +306,24 @@ impl Inventory {
         }
     }
 
+    fn by_id(&self) -> HashMap<(&str, &str), &Device> {
+        let devices = self.devices.iter();
+        devices.map(|d| ((&*d.kind, &*d.id), d)).collect()
+    }
+
+    /// What is different from an older state of the same server.
+    pub fn changes_since(&self, old: &Self) -> Changes {
+        let (old, now) = (old.by_id(), self.by_id());
+        Changes {
+            new: now.keys().filter(|key| !old.contains_key(*key)).count(),
+            removed: old.keys().filter(|key| !now.contains_key(*key)).count(),
+            changed: now
+                .iter()
+                .filter(|(key, device)| old.get(*key).is_some_and(|old| old != *device))
+                .count(),
+        }
+    }
+
     /// Whether it can be shown as it is, or was damaged.
     pub(crate) fn is_valid(&self) -> bool {
         let mut seen = HashSet::new();
@@ -306,7 +332,7 @@ impl Inventory {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::inventory::Source;
     use crate::netbox::NetBox;
@@ -342,7 +368,7 @@ mod tests {
         ids.map(|id| Choice::new(id.to_string(), "x")).collect()
     }
 
-    fn sample() -> Inventory {
+    pub fn sample() -> Inventory {
         let groups = [
             (
                 "region",
@@ -423,7 +449,7 @@ mod tests {
         }
     }
 
-    fn server(levels: &[&str]) -> Server {
+    pub fn server(levels: &[&str]) -> Server {
         Server {
             levels: levels.iter().map(|level| (*level).into()).collect(),
             ..NetBox.new_server()
@@ -572,6 +598,25 @@ mod tests {
         assert_eq!(names(only), ["vm"]);
         // Never more than what was asked for.
         assert!(names(with("unknown", &[1])).is_empty());
+    }
+
+    #[test]
+    fn changes_are_counted() {
+        let old = sample();
+        let mut new = sample();
+        assert_eq!(new.changes_since(&old), Changes::default());
+        new.devices.remove(0);
+        new.devices[0].name = "found".into();
+        // The same ID, but of another kind
+        let mut other = device(2, "vm-2", &[]);
+        other.kind = "virtual-machine".into();
+        new.devices.push(other);
+        let expected = Changes {
+            new: 1,
+            removed: 1,
+            changed: 1,
+        };
+        assert_eq!(new.changes_since(&old), expected);
     }
 
     #[test]

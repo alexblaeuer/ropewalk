@@ -221,7 +221,21 @@ impl Settings {
         *self == Self::default()
     }
 
-    pub(crate) fn check(&self) -> Result<(), TreeError> {
+    pub fn uses_credential(&self, id: Id) -> bool {
+        self.login.as_ref().and_then(Login::credential) == Some(id)
+    }
+
+    pub fn uses_highlight(&self, id: Id) -> bool {
+        self.highlight.and_then(Highlight::set) == Some(id)
+    }
+
+    /// Whether one of these connections is its jump host.
+    pub fn uses_as_jump(&self, hosts: &[Id]) -> bool {
+        let host = self.jump.and_then(Jump::host);
+        host.is_some_and(|host| hosts.contains(&host))
+    }
+
+    pub fn check(&self) -> Result<(), TreeError> {
         if let Some(login) = &self.login {
             login.check()?;
         }
@@ -284,11 +298,13 @@ impl Field {
 }
 
 /// Where a value comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
     /// The item itself.
     Own,
     Folder(Id),
+    /// An inventory server or one of its groups, by name.
+    Inventory(String),
     /// It is set nowhere.
     Default,
 }

@@ -1,7 +1,7 @@
 //! Settings in words.
 
 use ropewalk_core::highlight::{HighlightSet, Ink};
-use ropewalk_core::inventory::Summary;
+use ropewalk_core::inventory::{Changes, Summary};
 use ropewalk_core::settings::{
     Effective, Field, Highlight, Jump, Label, LabelColor, Logging, Login, Origin, Scheme, Settings,
 };
@@ -160,15 +160,17 @@ pub fn full_path(tree: &Tree, id: Id) -> String {
 }
 
 /// One line for each place where something is used, up to a limit.
-pub fn uses(tree: &Tree, ids: &[Id], templates: &[String]) -> String {
+pub fn uses(tree: &Tree, ids: &[Id], templates: &[String], servers: &[String]) -> String {
     let items = ids.iter().map(|id| full_path(tree, *id));
     let templates = templates.iter().map(|name| format!("Template “{name}”"));
+    let servers = servers.iter().map(|name| format!("Inventory {name}"));
     let mut text: String = items
         .chain(templates.clone())
+        .chain(servers.clone())
         .take(USES_SHOWN)
         .map(|line| line + "\n")
         .collect();
-    let all = ids.len() + templates.len();
+    let all = ids.len() + templates.len() + servers.len();
     if all > USES_SHOWN {
         text += &format!("and {} more\n", all - USES_SHOWN);
     }
@@ -177,12 +179,22 @@ pub fn uses(tree: &Tree, ids: &[Id], templates: &[String]) -> String {
 
 /// ", from folder Production", or nothing.
 pub fn origin<T>(tree: &Tree, setting: &Effective<T>) -> String {
-    match setting.origin {
-        Origin::Folder(id) => match tree.get(id) {
+    match &setting.origin {
+        Origin::Folder(id) => match tree.get(*id) {
             Some(folder) => format!(", from folder {}", folder.name),
             None => String::new(),
         },
+        Origin::Inventory(name) => format!(", from {name}"),
         Origin::Own | Origin::Default => String::new(),
+    }
+}
+
+/// "10.0.0.1:22" or "[2001:db8::1]:22"
+pub fn address(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
     }
 }
 
@@ -212,10 +224,79 @@ pub fn summary(summary: &Summary) -> String {
     format!("{} in {}", list(&devices), count(summary.groups, "group"))
 }
 
+/// "3 new, 1 removed, 2 changed", or `None` if nothing is different.
+pub fn changes(changes: Changes) -> Option<String> {
+    let counts = [
+        (changes.new, "new"),
+        (changes.removed, "removed"),
+        (changes.changed, "changed"),
+    ];
+    let counts = counts.into_iter().filter(|(count, _)| *count > 0);
+    let parts: Vec<_> = counts.map(|(n, word)| format!("{n} {word}")).collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+/// "less than a minute", "3 hours"
+pub fn duration(seconds: u64) -> String {
+    let (count, unit) = match seconds {
+        0..60 => return "less than a minute".into(),
+        60..3600 => (seconds / 60, "minute"),
+        3600..86_400 => (seconds / 3600, "hour"),
+        _ => (seconds / 86_400, "day"),
+    };
+    self::count(count as usize, unit)
+}
+
+fn local(seconds: u64) -> Option<gtk::glib::DateTime> {
+    let time = i64::try_from(seconds).ok()?;
+    gtk::glib::DateTime::from_unix_local(time).ok()
+}
+
+/// As short as possible: "22:40" for today, otherwise the day.
+pub fn short_time(seconds: u64, now: u64) -> String {
+    let (Some(time), Some(now)) = (local(seconds), local(now)) else {
+        return "at an unknown time".into();
+    };
+    let is_today = time.ymd() == now.ymd();
+    let text = time.format(if is_today { "%H:%M" } else { "%Y-%m-%d" });
+    text.map_or("at an unknown time".into(), Into::into)
+}
+
 /// Day and time in the local time zone.
 pub fn time(seconds: u64) -> String {
-    let time = i64::try_from(seconds).ok();
-    let time = time.and_then(|time| gtk::glib::DateTime::from_unix_local(time).ok());
+    let time = local(seconds);
     let text = time.and_then(|time| time.format("%Y-%m-%d %H:%M").ok());
     text.map_or("at an unknown time".into(), Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changes_in_words() {
+        let of = |new, removed, changed| {
+            changes(Changes {
+                new,
+                removed,
+                changed,
+            })
+        };
+        assert_eq!(of(3, 1, 2).as_deref(), Some("3 new, 1 removed, 2 changed"));
+        assert_eq!(of(0, 1, 0).as_deref(), Some("1 removed"));
+        assert_eq!(of(0, 0, 0), None);
+    }
+
+    #[test]
+    fn durations_in_words() {
+        for (seconds, text) in [
+            (59, "less than a minute"),
+            (60, "1 minute"),
+            (7300, "2 hours"),
+            (86_400, "1 day"),
+            (400_000, "4 days"),
+        ] {
+            assert_eq!(duration(seconds), text);
+        }
+    }
 }

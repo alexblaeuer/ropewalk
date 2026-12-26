@@ -100,13 +100,13 @@ Done when:
 
 ## M11: NetBox in the tree
 Done when:
-- [ ] Two NetBox servers appear as separate sections next to the local tree
-- [ ] Names, addresses and places cannot be changed there; opening, searching and settings on groups work
-- [ ] Tree levels can be combined freely and differ between the two servers
-- [ ] Empty groups disappear when that option is on
-- [ ] One device, several devices and a whole group can be copied to the local tree, by menu and by dragging
-- [ ] Local copies stay as they are after the next sync
-- [ ] With NetBox unreachable, the last state is shown with its age and still works
+- [x] Two NetBox servers appear as separate sections next to the local tree
+- [x] Names, addresses and places cannot be changed there; opening, searching and settings on groups work
+- [x] Tree levels can be combined freely and differ between the two servers
+- [x] Empty groups disappear when that option is on
+- [x] One device, several devices and a whole group can be copied to the local tree, by menu and by dragging
+- [x] Local copies stay as they are after the next sync
+- [x] With NetBox unreachable, the last state is shown with its age and still works
 
 ## M12: Import and export
 Done when:

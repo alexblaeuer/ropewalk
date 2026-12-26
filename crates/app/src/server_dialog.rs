@@ -10,13 +10,15 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use ropewalk_core::inventory::{
-    self, Catalog, Filters, Inventory, ReadError, Server, ServerError, Shape, Source,
+    self, Catalog, Filters, Inventory, ReadError, SYNC_MINUTES, Server, ServerError, Shape, Source,
 };
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::dialogs::{self, CANCEL, CONTINUE};
-use crate::edit_dialog::{drop_down, entry, error_label, note, read_port};
+use crate::edit_dialog::{drop_down, entry, error_label, grid_row, note, read_port};
+use crate::inventories::needs_sync;
 use crate::safe::Safe;
+use crate::settings_fields::{Above, Purpose, SettingsFields};
 use crate::tag_picker::TagPicker;
 use crate::words;
 use crate::wrap::wrap_box;
@@ -55,6 +57,9 @@ pub struct ServerDialog {
     include_label: gtk::Label,
     only_with_address: gtk::CheckButton,
     hide_empty: gtk::CheckButton,
+    /// When to sync, "by hand" first.
+    sync: gtk::DropDown,
+    settings: Rc<SettingsFields>,
     /// What the fields below are made for.
     shape: RefCell<Shape>,
     levels: RefCell<Vec<(String, gtk::ToggleButton)>>,
@@ -144,6 +149,26 @@ impl ServerDialog {
                     start.filters.only_with_address,
                 ),
                 hide_empty: check("Hide empty groups", start.hide_empty),
+                sync: {
+                    let mut texts = vec!["By hand and after each start".to_owned()];
+                    texts.extend(SYNC_MINUTES.map(|minutes| {
+                        let time = words::duration(u64::from(minutes) * 60);
+                        format!("Also every {}", time.trim_start_matches("1 "))
+                    }));
+                    let texts: Vec<_> = texts.iter().map(String::as_str).collect();
+                    let list = drop_down(&texts);
+                    let mut times = SYNC_MINUTES.iter();
+                    let at = times.position(|minutes| Some(*minutes) == start.sync_minutes);
+                    list.set_selected(at.map_or(0, |at| at as u32 + 1));
+                    list
+                },
+                settings: SettingsFields::new(
+                    &safe.library.tree(),
+                    safe,
+                    Purpose::Inventory,
+                    &start.settings,
+                    changed(),
+                ),
                 shape: RefCell::default(),
                 levels: RefCell::default(),
                 level_box: wrap_box(),
@@ -245,9 +270,29 @@ impl ServerDialog {
         for (text, widget) in [
             ("Connect to", self.connect_to.upcast_ref::<gtk::Widget>()),
             ("SSH port", self.port.upcast_ref()),
+            ("Sync", self.sync.upcast_ref()),
         ] {
             field(&left, text, widget, widget);
         }
+        left.append(&note(
+            "Ropewalk syncs by itself only while the vault is open, because it needs the token.",
+        ));
+        let title = label("For all of its devices", 10);
+        title.add_css_class("heading");
+        left.append(&title);
+        left.append(&note(&format!(
+            "Stored in Ropewalk only and never sent to {}. Each group can have its own.",
+            self.source.name()
+        )));
+        let grid = gtk::Grid::builder()
+            .column_spacing(12)
+            .row_spacing(6)
+            .margin_top(4)
+            .build();
+        for (row, (text, widget)) in (0..).zip(self.settings.rows()) {
+            grid_row(&grid, row, text, &widget);
+        }
+        left.append(&grid);
 
         let right = column();
         self.include_label.set_mnemonic_widget(Some(&self.include));
@@ -458,6 +503,9 @@ impl ServerDialog {
 
     /// The server as it was entered, checked or not.
     fn server(&self) -> Server {
+        let sync = (self.sync.selected() as usize).checked_sub(1);
+        // One that cannot be used is reported by `check`.
+        let settings = self.settings.read_for_inventory(&self.name.text());
         let address = self.address.text();
         let levels = self.levels.borrow();
         let levels = levels.iter().filter(|(_, button)| button.is_active());
@@ -475,7 +523,10 @@ impl ServerDialog {
             connect_by_name: self.connect_to.selected() == 1,
             levels,
             hide_empty: self.hide_empty.is_active(),
+            sync_minutes: sync.and_then(|at| SYNC_MINUTES.get(at)).copied(),
             filters: self.filters(),
+            settings: settings.unwrap_or_else(|_| self.shown.settings.clone()),
+            groups: self.start.groups.clone(),
         }
     }
 
@@ -532,6 +583,8 @@ impl ServerDialog {
         all.retain(|other| other.id != server.id);
         all.push(server.clone());
         inventory::check_all(&all).map_err(|error| error.to_string())?;
+        let settings = self.settings.read_for_inventory(&server.name);
+        settings.map_err(|error| error.to_string())?;
         if self.is_token_typed() || self.keeps_token(&server.address) {
             Ok(())
         } else {
@@ -552,7 +605,14 @@ impl ServerDialog {
         self.error.set_visible(!text.is_empty());
         self.error.set_label(&text);
 
+        self.settings.refresh(Above::Inventory(None));
         let server = self.server();
+        let button = if needs_sync(&self.safe.library, &server, self.is_token_typed()) {
+            "Save and sync"
+        } else {
+            "Save"
+        };
+        self.dialog.set_response_label(CONTINUE, button);
         let tested = self.tested.borrow().clone();
         if tested.is_some_and(|tested| tested != (server.address.clone(), server.ca_file.clone())) {
             self.disconnect();

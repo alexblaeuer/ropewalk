@@ -1,6 +1,7 @@
 //! The list of folders and connections: rows, selection, keys, dragging.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,13 +9,15 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene};
-use ropewalk_core::rows::Row;
+use ropewalk_core::rows::{ConnectionId, Row, RowId};
 use ropewalk_core::settings::Label;
 use ropewalk_core::tree::{Id, Place, Tree};
 
 use crate::{icons, style, words};
 
 pub const ROW_HEIGHT: i32 = 24;
+/// Above the heading of an inventory server.
+pub const SECTION_SPACE: i32 = 8;
 /// Indentation for each level.
 const STEP: i32 = 16;
 const LEFT: i32 = 10;
@@ -25,8 +28,7 @@ const SCROLL_PAUSE: Duration = Duration::from_millis(30);
 /// One line of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
-    /// The heading "Local".
-    Section { open: bool },
+    Section(Section),
     Item {
         row: Row,
         /// Connected sessions of this connection.
@@ -34,18 +36,61 @@ pub enum Entry {
     },
 }
 
+/// The heading of the local tree or of an inventory server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    /// `None` for the local tree.
+    pub server: Option<Id>,
+    pub name: String,
+    pub open: bool,
+    /// When it was synced.
+    pub info: String,
+}
+
 impl Entry {
-    fn id(&self) -> Option<Id> {
+    fn id(&self) -> RowId {
         match self {
-            Self::Section { .. } => None,
-            Self::Item { row, .. } => Some(row.id),
+            Self::Section(section) => RowId::Section(section.server),
+            Self::Item { row, .. } => row.id.clone(),
+        }
+    }
+
+    fn is(&self, id: &RowId) -> bool {
+        match self {
+            Self::Section(section) => RowId::Section(section.server) == *id,
+            Self::Item { row, .. } => row.id == *id,
+        }
+    }
+
+    /// There is nothing to do with the heading of the local tree.
+    fn is_selectable(&self) -> bool {
+        !self.is(&RowId::Section(None))
+    }
+
+    /// What can be opened in a session.
+    fn connection(&self) -> Option<ConnectionId> {
+        let Self::Item { row, .. } = self else {
+            return None;
+        };
+        match &row.id {
+            RowId::Local(id) if row.folder.is_none() => Some(ConnectionId::Local(*id)),
+            RowId::Device(device) => Some(ConnectionId::Device(device.clone())),
+            _ => None,
+        }
+    }
+
+    /// Sections are around everything in them.
+    fn depth(&self) -> i64 {
+        match self {
+            Self::Section(_) => -1,
+            Self::Item { row, .. } => row.depth.into(),
         }
     }
 
     /// `None` for a connection.
     fn is_open(&self) -> Option<bool> {
         match self {
-            Self::Section { open } => Some(*open),
+            Self::Section(section) => Some(section.open),
             Self::Item { row, .. } => row.folder.map(|folder| folder.open),
         }
     }
@@ -54,10 +99,12 @@ impl Entry {
 pub enum Request {
     Selected,
     /// Double-click or Enter on a connection.
-    Open(Id),
-    /// Open or close a folder, or the section for `None`.
-    Toggle(Option<Id>),
+    Open(ConnectionId),
+    /// Open or close a folder, a group or a section.
+    Toggle(RowId),
     Move(Vec<Id>, Place),
+    /// Copy groups and devices to the local tree.
+    Copy(Vec<RowId>, Place),
     /// Run an action of the window.
     Action(&'static str),
     /// Show the context menu here.
@@ -69,9 +116,9 @@ pub enum Request {
 #[derive(Debug, Clone, glib::Boxed)]
 #[boxed_type(name = "RopewalkDraggedItems")]
 pub struct DraggedItems {
-    pub ids: Vec<Id>,
+    pub ids: Vec<RowId>,
     /// Those that can be opened. Folders are not opened by dragging.
-    pub connections: Vec<Id>,
+    pub connections: Vec<ConnectionId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +158,8 @@ mod imp {
         pub name: gtk::Label,
         /// Thin bar in the colour of the label.
         pub mark: gtk::Box,
+        /// For sections that can only be read.
+        pub lock: gtk::DrawingArea,
         pub info: gtk::Label,
     }
 
@@ -175,6 +224,10 @@ impl TreeRow {
         imp.mark.add_css_class("label-mark");
         imp.mark.set_valign(gtk::Align::Center);
         row.append(&imp.name);
+        icons::prepare(&imp.lock);
+        icons::draw_lock(&imp.lock);
+        imp.lock.set_tooltip_text(Some("Ropewalk only reads there"));
+        row.append(&imp.lock);
         row.append(&imp.mark);
         row.append(&imp.info);
         row
@@ -196,21 +249,33 @@ impl TreeRow {
         let state = if open == Some(true) { "open" } else { "closed" };
         let label = match entry {
             Entry::Item { row, .. } => &row.label,
-            Entry::Section { .. } => &Label::None,
+            Entry::Section(_) => &Label::None,
         };
+        let is_section = matches!(entry, Entry::Section(_));
+        // In a heading, the lock stands right behind the name.
+        imp.name.set_hexpand(!is_section);
+        imp.info.set_hexpand(is_section);
+        imp.info.set_xalign(1.0);
+        let is_server = matches!(entry, Entry::Section(s) if s.server.is_some());
+        self.set_margin_top(if is_server { SECTION_SPACE } else { 0 });
+        imp.lock.set_visible(is_server);
         imp.mark.set_visible(*label != Label::None);
         if let Label::Shown { text, color } = label {
             style::set_label_color(&imp.mark, *color);
             imp.mark.set_tooltip_text(Some(text));
         }
         let mut text = match entry {
-            Entry::Section { .. } => {
+            Entry::Section(section) => {
                 self.add_css_class("section");
                 imp.arrow.set_margin_start(LEFT);
                 imp.icon.set_visible(false);
-                imp.name.set_label("Local");
-                imp.info.set_label("");
-                format!("Section Local, {state}")
+                imp.name.set_label(&section.name);
+                imp.info.set_label(&section.info);
+                let info = match &*section.info {
+                    "" => String::new(),
+                    info => format!(", {info}"),
+                };
+                format!("Section {}{info}, {state}", section.name)
             }
             Entry::Item { row, sessions } => {
                 let indent = STEP.saturating_mul(i32::try_from(row.depth).unwrap_or(i32::MAX));
@@ -228,11 +293,19 @@ impl TreeRow {
                     }
                     None => {
                         icons::draw_monitor(&imp.icon, *sessions > 0);
-                        let info = match sessions {
-                            0 => String::new(),
-                            1 => "open".into(),
-                            count => format!("{count} open"),
-                        };
+                        let mut parts = Vec::new();
+                        if !row.has_address {
+                            parts.push("no address".to_owned());
+                        }
+                        if row.in_local {
+                            parts.push("in local".into());
+                        }
+                        match sessions {
+                            0 => {}
+                            1 => parts.push("open".into()),
+                            count => parts.push(format!("{count} open")),
+                        }
+                        let info = parts.join(", ");
                         if *sessions > 0 {
                             self.add_css_class("open");
                         }
@@ -360,7 +433,7 @@ impl TreeView {
             };
             let entry = object.borrow::<Entry>();
             item.set_accessible_label(&row.show(&entry));
-            item.set_selectable(entry.id().is_some());
+            item.set_selectable(entry.is_selectable());
         });
         self.list.set_factory(Some(&factory));
 
@@ -372,7 +445,7 @@ impl TreeView {
                     view.request(Request::Toggle(entry.id()));
                 }
                 Some(entry) => {
-                    if let Some(id) = entry.id() {
+                    if let Some(id) = entry.connection() {
                         view.request(Request::Open(id));
                     }
                 }
@@ -389,8 +462,18 @@ impl TreeView {
         Some(object.borrow::<Entry>().clone())
     }
 
-    fn position_of(&self, id: Id) -> Option<u32> {
-        (0..self.store.n_items()).find(|p| self.entry(*p).and_then(|e| e.id()) == Some(id))
+    fn position_of(&self, id: &RowId) -> Option<u32> {
+        (0..self.store.n_items()).find(|p| {
+            let object = self.store.item(*p).and_downcast::<glib::BoxedAnyObject>();
+            object.is_some_and(|object| object.borrow::<Entry>().is(id))
+        })
+    }
+
+    fn selected_entries(&self) -> Vec<Entry> {
+        let bits = self.selection.selection();
+        let positions = (0..bits.size()).map(|n| bits.nth(n as u32));
+        let entries = positions.filter_map(|p| self.entry(p));
+        entries.filter(Entry::is_selectable).collect()
     }
 
     /// Shows these rows. Only what differs is replaced, so that the list does
@@ -406,10 +489,10 @@ impl TreeView {
         }
         let selected = self.selected();
         let had_focus = self.has_focus();
-        let focused = self.focused().and_then(|entry| entry.id());
+        let focused = self.focused().map(|entry| entry.id());
         let was_at = old
             .iter()
-            .position(|entry| focused.is_some() && entry.id() == focused);
+            .position(|entry| focused.as_ref().is_some_and(|id| entry.is(id)));
         let start = old.iter().zip(entries).take_while(|(a, b)| a == b).count();
         let end = old[start..]
             .iter()
@@ -427,8 +510,8 @@ impl TreeView {
         self.mark_selected(&selected);
         self.updating.set(false);
         if had_focus {
-            let next = focused.or_else(|| selected.first().copied());
-            let next = next.and_then(|id| self.position_of(id));
+            let next = focused.or_else(|| selected.first().cloned());
+            let next = next.and_then(|id| self.position_of(&id));
             let last = self.store.n_items().saturating_sub(1);
             // The one that follows, if the row is gone.
             let next = next.unwrap_or_else(|| last.min(was_at.unwrap_or(start) as u32));
@@ -437,18 +520,18 @@ impl TreeView {
         self.request(Request::Selected);
     }
 
-    pub fn selected(&self) -> Vec<Id> {
-        let bits = self.selection.selection();
-        let positions = (0..bits.size()).map(|n| bits.nth(n as u32));
-        positions
-            .filter_map(|p| self.entry(p).and_then(|entry| entry.id()))
-            .collect()
+    pub fn selected(&self) -> Vec<RowId> {
+        self.selected_entries().iter().map(Entry::id).collect()
     }
 
-    fn mark_selected(&self, ids: &[Id]) {
+    fn mark_selected(&self, ids: &[RowId]) {
         let bits = gtk::Bitset::new_empty();
-        for id in ids {
-            if let Some(position) = self.position_of(*id) {
+        let ids: HashSet<_> = ids.iter().collect();
+        for position in 0..self.store.n_items() {
+            if ids.is_empty() {
+                break;
+            }
+            if self.entry(position).is_some_and(|e| ids.contains(&e.id())) {
                 bits.add(position);
             }
         }
@@ -456,9 +539,9 @@ impl TreeView {
         self.selection.set_selection(&bits, &all);
     }
 
-    pub fn select(&self, ids: &[Id]) {
+    pub fn select(&self, ids: &[RowId]) {
         self.mark_selected(ids);
-        if let Some(position) = ids.first().and_then(|id| self.position_of(*id)) {
+        if let Some(position) = ids.first().and_then(|id| self.position_of(id)) {
             self.list
                 .scroll_to(position, gtk::ListScrollFlags::NONE, None);
         }
@@ -494,7 +577,7 @@ impl TreeView {
     /// had it.
     pub fn focus(&self) {
         let selected = self.selected();
-        match selected.first().and_then(|id| self.position_of(*id)) {
+        match selected.first().and_then(|id| self.position_of(id)) {
             Some(position) => self.focus_row(position),
             None => {
                 self.list.grab_focus();
@@ -550,11 +633,11 @@ impl TreeView {
             self.request(Request::Toggle(entry.id()));
             return;
         }
-        let parent = entry
-            .id()
-            .and_then(|id| self.tree.borrow().get(id)?.parent)
-            .and_then(|parent| self.position_of(parent));
-        if let Some(position) = parent {
+        let parent = self.position_of(&entry.id()).and_then(|at| {
+            let mut above = (0..at).rev().filter_map(|p| Some((p, self.entry(p)?)));
+            above.find(|(_, above)| above.depth() < entry.depth())
+        });
+        if let Some((position, _)) = parent.filter(|(_, entry)| entry.is_selectable()) {
             let flags = gtk::ListScrollFlags::FOCUS | gtk::ListScrollFlags::SELECT;
             self.list.scroll_to(position, flags, None);
         }
@@ -579,8 +662,8 @@ impl TreeView {
         click.connect_pressed(move |gesture, _, x, y| {
             let Some(view) = weak.upgrade() else { return };
             gesture.set_state(gtk::EventSequenceState::Claimed);
-            let id = view.row_at(x, y).and_then(|(row, _)| row.entry()?.id());
-            match id {
+            let entry = view.row_at(x, y).and_then(|(row, _)| row.entry());
+            match entry.filter(Entry::is_selectable).map(|entry| entry.id()) {
                 Some(id) if view.selected().contains(&id) => {}
                 Some(id) => view.mark_selected(&[id]),
                 None => view.mark_selected(&[]),
@@ -639,28 +722,30 @@ impl TreeView {
         source.connect_prepare(move |_, x, y| {
             let view = weak.upgrade()?;
             let (row, _) = view.row_at(x, y)?;
-            let id = row.entry()?.id()?;
+            let id = row.entry()?.id();
+            if matches!(id, RowId::Section(_)) {
+                return None;
+            }
             if !view.selected().contains(&id) {
                 view.mark_selected(&[id]);
             }
-            let ids = view.selected();
-            let tree = view.tree.borrow();
-            let connections = ids.iter().copied().filter(|id| !tree.is_folder(*id));
+            let mut entries = view.selected_entries();
+            entries.retain(|entry| matches!(entry, Entry::Item { .. }));
             let dragged = DraggedItems {
-                connections: connections.collect(),
-                ids,
+                connections: entries.iter().filter_map(Entry::connection).collect(),
+                ids: entries.iter().map(Entry::id).collect(),
             };
             Some(gdk::ContentProvider::for_value(&dragged.to_value()))
         });
         let weak = Rc::downgrade(self);
         source.connect_drag_begin(move |_, drag| {
             let Some(view) = weak.upgrade() else { return };
-            let text = match view.selected()[..] {
-                [id] => view.tree.borrow().get(id).map(|item| item.name.clone()),
-                ref ids => Some(words::count(ids.len(), "item")),
+            let text = match &view.selected_entries()[..] {
+                [Entry::Item { row, .. }] => row.name.clone(),
+                entries => words::count(entries.len(), "item"),
             };
             let label = gtk::Label::builder()
-                .label(text.unwrap_or_default())
+                .label(text)
                 .css_classes(["drag-label"])
                 .build();
             gtk::DragIcon::for_drag(drag).set_child(Some(&label));
@@ -718,7 +803,12 @@ impl TreeView {
             };
             // After the drop has finished, because it changes the rows.
             glib::idle_add_local_once(move || {
-                view.request(Request::Move(dragged.ids, place));
+                let local: Vec<_> = dragged.ids.iter().filter_map(RowId::local).collect();
+                view.request(if local.len() == dragged.ids.len() {
+                    Request::Move(local, place)
+                } else {
+                    Request::Copy(dragged.ids, place)
+                });
             });
             true
         });
@@ -728,7 +818,7 @@ impl TreeView {
     /// Where a drop at this place would put the items, and what to mark.
     /// `None` if they cannot go there.
     #[allow(clippy::type_complexity)]
-    fn place_at(&self, ids: &[Id], x: f64, y: f64) -> Option<(Place, Option<(TreeRow, Spot)>)> {
+    fn place_at(&self, ids: &[RowId], x: f64, y: f64) -> Option<(Place, Option<(TreeRow, Spot)>)> {
         if !self.editable.get() {
             return None;
         }
@@ -742,8 +832,10 @@ impl TreeView {
             Some((row, y)) => {
                 let entry = row.entry()?;
                 let (place, spot) = match entry.id() {
-                    None => (end_of(None), Spot::Into),
-                    Some(id) => {
+                    RowId::Section(None) => (end_of(None), Spot::Into),
+                    // Nothing changes on a server.
+                    RowId::Section(Some(_)) | RowId::Group(_) | RowId::Device(_) => return None,
+                    RowId::Local(id) => {
                         let spot = Spot::at(y, row.height().into(), entry.is_open().is_some());
                         // Below an open folder is the first place inside it.
                         let inside = spot == Spot::After && entry.is_open() == Some(true);
@@ -753,7 +845,12 @@ impl TreeView {
                 (place, Some((row, spot)))
             }
         };
-        tree.check_move(ids, place.parent).ok()?;
+        let local: Vec<_> = ids.iter().filter_map(RowId::local).collect();
+        // Some would be moved and others copied, which is hard to foresee.
+        if !local.is_empty() && local.len() < ids.len() {
+            return None;
+        }
+        tree.check_move(&local, place.parent).ok()?;
         Some((place, mark))
     }
 

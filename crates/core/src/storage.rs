@@ -17,7 +17,7 @@ use thiserror::Error;
 use crate::address::DEFAULT_PORT;
 use crate::files::write_atomically;
 use crate::highlight::{HighlightSet, ReadySet, compile_sets};
-use crate::inventory::{self, Inventory, Server};
+use crate::inventory::{self, GroupPath, Inventory, ObjectRef, Server};
 use crate::settings::{Scheme, Settings};
 use crate::template::{Template, check_all};
 use crate::tree::{Id, Item, Kind, Tree};
@@ -216,6 +216,8 @@ struct ConnectionEntry {
     port: u16,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     notes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<ObjectRef>,
     #[serde(default, skip_serializing_if = "Settings::is_empty")]
     settings: Settings,
 }
@@ -253,7 +255,12 @@ impl TreeContent {
                     position,
                     settings,
                 }),
-                Kind::Connection { host, port, notes } => {
+                Kind::Connection {
+                    host,
+                    port,
+                    notes,
+                    origin,
+                } => {
                     content.connections.push(ConnectionEntry {
                         id,
                         name,
@@ -262,6 +269,7 @@ impl TreeContent {
                         host,
                         port,
                         notes,
+                        origin,
                         settings,
                     });
                 }
@@ -289,6 +297,7 @@ impl TreeContent {
                     host: c.host,
                     port: c.port,
                     notes: c.notes,
+                    origin: c.origin,
                 },
             };
             (c.position, c.id, item)
@@ -577,6 +586,11 @@ pub struct WindowState {
     pub local_closed: bool,
     #[serde(default)]
     pub open_folders: BTreeSet<Id>,
+    /// Sections of inventory servers that are closed.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub closed_servers: BTreeSet<Id>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub open_groups: BTreeSet<GroupPath>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -966,6 +980,11 @@ mod tests {
             host: "2001:db8::1".into(),
             port: 2222,
             notes: "First line\n'''\"\"\"\\ second".into(),
+            origin: Some(ObjectRef {
+                server: Id::new_v4(),
+                kind: "node".into(),
+                id: "a \"b\"".into(),
+            }),
         };
         let host = tree.add(item).unwrap();
         for (name, jump, commands) in [
@@ -1050,6 +1069,9 @@ mod tests {
             format!("{entry}host = \"h\"\nport = 0\n"),
             format!("{entry}host = \"h\"\nparent = {other}\n"),
             format!("{entry}host = \"h\"\n[[folder]]\n{id}name = \"a\"\nposition = 1\n"),
+            format!(
+                "{entry}host = \"h\"\norigin = {{ server = {other}, type = \"\", id = \"1\" }}\n"
+            ),
             format!("{entry}host = \"h\"\n[connection.settings]\nlogging = \"loud\"\n"),
         ] {
             let fixture = Fixture::new();
@@ -1141,6 +1163,12 @@ mod tests {
             tree_width: Some(400),
             local_closed: true,
             open_folders: [Id::new_v4(), Id::new_v4()].into(),
+            closed_servers: [Id::new_v4()].into(),
+            open_groups: [GroupPath {
+                server: Id::new_v4(),
+                steps: vec![("site".into(), "1".into()), ("role".into(), "2".into())],
+            }]
+            .into(),
         };
         storage.save_window(state.clone()).await.unwrap();
         assert_eq!(storage.load_window().await, Ok(state.clone()));

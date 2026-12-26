@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::address::{AddressError, DEFAULT_PORT};
-use crate::settings::{Highlight, Jump, Login, Settings};
+use crate::settings::{Highlight, Login, Settings};
 use crate::tree::{Id, Item, Kind, TreeError, check_name, check_notes};
 
 /// What a new connection can start with. The values are copied, so later
@@ -76,16 +76,15 @@ impl Template {
     }
 
     pub fn uses_credential(&self, id: Id) -> bool {
-        self.settings.login.as_ref().and_then(Login::credential) == Some(id)
+        self.settings.uses_credential(id)
     }
 
     pub fn uses_highlight(&self, id: Id) -> bool {
-        self.settings.highlight.and_then(Highlight::set) == Some(id)
+        self.settings.uses_highlight(id)
     }
 
     pub fn uses_as_jump(&self, ids: &[Id]) -> bool {
-        let host = self.settings.jump.and_then(Jump::host);
-        host.is_some_and(|host| ids.contains(&host))
+        self.settings.uses_as_jump(ids)
     }
 
     /// Asks for the login instead of using this credential.
@@ -120,6 +119,7 @@ pub fn check_all(templates: &[Template]) -> Result<(), TemplateError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Jump;
     use crate::settings::Logging;
     use crate::tree::tests::{connection, folder};
 
@@ -138,6 +138,7 @@ mod tests {
             host: "web.example.net".into(),
             port: 2222,
             notes: "Rack 4".into(),
+            origin: None,
         };
         let template = Template::from_connection(&item).unwrap();
         assert_eq!(template.name, "web");

@@ -638,6 +638,7 @@ fn hops_come_from_the_tree() {
             host: format!("{name}.example.net"),
             port: 22,
             notes: String::new(),
+            origin: None,
         },
     };
     let mut tree = Tree::default();

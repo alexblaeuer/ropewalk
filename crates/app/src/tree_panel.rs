@@ -1,28 +1,40 @@
 //! The left side: search, tree, and what applies to the selected item.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use ropewalk_core::bulk::BulkEdit;
-use ropewalk_core::rows::{self, Row};
-use ropewalk_core::settings::{Label, Login, Settings};
+use ropewalk_core::inventory::{Content, CopyPlan, Remote, Server};
+use ropewalk_core::rows::{self, ConnectionId, Row, RowId};
+use ropewalk_core::settings::{Effective, Jump, Label, Logging, Login, Settings};
 use ropewalk_core::storage::WindowState;
 use ropewalk_core::template::Template;
 use ropewalk_core::tree::{Id, Item, Kind, Place, TreeError};
 
-use crate::library::{Library, Notice};
+use crate::library::{self, Library, Notice};
 use crate::pane::{Pane, Source};
 use crate::side_split::SideSplit;
-use crate::tree_view::{Entry, Request, TreeView};
+use crate::tree_view::{Entry, ROW_HEIGHT, Request, SECTION_SPACE, Section, TreeView};
 use crate::workspace::Workspace;
-use crate::{bulk_dialog, dialogs, edit_dialog, icons, templates, window, words};
+use crate::{
+    bulk_dialog, copy_dialog, dialogs, edit_dialog, group_dialog, icons, inventories, templates,
+    window, words,
+};
 
 /// Dragging the edge changes the width many times. Only the result is saved.
 const SAVE_LOOKS_AFTER: Duration = Duration::from_millis(500);
+
+/// What applies to an item, as far as it is shown.
+struct Applies {
+    login: Effective<Login>,
+    jump: Effective<Jump>,
+    logging: Effective<Logging>,
+    label: Effective<Label>,
+}
 
 /// Gets the names of the actions that are possible now.
 type Possible = Box<dyn Fn(&[&'static str])>;
@@ -147,6 +159,11 @@ impl TreePanel {
                 let dialog = dialogs::problem(templates::NOT_SAVED, &error.to_string());
                 panel.workspace.dialogs.show_over(dialog);
             }
+            if let Notice::ServersNotSaved(error) = &notice {
+                let heading = "The inventory servers were not saved";
+                let dialog = dialogs::problem(heading, &error.to_string());
+                panel.workspace.dialogs.show_over(dialog);
+            }
             if let Notice::NotSaved(error) = notice {
                 panel.show_result("The last change was not saved.");
                 let weak = weak.clone();
@@ -195,6 +212,7 @@ impl TreePanel {
                 self.library.highlight_problem(),
             ),
             (templates::UNUSABLE, self.library.template_problem()),
+            (inventories::UNUSABLE, self.library.server_problem()),
         ] {
             if let Some(problem) = problem {
                 let dialog = dialogs::problem(heading, &problem);
@@ -287,15 +305,60 @@ impl TreePanel {
     }
 
     fn rows(&self) -> Vec<Row> {
-        let open: HashSet<Id> = self.looks.borrow().open_folders.iter().copied().collect();
-        rows::rows(&self.library.tree(), &open, &self.search.text())
+        let looks = self.looks.borrow();
+        rows::rows(
+            &self.library.tree(),
+            &looks.open_folders,
+            &self.search.text(),
+        )
+    }
+
+    fn is_searching(&self) -> bool {
+        !self.search.text().trim().is_empty()
+    }
+
+    /// The rows of each inventory server, without those of closed sections.
+    fn remote_rows(&self) -> Vec<(Arc<Remote>, bool, Vec<Row>)> {
+        let tree = self.library.tree();
+        let (origins, search) = (tree.origins(), self.search.text());
+        let looks = self.looks.borrow();
+        let remotes = self.library.remotes().into_iter();
+        let with_rows = remotes.map(|remote| {
+            let open = self.is_searching() || !looks.closed_servers.contains(&remote.server.id);
+            let rows = if open {
+                rows::remote_rows(&remote, &looks.open_groups, &origins, &search)
+            } else {
+                Vec::new()
+            };
+            (remote, open, rows)
+        });
+        with_rows.collect()
+    }
+
+    /// The heading of an inventory server.
+    fn section(&self, remote: &Remote, open: bool) -> Section {
+        let sync = self.library.sync_state(remote.server.id);
+        let read_at = remote.state.as_ref().map(|state| state.read_at);
+        let time = read_at.map(|at| words::short_time(at, library::now()));
+        Section {
+            server: Some(remote.server.id),
+            name: remote.server.name.clone(),
+            open,
+            info: match (sync.is_reading, time, sync.problem) {
+                (true, _, _) => "syncing…".into(),
+                (false, None, _) => "not synced".into(),
+                (false, Some(time), None) => format!("synced {time}"),
+                (false, Some(time), Some(_)) => format!("failed, state of {time}"),
+            },
+        }
     }
 
     fn select_first_match(&self) {
-        let rows = self.rows();
+        let mut rows = self.rows();
+        rows.extend(self.remote_rows().into_iter().flat_map(|(_, _, rows)| rows));
         let connection = rows.iter().find(|row| row.folder.is_none());
         if let Some(row) = connection.or(rows.first()) {
-            self.view.select(&[row.id]);
+            self.view.select(std::slice::from_ref(&row.id));
         }
     }
 
@@ -306,45 +369,129 @@ impl TreePanel {
         self.problem_text
             .set_label(problem.as_deref().unwrap_or_default());
 
-        let searching = !self.search.text().trim().is_empty();
+        let searching = self.is_searching();
         let open = searching || !self.looks.borrow().local_closed;
-        let rows = self.rows();
-        self.hint.set_visible(rows.is_empty() && problem.is_none());
+        let (rows, servers) = (self.rows(), self.remote_rows());
+        let is_empty = rows.is_empty() && servers.iter().all(|(_, _, rows)| rows.is_empty());
+        self.hint
+            .set_visible(problem.is_none() && is_empty && (searching || servers.is_empty()));
         self.hint.set_label(if searching {
             "Nothing found."
         } else {
             "No connections yet. Add the first one with “New connection”."
         });
+        // Below the headings.
+        let headings = i32::try_from(servers.len()).unwrap_or(0) + 1;
+        self.hint
+            .set_margin_top(32 + (ROW_HEIGHT + SECTION_SPACE) * headings);
         let sessions = self.workspace.open_counts();
-        let items = rows.into_iter().filter(|_| open).map(|row| Entry::Item {
-            sessions: sessions.get(&row.id).copied().unwrap_or_default(),
-            row,
-        });
-        let entries: Vec<_> = std::iter::once(Entry::Section { open })
-            .chain(items)
-            .collect();
+        let item = |row: Row| {
+            let id = match &row.id {
+                RowId::Local(id) => Some(ConnectionId::Local(*id)),
+                RowId::Device(device) => Some(ConnectionId::Device(device.clone())),
+                RowId::Section(_) | RowId::Group(_) => None,
+            };
+            let count = id.and_then(|id| sessions.get(&id).copied());
+            Entry::Item {
+                sessions: count.unwrap_or_default(),
+                row,
+            }
+        };
+        let mut entries = vec![Entry::Section(Section {
+            server: None,
+            name: "Local".into(),
+            open,
+            info: String::new(),
+        })];
+        entries.extend(rows.into_iter().filter(|_| open).map(item));
+        for (remote, open, rows) in servers {
+            entries.push(Entry::Section(self.section(&remote, open)));
+            entries.extend(rows.into_iter().map(item));
+        }
         self.view.update(tree, problem.is_none(), &entries);
         self.show_selection();
+    }
+
+    /// The selected items of the local tree. With anything else among them, there
+    /// are none, so that nothing is done to only a part of the selection.
+    fn selected_local(&self) -> Vec<Id> {
+        let selected = self.view.selected();
+        let local: Vec<_> = selected.iter().filter_map(RowId::local).collect();
+        if local.len() == selected.len() {
+            local
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Everything that can be opened among the selected items and in the
+    /// selected folders, and how many devices have no address for that.
+    fn selected_connections(&self) -> (Vec<ConnectionId>, usize) {
+        let selected = self.view.selected();
+        let local: Vec<_> = selected.iter().filter_map(RowId::local).collect();
+        let local = self.library.tree().connections(&local).into_iter();
+        let mut found: Vec<_> = local.map(ConnectionId::Local).collect();
+        let mut without_address = 0;
+        for remote in self.library.remotes() {
+            let items: Vec<_> = selected
+                .iter()
+                .filter_map(|id| id.find_in(&remote))
+                .collect();
+            for at in remote.devices(&items) {
+                match remote.device_ref(at).filter(|_| remote.host(at).is_some()) {
+                    Some(device) => found.push(ConnectionId::Device(device)),
+                    None => without_address += 1,
+                }
+            }
+        }
+        (found, without_address)
+    }
+
+    /// The server that is selected, or has everything that is selected.
+    fn selected_server(&self) -> Option<Arc<Remote>> {
+        let selected = self.view.selected();
+        let id = selected.first()?.server()?;
+        let is_only = selected.iter().all(|other| other.server() == Some(id));
+        self.library.remote(id).filter(|_| is_only)
     }
 
     /// Details and possible actions for what is selected.
     fn show_selection(&self) {
         let selected = self.view.selected();
         let tree = self.library.tree();
-        let connections = tree.connections(&selected).len();
+        let local = self.selected_local();
+        let (connections, _) = self.selected_connections();
+        let has_problem = self.library.problem().is_some();
+        let is_section = |id: &RowId| matches!(id, RowId::Section(_));
+        let can_copy = !selected.is_empty()
+            && selected
+                .iter()
+                .all(|id| id.server().is_some() && !is_section(id));
         let mut possible = vec!["expand-all", "collapse-all", "reload"];
-        if self.library.problem().is_none() {
+        if !has_problem {
             possible.extend(["new-connection", "new-folder"]);
-            if !selected.is_empty() {
+            if !local.is_empty() {
                 possible.extend(["duplicate", "delete", "edit-selected"]);
             }
+            if can_copy {
+                possible.push("copy-to-local");
+            }
         }
-        if let [id] = selected[..]
+        if let [RowId::Section(Some(_)) | RowId::Group(_)] = selected[..] {
+            possible.push("edit-selected");
+        }
+        if !self.library.remotes().is_empty() {
+            possible.push("sync-now");
+        }
+        if self.selected_server().is_some() {
+            possible.push("sync-server");
+        }
+        if let [id] = local[..]
             && !tree.is_folder(id)
         {
             possible.push("save-as-template");
         }
-        if connections > 0 {
+        if !connections.is_empty() {
             possible.extend(["open-selected", "open-in-split"]);
         }
         if self.library.can_undo() {
@@ -355,84 +502,45 @@ impl TreePanel {
         while let Some(child) = self.details.first_child() {
             self.details.remove(&child);
         }
-        let add = |text: &str, class: &str| {
-            let label = text_label(text);
-            if !class.is_empty() {
-                label.add_css_class(class);
+        match &selected[..] {
+            [] => self.add_detail("Select a connection to see its details.", "secondary"),
+            [RowId::Local(id)] => self.show_local(*id),
+            [id] => {
+                let remote = id.server().and_then(|server| self.library.remote(server));
+                let Some(remote) = remote else { return };
+                match id.find_in(&remote) {
+                    Some(at) => self.show_remote(&remote, at),
+                    None => self.show_server(&remote),
+                }
             }
-            self.details.append(&label);
-        };
-        let one = match selected[..] {
-            [id] => tree.get(id).map(|item| (id, item)),
-            _ => None,
-        };
-        match one {
-            None if selected.is_empty() => {
-                add("Select a connection to see its details.", "secondary");
-                return;
-            }
-            None => {
-                add(&format!("{} items selected", selected.len()), "title");
-                add(&words::count(connections, "connection"), "secondary");
-            }
-            Some((id, item)) => {
-                add(&item.name, "title");
-                let path = tree.path(id);
-                if !path.is_empty() {
-                    add(&path.join(" / "), "secondary");
-                }
-                match &item.kind {
-                    Kind::Folder => add(&words::count(connections, "connection"), "secondary"),
-                    Kind::Connection { host, port, .. } => {
-                        let address = if host.contains(':') {
-                            format!("[{host}]:{port}")
-                        } else {
-                            format!("{host}:{port}")
-                        };
-                        add(&address, "monospace");
-                    }
-                }
-                let login = tree.effective(id, |s| &s.login);
-                let origin = words::origin(&tree, &login);
-                add(
-                    &format!(
-                        "Login: {}{origin}",
-                        words::login(&login.value, &self.workspace.safe.vault)
-                    ),
-                    "",
-                );
-                let jump = tree.effective(id, |s| &s.jump);
-                if jump.value.host().is_some_and(|host| host != id) {
-                    let origin = words::origin(&tree, &jump);
-                    let word = words::jump(&tree, jump.value);
-                    add(&format!("Jump host: {word}{origin}"), "");
-                }
-                let logging = tree.effective(id, |s| &s.logging);
-                let origin = words::origin(&tree, &logging);
-                let word = words::logging(logging.value);
-                add(&format!("Logging: {word}{origin}"), "");
-                let label = tree.effective(id, |s| &s.label);
-                if label.value != Label::None {
-                    let origin = words::origin(&tree, &label);
-                    add(
-                        &format!("Label: {}{origin}", words::label(&label.value)),
-                        "",
-                    );
-                }
+            _ => {
+                self.add_detail(&format!("{} items selected", selected.len()), "title");
+                self.add_detail(&words::count(connections.len(), "connection"), "secondary");
+                let second = if can_copy {
+                    ("Copy…", "win.copy-to-local")
+                } else {
+                    ("Edit", "win.edit-selected")
+                };
+                self.add_buttons(&[("Open all", "win.open-selected"), second]);
             }
         }
-        let is_connection = one.is_some_and(|(_, item)| !item.is_folder());
-        let open = if is_connection { "Open" } else { "Open all" };
-        let mut buttons = vec![(open, "win.open-selected")];
-        if is_connection {
-            buttons.push(("Open in split", "win.open-in-split"));
+    }
+
+    fn add_detail(&self, text: &str, class: &str) {
+        let label = text_label(text);
+        if !class.is_empty() {
+            label.add_css_class(class);
         }
-        buttons.push(("Edit", "win.edit-selected"));
+        self.details.append(&label);
+    }
+
+    /// The first one is the main one.
+    fn add_buttons(&self, buttons: &[(&str, &str)]) {
         let row = gtk::Box::builder().spacing(6).margin_top(4).build();
-        for (number, (label, action)) in buttons.into_iter().enumerate() {
+        for (number, (label, action)) in buttons.iter().enumerate() {
             let button = gtk::Button::builder()
-                .label(label)
-                .action_name(action)
+                .label(*label)
+                .action_name(*action)
                 .focus_on_click(false)
                 .build();
             if number == 0 {
@@ -443,12 +551,153 @@ impl TreePanel {
         self.details.append(&row);
     }
 
+    /// Login and logging always, the others if there are any. A connection
+    /// `own` that inherits itself as jump host connects directly.
+    fn add_settings(&self, applies: &Applies, own: Option<Id>) {
+        let tree = self.library.tree();
+        let Applies {
+            login,
+            jump,
+            logging,
+            label,
+        } = applies;
+        let origin = words::origin(&tree, login);
+        let word = words::login(&login.value, &self.workspace.safe.vault);
+        self.add_detail(&format!("Login: {word}{origin}"), "");
+        if jump.value.host().is_some_and(|host| Some(host) != own) {
+            let origin = words::origin(&tree, jump);
+            let word = words::jump(&tree, jump.value);
+            self.add_detail(&format!("Jump host: {word}{origin}"), "");
+        }
+        let origin = words::origin(&tree, logging);
+        let word = words::logging(logging.value);
+        self.add_detail(&format!("Logging: {word}{origin}"), "");
+        if label.value != Label::None {
+            let origin = words::origin(&tree, label);
+            let word = words::label(&label.value);
+            self.add_detail(&format!("Label: {word}{origin}"), "");
+        }
+    }
+
+    fn show_local(&self, id: Id) {
+        let tree = self.library.tree();
+        let Some(item) = tree.get(id) else { return };
+        self.add_detail(&item.name, "title");
+        let path = tree.path(id);
+        if !path.is_empty() {
+            self.add_detail(&path.join(" / "), "secondary");
+        }
+        match &item.kind {
+            Kind::Folder => {
+                let count = tree.connections(&[id]).len();
+                self.add_detail(&words::count(count, "connection"), "secondary");
+            }
+            Kind::Connection { host, port, .. } => {
+                self.add_detail(&words::address(host, *port), "monospace");
+            }
+        }
+        let applies = Applies {
+            login: tree.effective(id, |s| &s.login),
+            jump: tree.effective(id, |s| &s.jump),
+            logging: tree.effective(id, |s| &s.logging),
+            label: tree.effective(id, |s| &s.label),
+        };
+        self.add_settings(&applies, Some(id));
+        if item.is_folder() {
+            self.add_buttons(&[
+                ("Open all", "win.open-selected"),
+                ("Edit", "win.edit-selected"),
+            ]);
+        } else {
+            self.add_buttons(&[
+                ("Open", "win.open-selected"),
+                ("Open in split", "win.open-in-split"),
+                ("Edit", "win.edit-selected"),
+            ]);
+        }
+    }
+
+    fn applies_to(remote: &Remote, at: Option<usize>) -> Applies {
+        Applies {
+            login: remote.effective(at, |s| &s.login),
+            jump: remote.effective(at, |s| &s.jump),
+            logging: remote.effective(at, |s| &s.logging),
+            label: remote.effective(at, |s| &s.label),
+        }
+    }
+
+    /// A group or a device.
+    fn show_remote(&self, remote: &Remote, at: usize) {
+        self.add_detail(&remote.name(at), "title");
+        self.add_detail(&remote.path(at).join(" / "), "secondary");
+        let source = self.library.sources.get(&remote.server.source).ok();
+        let source_name = source.as_ref().map_or("the server", |source| source.name());
+        let Some(device) = remote.device(at) else {
+            let count = remote.devices(&[at]).len();
+            self.add_detail(&words::count(count, "device"), "secondary");
+            self.add_settings(&Self::applies_to(remote, Some(at)), None);
+            self.add_detail(&format!("Managed in {source_name}"), "secondary");
+            self.add_buttons(&[
+                ("Open all", "win.open-selected"),
+                ("Settings", "win.edit-selected"),
+                ("Copy…", "win.copy-to-local"),
+            ]);
+            return;
+        };
+        match remote.host(at) {
+            Some(host) => {
+                self.add_detail(&words::address(&host, remote.server.port), "monospace");
+            }
+            None => self.add_detail("It has no address that can be connected to.", ""),
+        }
+        self.add_settings(&Self::applies_to(remote, Some(at)), None);
+        let managed = gtk::Box::builder().spacing(4).build();
+        let text = text_label(&format!("Managed in {source_name}"));
+        text.add_css_class("secondary");
+        managed.append(&text);
+        if let Some(page) = source.and_then(|source| source.web_page(&remote.server, device)) {
+            let link = gtk::LinkButton::with_label(&page, "Show it there");
+            link.set_focus_on_click(false);
+            link.add_css_class("inline");
+            managed.append(&link);
+        }
+        self.details.append(&managed);
+        self.add_buttons(&[
+            ("Open", "win.open-selected"),
+            ("Open in split", "win.open-in-split"),
+            ("Copy…", "win.copy-to-local"),
+        ]);
+    }
+
+    fn show_server(&self, remote: &Remote) {
+        self.add_detail(&remote.server.name, "title");
+        self.add_detail(&remote.server.address, "secondary");
+        self.add_settings(&Self::applies_to(remote, None), None);
+        let sync = self.library.sync_state(remote.server.id);
+        let state = match &remote.state {
+            None => "Not synced yet.".to_owned(),
+            Some(state) => {
+                let age = words::duration(library::now().saturating_sub(state.read_at));
+                format!("{}, synced {age} ago.", words::summary(&remote.summary))
+            }
+        };
+        self.add_detail(&state, "secondary");
+        if let Some(problem) = sync.problem {
+            self.add_detail(&format!("The last sync failed. {problem}"), "error");
+        }
+        self.add_buttons(&[
+            ("Edit server", "win.edit-selected"),
+            ("Sync now", "win.sync-server"),
+        ]);
+    }
+
     fn handle(self: &Rc<Self>, request: Request) {
         match request {
             Request::Selected => self.show_selection(),
             Request::Open(id) => self.workspace.open_saved(vec![id], None),
             Request::Toggle(id) => self.toggle(id),
             Request::Move(ids, place) => self.move_items(&ids, place),
+            Request::Copy(ids, place) => self.copy_items(&ids, Some(place)),
             Request::Action(name) => {
                 // Does nothing if the action is not possible now.
                 let _ = self.split.activate_action(&format!("win.{name}"), None);
@@ -485,36 +734,58 @@ impl TreePanel {
     }
 
     fn show_menu(&self, x: f64, y: f64) {
-        let selected = self.view.selected();
+        let (selected, local) = (self.view.selected(), self.selected_local());
         let tree = self.library.tree();
-        let only_connections = selected.iter().all(|id| !tree.is_folder(*id));
-        let open = match selected.len() {
+        let is_connection = |id: &RowId| match id {
+            RowId::Local(id) => !tree.is_folder(*id),
+            RowId::Device(_) => true,
+            RowId::Section(_) | RowId::Group(_) => false,
+        };
+        let is_section = selected.iter().any(|id| matches!(id, RowId::Section(_)));
+        let only_connections = selected.iter().all(is_connection);
+        let open = match selected[..] {
+            [RowId::Group(_)] => "Open all in group",
             _ if !only_connections => "Open all in folder",
-            0 | 1 => "Open",
+            [] | [_] => "Open",
             _ => "Open all",
         };
         let model = gtk::gio::Menu::new();
-        if !selected.is_empty() {
+        if !selected.is_empty() && !is_section {
             let mut entries = vec![(open, "win.open-selected", "")];
             if only_connections {
                 entries.push(("Open in split", "win.open-in-split", ""));
             }
             model.append_section(None, &window::menu(&entries));
         }
-        model.append_section(
-            None,
-            &window::menu(&[
-                ("New connection…", "win.new-connection", ""),
-                ("New folder…", "win.new-folder", ""),
-            ]),
-        );
-        if !selected.is_empty() {
+        if selected.iter().any(|id| id.server().is_some()) {
+            // Without what cannot be done there.
+            let mut entries = Vec::new();
+            if !is_section {
+                entries.push(("Copy to local inventory…", "win.copy-to-local", ""));
+            }
+            match selected[..] {
+                [RowId::Group(_)] => entries.push(("Settings…", "win.edit-selected", "F2")),
+                [RowId::Section(_)] => entries.push(("Edit server…", "win.edit-selected", "F2")),
+                _ => {}
+            }
+            entries.push(("Sync now", "win.sync-server", ""));
+            model.append_section(None, &window::menu(&entries));
+        } else {
+            model.append_section(
+                None,
+                &window::menu(&[
+                    ("New connection…", "win.new-connection", ""),
+                    ("New folder…", "win.new-folder", ""),
+                ]),
+            );
+        }
+        if !local.is_empty() {
             let mut entries = vec![
                 ("Edit…", "win.edit-selected", "F2"),
                 ("Duplicate", "win.duplicate", ""),
                 ("Delete", "win.delete", "Delete"),
             ];
-            if only_connections && selected.len() == 1 {
+            if only_connections && local.len() == 1 {
                 entries.push(("Save as template…", "win.save-as-template", ""));
             }
             model.append_section(None, &window::menu(&entries));
@@ -533,20 +804,31 @@ impl TreePanel {
 
     // Folders
 
-    fn toggle(self: &Rc<Self>, id: Option<Id>) {
+    fn toggle(self: &Rc<Self>, id: RowId) {
         // A search shows everything open, so there is nothing to toggle.
-        if !self.search.text().trim().is_empty() {
+        if self.is_searching() {
             return;
         }
         {
             let mut looks = self.looks.borrow_mut();
             match id {
-                None => looks.local_closed = !looks.local_closed,
-                Some(id) => {
+                RowId::Section(None) => looks.local_closed = !looks.local_closed,
+                RowId::Section(Some(id)) => {
+                    if !looks.closed_servers.remove(&id) {
+                        looks.closed_servers.insert(id);
+                    }
+                }
+                RowId::Local(id) => {
                     if !looks.open_folders.remove(&id) {
                         looks.open_folders.insert(id);
                     }
                 }
+                RowId::Group(path) => {
+                    if !looks.open_groups.remove(&path) {
+                        looks.open_groups.insert(path);
+                    }
+                }
+                RowId::Device(_) => {}
             }
         }
         self.save_looks_soon();
@@ -558,7 +840,15 @@ impl TreePanel {
         {
             let mut looks = self.looks.borrow_mut();
             looks.open_folders.clear();
+            looks.open_groups.clear();
             if open {
+                looks.closed_servers.clear();
+                for remote in self.library.remotes() {
+                    let items = remote.items().iter().enumerate();
+                    let groups = items.filter(|(_, i)| matches!(i.content, Content::Group { .. }));
+                    let groups = groups.map(|(at, _)| remote.group_path(at));
+                    looks.open_groups.extend(groups);
+                }
                 looks.local_closed = false;
                 let folders = tree.walk(None).into_iter().map(|(id, _)| id);
                 looks
@@ -584,7 +874,8 @@ impl TreePanel {
         }
         self.save_looks_soon();
         self.refresh();
-        self.view.select(ids);
+        let rows: Vec<_> = ids.iter().copied().map(RowId::Local).collect();
+        self.view.select(&rows);
     }
 
     // Commands
@@ -603,13 +894,110 @@ impl TreePanel {
     }
 
     pub fn open_selected(self: &Rc<Self>) {
-        let ids = self.library.tree().connections(&self.view.selected());
+        let (ids, without_address) = self.selected_connections();
+        self.say_left_out(without_address);
         self.workspace.open_saved(ids, None);
     }
 
     pub fn open_in_split(self: &Rc<Self>) {
-        let ids = self.library.tree().connections(&self.view.selected());
+        let (ids, without_address) = self.selected_connections();
+        self.say_left_out(without_address);
         self.workspace.open_in_split(ids);
+    }
+
+    fn say_left_out(&self, devices: usize) {
+        if devices > 0 {
+            let devices = words::count(devices, "device");
+            self.show_result(&format!("Not opened: {devices} without a usable address."));
+        }
+    }
+
+    // Inventory servers
+
+    pub fn sync_now(self: &Rc<Self>) {
+        inventories::sync_now(&self.workspace.safe, None);
+    }
+
+    pub fn sync_server(self: &Rc<Self>) {
+        if let Some(remote) = self.selected_server() {
+            inventories::sync_now(&self.workspace.safe, Some(remote.server.id));
+        }
+    }
+
+    fn edit_group(self: &Rc<Self>, remote: &Arc<Remote>, at: usize) {
+        let Content::Group { level, id } = remote.items()[at].content.clone() else {
+            return;
+        };
+        let (weak, server, name) = (Rc::downgrade(self), remote.server.id, remote.name(at));
+        let dialog = group_dialog::new(&self.workspace.safe, remote, at, move |settings| {
+            glib::spawn_future_local(async move {
+                let Some(panel) = weak.upgrade() else { return };
+                let change = |servers: &mut Vec<Server>| {
+                    if let Some(server) = servers.iter_mut().find(|s| s.id == server) {
+                        server.set_group(&level, &id, &name, settings);
+                    }
+                };
+                let result = panel.library.change_servers(change).await;
+                if let Err(error) = result {
+                    let heading = "The settings were not saved";
+                    let dialog = dialogs::problem(heading, &error.to_string());
+                    panel.workspace.dialogs.show(dialog);
+                }
+            });
+        });
+        self.workspace.dialogs.show(dialog);
+    }
+
+    pub fn copy_to_local(self: &Rc<Self>) {
+        self.copy_items(&self.view.selected(), None);
+    }
+
+    /// Without a place, it is asked for. With one, only if there is something
+    /// to decide.
+    fn copy_items(self: &Rc<Self>, ids: &[RowId], place: Option<Place>) {
+        let tree = self.library.tree();
+        let plan = CopyPlan::new(&self.library.remotes(), ids, &tree);
+        if plan.devices == 0 {
+            let text = "Nothing was copied, because there is no device with a usable address.";
+            self.show_result(text);
+            return;
+        }
+        if let Some(place) = place
+            && !copy_dialog::is_needed(&plan)
+        {
+            self.copy_now(&plan, place, false);
+            return;
+        }
+        let start = place.unwrap_or(Place {
+            parent: None,
+            before: None,
+        });
+        let (weak, plan) = (Rc::downgrade(self), Rc::new(plan));
+        let chosen = plan.clone();
+        let done = move |place, with_folders| {
+            if let Some(panel) = weak.upgrade() {
+                panel.copy_now(&chosen, place, with_folders);
+            }
+        };
+        let dialog = copy_dialog::new(&tree, &plan, start, place.is_some(), done);
+        self.workspace.dialogs.show(dialog);
+    }
+
+    fn copy_now(self: &Rc<Self>, plan: &CopyPlan, place: Place, with_folders: bool) {
+        let what = format!("copying {}", words::count(plan.devices, "device"));
+        let result = self
+            .library
+            .change(what, |tree| plan.apply(tree, place, with_folders));
+        match result {
+            Ok(copied) => {
+                self.reveal(&copied.items);
+                let count = words::count(copied.connections, "device");
+                self.show_result(&format!(
+                    "Copied {count}. Ctrl+Z in the tree takes it back."
+                ));
+            }
+            Err(error) => self.show_result(&error.to_string()),
+        }
     }
 
     pub fn new_connection(self: &Rc<Self>) {
@@ -617,6 +1005,7 @@ impl TreePanel {
             host: String::new(),
             port: ropewalk_core::address::DEFAULT_PORT,
             notes: String::new(),
+            origin: None,
         });
     }
 
@@ -628,7 +1017,7 @@ impl TreePanel {
     /// The selected folder, or the one that the selected connection is in.
     fn selected_folder(&self) -> Option<Id> {
         let tree = self.library.tree();
-        let id = *self.view.selected().first()?;
+        let id = self.view.selected().first()?.local()?;
         let item = tree.get(id)?;
         if item.is_folder() {
             Some(id)
@@ -670,6 +1059,7 @@ impl TreePanel {
                 host: target.host,
                 port: target.port,
                 notes: String::new(),
+                origin: None,
             },
         };
         let (weak, pane) = (Rc::downgrade(self), Rc::downgrade(pane));
@@ -718,8 +1108,17 @@ impl TreePanel {
     }
 
     pub fn edit_selected(self: &Rc<Self>) {
+        if let [id] = &self.view.selected()[..]
+            && let Some(remote) = id.server().and_then(|id| self.library.remote(id))
+        {
+            match id.find_in(&remote) {
+                Some(at) => self.edit_group(&remote, at),
+                None => inventories::edit_server(&self.workspace.safe, remote.server.id),
+            }
+            return;
+        }
         let tree = self.library.tree();
-        let ids = self.view.selected();
+        let ids = self.selected_local();
         let [id] = ids[..] else {
             self.edit_several(ids);
             return;
@@ -775,7 +1174,7 @@ impl TreePanel {
 
     pub fn save_as_template(self: &Rc<Self>) {
         let tree = self.library.tree();
-        if let [id] = self.view.selected()[..]
+        if let [id] = self.selected_local()[..]
             && let Some(template) = tree.get(id).and_then(Template::from_connection)
         {
             templates::save_as(&self.workspace.safe, template);
@@ -783,7 +1182,7 @@ impl TreePanel {
     }
 
     pub fn duplicate(self: &Rc<Self>) {
-        let ids = self.view.selected();
+        let ids = self.selected_local();
         let what = format!("duplicating {}", self.describe(&ids));
         let result = self
             .library
@@ -797,14 +1196,18 @@ impl TreePanel {
     /// among them: everything else is in plain sight and can be undone.
     pub fn delete(self: &Rc<Self>) {
         let tree = self.library.tree();
-        let ids = tree.outermost(&self.view.selected());
+        let ids = tree.outermost(&self.selected_local());
         let uses = tree.uses_as_jump(&ids);
         let connections = tree.connections(&ids);
         let templates = self
             .library
             .templates_where(|template| template.uses_as_jump(&connections));
+        let servers = self
+            .library
+            .servers_where(|settings| settings.uses_as_jump(&connections));
         let nothing_inside = ids.iter().all(|id| tree.children(Some(*id)).is_empty());
-        if nothing_inside && uses.is_empty() && templates.is_empty() {
+        let is_unused = uses.is_empty() && templates.is_empty() && servers.is_empty();
+        if nothing_inside && is_unused {
             self.delete_now(&ids);
             return;
         }
@@ -826,14 +1229,20 @@ impl TreePanel {
         }
         if !uses.is_empty() {
             body += "Used as jump host by:\n";
-            body += &words::uses(&tree, &uses, &[]);
+            body += &words::uses(&tree, &uses, &[], &[]);
             body += "\nThese will connect directly, and so will everything that inherits from \
                      them.\n";
         }
         if !templates.is_empty() {
             body += "Used as jump host in:\n";
-            body += &words::uses(&tree, &[], &templates);
+            body += &words::uses(&tree, &[], &templates, &[]);
             body += "\nNew connections from there will need another jump host.\n";
+        }
+        if !servers.is_empty() {
+            body += "Used as jump host for:\n";
+            body += &words::uses(&tree, &[], &[], &servers);
+            body += "\nDevices there cannot be opened until you undo this or choose another jump \
+                     host.\n";
         }
         body += "Open sessions are not closed. You can undo this until Ropewalk closes.";
         let weak = Rc::downgrade(self);

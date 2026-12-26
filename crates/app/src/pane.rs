@@ -11,6 +11,7 @@ use gtk::{gdk, glib};
 use ropewalk_core::Target;
 use ropewalk_core::known_hosts::KnownHosts;
 use ropewalk_core::layout::{Axis, PaneId, Side};
+use ropewalk_core::rows::ConnectionId;
 use ropewalk_core::session::{
     AgentLogin, End, Event, Options, Prompt, Session, Sessions, TerminalSize,
 };
@@ -78,7 +79,7 @@ pub enum Request {
     /// Another pane was dropped on this one.
     Drop(PaneId, Side),
     /// Connections from the tree were dropped on this pane.
-    Open(Vec<Id>, Side),
+    Open(Vec<ConnectionId>, Side),
 }
 
 /// What a pane connects to.
@@ -90,8 +91,8 @@ pub enum Source {
         login: Login,
         key_file: Option<PathBuf>,
     },
-    /// A connection in the tree, with its settings at the time of connecting.
-    Saved(Id),
+    /// Something in the tree, with its settings at the time of connecting.
+    Saved(ConnectionId),
 }
 
 /// What is dragged: a pane of this window. A type of its own, so that nothing
@@ -175,7 +176,7 @@ impl Pane {
                 jumps: Ok(Vec::new()),
                 commands: Vec::new(),
             },
-            Source::Saved(id) => library.route(*id)?,
+            Source::Saved(id) => library.route(id)?,
         };
         let save_button = header_button(
             &gtk::Image::from_icon_name("document-save-symbolic"),
@@ -304,7 +305,7 @@ impl Pane {
     /// everything else.
     pub fn refresh_look(&self) {
         // A connection that was deleted keeps the look it had.
-        let Some(look) = self.library.look(self.saved()) else {
+        let Some(look) = self.library.look(self.saved().as_ref()) else {
             return;
         };
         let old = self.look.borrow().clone();
@@ -341,9 +342,9 @@ impl Pane {
     }
 
     /// The connection in the tree, if this session belongs to one.
-    pub fn saved(&self) -> Option<Id> {
-        match *self.source.borrow() {
-            Source::Saved(id) => Some(id),
+    pub fn saved(&self) -> Option<ConnectionId> {
+        match &*self.source.borrow() {
+            Source::Saved(id) => Some(id.clone()),
             Source::Address { .. } => None,
         }
     }
@@ -355,9 +356,10 @@ impl Pane {
     /// From now on, the session belongs to this connection. Its settings apply
     /// at the next connect.
     pub fn set_saved(self: &Rc<Self>, id: Id) {
-        self.source.replace(Source::Saved(id));
+        let id = ConnectionId::Local(id);
+        self.source.replace(Source::Saved(id.clone()));
         self.save_button.set_visible(false);
-        if let Some(route) = self.library.route(id) {
+        if let Some(route) = self.library.route(&id) {
             self.route.borrow_mut().name = route.name;
         }
         self.show_name();
@@ -600,7 +602,7 @@ impl Pane {
     fn start(self: &Rc<Self>, size: TerminalSize) {
         // Set before anything else, so that Enter cannot start a second one.
         // The settings may have changed since the last time.
-        if let Some(route) = self.saved().and_then(|id| self.library.route(id)) {
+        if let Some(route) = self.saved().and_then(|id| self.library.route(&id)) {
             self.route.replace(route);
             self.show_name();
         }
@@ -651,7 +653,11 @@ impl Pane {
                 self.connect(size, None);
                 self.show_message(
                     match self.saved() {
-                        Some(_) => {
+                        Some(ConnectionId::Device(_)) => {
+                            "The credential for this device no longer exists. Choose another one \
+                             for its group or its inventory server."
+                        }
+                        Some(ConnectionId::Local(_)) => {
                             "The credential for this connection no longer exists. Edit the \
                              connection to choose another one."
                         }
@@ -697,7 +703,7 @@ impl Pane {
             options.use_credential(credential);
         }
         // As it is now. Later changes do not affect this session.
-        options.log = self.saved().and_then(|id| self.library.log(id));
+        options.log = self.saved().and_then(|id| self.library.log(&id));
         options.highlighter = self.look.borrow().highlighter.clone();
         self.log_problem.take();
         let (session, events) = Session::start(&self.sessions, options);

@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 use crate::address::{AddressError, Target, check_host};
+use crate::inventory::ObjectRef;
 use crate::settings::{
     Effective, Highlight, Jump, Login, MAX_LABEL_CHARS, Origin, Settings, nearest,
 };
@@ -33,6 +34,8 @@ pub enum Kind {
         host: String,
         port: u16,
         notes: String,
+        /// The device on an inventory server that it was copied from.
+        origin: Option<ObjectRef>,
     },
 }
 
@@ -44,8 +47,17 @@ impl Item {
     pub fn check(&self) -> Result<(), TreeError> {
         check_name(&self.name)?;
         self.settings.check()?;
-        if let Kind::Connection { host, port, notes } = &self.kind {
+        if let Kind::Connection {
+            host,
+            port,
+            notes,
+            origin,
+        } = &self.kind
+        {
             check_host(host)?;
+            if origin.as_ref().is_some_and(|origin| !origin.is_valid()) {
+                return Err(TreeError::BadOrigin);
+            }
             if *port == 0 {
                 return Err(AddressError::BadPort.into());
             }
@@ -97,6 +109,13 @@ pub enum TreeError {
     ManyJumps(String),
     #[error("The jump host of “{0}” no longer exists. Edit the connection to choose another one.")]
     LostJump(String),
+    #[error(
+        "The jump host for “{0}” no longer exists. Choose another one for its group or its \
+         inventory server."
+    )]
+    LostInventoryJump(String),
+    #[error("The device that a connection was copied from is not given correctly.")]
+    BadOrigin,
     #[error("A folder cannot be moved into itself.")]
     IntoItself,
     #[error("This folder no longer exists.")]
@@ -341,6 +360,32 @@ impl Tree {
         Ok(way)
     }
 
+    /// The connections to go through for a device of an inventory server, which
+    /// has this jump host. It is in no tree, so it cannot be part of a loop.
+    pub fn jumps_for_device(&self, name: &str, jump: Jump) -> Result<Vec<Id>, TreeError> {
+        let Some(host) = jump.host() else {
+            return Ok(Vec::new());
+        };
+        if !self.get(host).is_some_and(|item| !item.is_folder()) {
+            return Err(TreeError::LostInventoryJump(name.to_owned()));
+        }
+        let mut way = self.jumps(host)?;
+        if way.len() >= MAX_JUMPS {
+            return Err(TreeError::ManyJumps(name.to_owned()));
+        }
+        way.push(host);
+        Ok(way)
+    }
+
+    /// The devices that local connections were copied from.
+    pub fn origins(&self) -> HashSet<&ObjectRef> {
+        let origins = self.items.values().filter_map(|item| match &item.kind {
+            Kind::Connection { origin, .. } => origin.as_ref(),
+            Kind::Folder => None,
+        });
+        origins.collect()
+    }
+
     /// Refuses jump hosts that do not work and did before. What was wrong
     /// already must not get in the way of other changes.
     pub fn check_jumps(&self, before: &Self) -> Result<(), TreeError> {
@@ -583,6 +628,7 @@ pub(crate) mod tests {
                 host: format!("{name}.example.net"),
                 port: 22,
                 notes: String::new(),
+                origin: None,
             },
             ..folder(name, parent)
         }
@@ -817,6 +863,31 @@ pub(crate) mod tests {
         }
         let expected = Err(TreeError::ManyJumps("h6".into()));
         assert_eq!(tree.check_jumps(&before), expected);
+    }
+
+    #[test]
+    fn devices_go_through_local_connections() {
+        let (mut tree, ids) = sample();
+        let (xa, top) = (ids["x-a"], ids["top"]);
+        assert_eq!(tree.jumps_for_device("sw", Jump::None), Ok(vec![]));
+        set_jump(&mut tree, xa, Some(Jump::Via(top)));
+        let way = tree.jumps_for_device("sw", Jump::Via(xa));
+        assert_eq!(way, Ok(vec![top, xa]));
+        // It must not silently connect directly, and undo helps.
+        let before = tree.clone();
+        tree.remove(&[xa]);
+        let lost = Err(TreeError::LostInventoryJump("sw".into()));
+        assert_eq!(tree.jumps_for_device("sw", Jump::Via(xa)), lost);
+        assert_eq!(tree.jumps_for_device("sw", Jump::Via(ids["a"])), lost);
+        assert!(before.jumps_for_device("sw", Jump::Via(xa)).is_ok());
+        let mut last = top;
+        for number in 0..5 {
+            let mut item = connection(&format!("h{number}"), None);
+            item.settings.jump = Some(Jump::Via(last));
+            last = tree.add(item).unwrap();
+        }
+        let many = Err(TreeError::ManyJumps("sw".into()));
+        assert_eq!(tree.jumps_for_device("sw", Jump::Via(last)), many);
     }
 
     #[test]

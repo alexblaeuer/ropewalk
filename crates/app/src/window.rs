@@ -47,7 +47,7 @@ const TAB_ACTIONS: [(&str, Run<Workspace>); 3] = [
 ];
 
 /// What can be done in the tree. The panel says which of these are possible.
-const TREE_ACTIONS: [(&str, Run<TreePanel>); 12] = [
+const TREE_ACTIONS: [(&str, Run<TreePanel>); 15] = [
     ("new-connection", TreePanel::new_connection),
     ("new-folder", TreePanel::new_folder),
     ("open-selected", TreePanel::open_selected),
@@ -60,6 +60,9 @@ const TREE_ACTIONS: [(&str, Run<TreePanel>); 12] = [
     ("expand-all", |panel| panel.open_all_folders(true)),
     ("collapse-all", |panel| panel.open_all_folders(false)),
     ("reload", TreePanel::reload),
+    ("copy-to-local", TreePanel::copy_to_local),
+    ("sync-now", TreePanel::sync_now),
+    ("sync-server", TreePanel::sync_server),
 ];
 
 const VAULT_ACTIONS: [(&str, Run<Safe>); 5] = [
@@ -141,6 +144,7 @@ pub fn open(
     let safe = workspace.safe.clone();
     show_vault_state(&window, &workspace, &panel);
     safe.watch(&window);
+    inventories::sync_by_itself(&safe);
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.append(&header);
@@ -220,6 +224,7 @@ fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
         let label = format!("Add {} server…", source.name());
         inventory.append(Some(&label), Some(&format!("win.add-{}", source.key())));
     }
+    inventory.append(Some("Sync now"), Some("win.sync-now"));
     inventory.append(Some("Manage servers…"), Some("win.manage-servers"));
     bar.append_submenu(Some("Inventory"), &inventory);
     let vault = menu(&[("Credentials…", "win.credentials", "")]);

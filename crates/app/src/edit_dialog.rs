@@ -69,9 +69,9 @@ pub fn new(
         name: entry(&item.name),
         connection: match &item.kind {
             Kind::Folder => None,
-            Kind::Connection { host, port, notes } => {
-                Some((entry(host), entry(&port.to_string()), text_view(notes)))
-            }
+            Kind::Connection {
+                host, port, notes, ..
+            } => Some((entry(host), entry(&port.to_string()), text_view(notes))),
         },
         folder: drop_down(&names.iter().map(String::as_str).collect::<Vec<_>>()),
         folders,
@@ -340,6 +340,10 @@ impl Fields {
                     host: host.to_owned(),
                     port: read_port(port)?,
                     notes: text_of(notes),
+                    origin: match &self.start.kind {
+                        Kind::Connection { origin, .. } => origin.clone(),
+                        Kind::Folder => None,
+                    },
                 }
             }
         };

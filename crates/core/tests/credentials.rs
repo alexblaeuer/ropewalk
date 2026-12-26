@@ -48,6 +48,7 @@ fn item(name: &str, parent: Option<Id>, login: Option<Login>, port: Option<u16>)
                 host: "127.0.0.1".into(),
                 port,
                 notes: String::new(),
+                origin: None,
             },
         },
     }

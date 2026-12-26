@@ -340,8 +340,10 @@ listview.tree > row:focus-visible {{ outline: 2px solid #F0B429; outline-offset:
 .details {{ background: {panel}; border-top: 1px solid {line}; padding: 10px; }}
 .details label {{ font-size: 0.9em; }}
 .details .title {{ font-weight: bold; font-size: 1em; }}
+.details .error {{ color: {warning}; }}
 .details button {{ padding: 4px 12px; }}
-.details button:not(.suggested-action) {{ background: {panel}; border: 1px solid {line}; }}
+.details button.inline {{ min-height: 0; padding: 0 4px; font-size: 0.9em; font-weight: normal; }}
+.details button:not(.suggested-action):not(.inline) {{ background: {panel}; border: 1px solid {line}; }}
 .problem-box {{ background: {panel}; color: {warning}; padding: 10px; border-bottom: 1px solid {line}; }}
 tabbar .box {{ background: {window}; box-shadow: none; border-bottom: none; padding: 6px 4px 0 4px; }}
 tabbar tabbox {{ padding-bottom: 0; }}

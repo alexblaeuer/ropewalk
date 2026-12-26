@@ -58,6 +58,21 @@ pub fn draw_folder(area: &gtk::DrawingArea) {
     });
 }
 
+/// A closed padlock.
+pub fn draw_lock(area: &gtk::DrawingArea) {
+    area.set_draw_func(|area, cr, _, _| {
+        use std::f64::consts::PI;
+        use_color(area, cr);
+        cr.rectangle(3.5, 7.5, 9.0, 6.0);
+        cr.move_to(5.5, 7.5);
+        cr.line_to(5.5, 5.5);
+        cr.arc(8.0, 5.5, 2.5, PI, 0.0);
+        cr.line_to(10.5, 7.5);
+        // Drawing can only fail if the surface is gone.
+        let _ = cr.stroke();
+    });
+}
+
 /// Upright bars side by side, one for each colour. For places that take only
 /// an icon and no widget.
 pub fn bars(colors: &[gdk::RGBA]) -> gdk::MemoryTexture {

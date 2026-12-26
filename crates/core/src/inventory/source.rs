@@ -64,6 +64,11 @@ pub trait Source: Send + Sync {
 
     /// Reads all devices that match the filters of the server, or fails.
     fn devices(&self, access: Access, catalog: Arc<Catalog>) -> Answer<Found>;
+
+    /// The address of a device for the web browser of the user, if it has one.
+    fn web_page(&self, _server: &Server, _device: &Device) -> Option<String> {
+        None
+    }
 }
 
 /// The groups of a server and other values to choose from.

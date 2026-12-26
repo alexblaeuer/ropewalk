@@ -116,6 +116,7 @@ mod tests {
                     host: format!("10.0.0.{number}"),
                     port: 2000 + number as u16,
                     notes: format!("Note {number}"),
+                    origin: None,
                 };
                 tree.add(item).unwrap()
             })

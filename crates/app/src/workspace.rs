@@ -9,10 +9,10 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use ropewalk_core::broadcast::{Candidate, Choice, Lines, Target, report};
 use ropewalk_core::layout::{Layout, Node, PaneId, Side, Size};
+use ropewalk_core::rows::ConnectionId;
 use ropewalk_core::session::Sessions;
 use ropewalk_core::settings::{Label, LabelColor};
 use ropewalk_core::storage::CommandBarSettings;
-use ropewalk_core::tree::Id;
 use ropewalk_core::vault::Vault;
 
 use crate::bar_split::BarSplit;
@@ -25,7 +25,7 @@ use crate::status_bar::StatusBar;
 use crate::tree_view::DraggedItems;
 use crate::{dialogs, icons, quick_connect, style};
 
-const DELETED: &str = "This connection was deleted, so it cannot be opened again.";
+const DELETED: &str = "This connection no longer exists, so it cannot be opened again.";
 /// More sessions than this at once are opened only after asking.
 const OPEN_WITHOUT_ASKING: usize = 10;
 const SAVE_HEIGHT_AFTER: Duration = Duration::from_millis(500);
@@ -498,7 +498,7 @@ impl Workspace {
     }
 
     /// How many connected sessions each saved connection has.
-    pub fn open_counts(&self) -> HashMap<Id, usize> {
+    pub fn open_counts(&self) -> HashMap<ConnectionId, usize> {
         let mut counts = HashMap::new();
         for tab in &*self.tabs.borrow() {
             for pane in &*tab.panes.borrow() {
@@ -777,7 +777,7 @@ impl Workspace {
 
     /// Opens saved connections: in tabs, or beside a pane. Asks first if they
     /// are many.
-    pub fn open_saved(self: &Rc<Self>, ids: Vec<Id>, beside: Option<(PaneId, Side)>) {
+    pub fn open_saved(self: &Rc<Self>, ids: Vec<ConnectionId>, beside: Option<(PaneId, Side)>) {
         if ids.len() <= OPEN_WITHOUT_ASKING {
             self.open_now(&ids, beside);
             return;
@@ -792,15 +792,15 @@ impl Workspace {
     }
 
     /// Opens saved connections beside the active pane, if there is one.
-    pub fn open_in_split(self: &Rc<Self>, ids: Vec<Id>) {
+    pub fn open_in_split(self: &Rc<Self>, ids: Vec<ConnectionId>) {
         let beside = self.active_pane().map(|pane| (pane.id, Side::Right));
         self.open_saved(ids, beside);
     }
 
-    fn open_now(self: &Rc<Self>, ids: &[Id], mut beside: Option<(PaneId, Side)>) {
+    fn open_now(self: &Rc<Self>, ids: &[ConnectionId], mut beside: Option<(PaneId, Side)>) {
         let mut first = None;
         for id in ids {
-            let Some(pane) = self.new_pane(Source::Saved(*id)) else {
+            let Some(pane) = self.new_pane(Source::Saved(id.clone())) else {
                 continue;
             };
             let new = pane.id;
@@ -838,7 +838,7 @@ impl Workspace {
     }
 
     /// After a drop has finished, because this changes the widgets involved.
-    fn open_later(self: &Rc<Self>, ids: Vec<Id>, beside: Option<(PaneId, Side)>) {
+    fn open_later(self: &Rc<Self>, ids: Vec<ConnectionId>, beside: Option<(PaneId, Side)>) {
         let weak = Rc::downgrade(self);
         glib::idle_add_local_once(move || {
             if let Some(workspace) = weak.upgrade() {

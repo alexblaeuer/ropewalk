@@ -12,7 +12,7 @@ use tokio::io::AsyncReadExt;
 use url::Url;
 use zeroize::Zeroizing;
 
-use crate::inventory::{Access, ServerError, check_token, clean_line, parse_address};
+use crate::inventory::{Access, Server, ServerError, check_token, clean_line, parse_address};
 use crate::storage::plain_reason;
 
 pub(super) const MAX_PAGE: usize = 50 * 1024 * 1024;
@@ -109,14 +109,20 @@ async fn read_ca_file(path: &str) -> Result<Vec<Certificate>, NetBoxError> {
     Ok(found)
 }
 
+/// The address of NetBox itself, with a slash at the end.
+pub(super) fn base(server: &Server) -> Result<Url, ServerError> {
+    let mut base = parse_address(&server.address)?;
+    // The address may have been copied from a request.
+    let path = base.path().strip_suffix("api/").map(str::to_owned);
+    if let Some(path) = path.filter(|path| path.ends_with('/')) {
+        base.set_path(&path);
+    }
+    Ok(base)
+}
+
 impl Client {
     pub async fn new(access: &Access) -> Result<Self, NetBoxError> {
-        let mut base = parse_address(&access.server.address)?;
-        // The address may have been copied from a request.
-        let path = base.path().strip_suffix("api/").map(str::to_owned);
-        if let Some(path) = path.filter(|path| path.ends_with('/')) {
-            base.set_path(&path);
-        }
+        let base = base(&access.server)?;
         let ca_file = access.server.ca_file.as_deref();
         check_token(&access.token)?;
         let mut builder = reqwest::Client::builder()

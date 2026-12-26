@@ -182,7 +182,9 @@ impl Manager {
                 .orientation(gtk::Orientation::Vertical)
                 .build();
             let templates = library.templates_where(|template| template.uses_highlight(set.id));
-            let uses = match tree.uses_of_highlight(set.id).len() + templates.len() {
+            let servers = library.servers_where(|settings| settings.uses_highlight(set.id));
+            let uses = tree.uses_of_highlight(set.id).len() + templates.len() + servers.len();
+            let uses = match uses {
                 0 => "not used".to_owned(),
                 uses => format!("chosen in {}", words::count(uses, "place")),
             };
@@ -274,7 +276,7 @@ impl Manager {
         let library = &self.safe.library;
         if let Some(problem) = library.uses_problem() {
             let text = format!(
-                "{problem}\n\nWithout the connections and templates, it is not known where this \
+                "{problem}\n\nWithout this file, it is not known where this \
                  set is used, so it cannot be deleted now."
             );
             let dialog = dialogs::problem("The highlight set cannot be deleted", &text);
@@ -284,11 +286,12 @@ impl Manager {
         let tree = library.tree();
         let uses = tree.uses_of_highlight(set.id);
         let templates = library.templates_where(|template| template.uses_highlight(set.id));
-        let used = !uses.is_empty() || !templates.is_empty();
+        let servers = library.servers_where(|settings| settings.uses_highlight(set.id));
+        let used = !uses.is_empty() || !templates.is_empty() || !servers.is_empty();
         let mut body = String::new();
         if used {
             body += "It is chosen in:\n";
-            body += &words::uses(&tree, &uses, &templates);
+            body += &words::uses(&tree, &uses, &templates, &servers);
             body +=
                 "\nThese will have no highlighting, and neither will what inherits from them.\n";
         }

@@ -248,7 +248,7 @@ async fn delete(safe: &Rc<Safe>, id: Id) {
     let library = &safe.library;
     if let Some(problem) = library.uses_problem() {
         safe.problem(&format!(
-            "{problem}\n\nWithout the connections and templates, it is not known where this credential is used, \
+            "{problem}\n\nWithout this file, it is not known where this credential is used, \
              so it cannot be deleted now."
         ));
         return;
@@ -256,10 +256,11 @@ async fn delete(safe: &Rc<Safe>, id: Id) {
     let tree = library.tree();
     let uses = tree.uses_of_credential(id);
     let templates = library.templates_where(|template| template.uses_credential(id));
+    let servers = library.servers_where(|settings| settings.uses_credential(id));
     let mut body = String::new();
-    if !uses.is_empty() || !templates.is_empty() {
+    if !uses.is_empty() || !templates.is_empty() || !servers.is_empty() {
         body += "It is used by:\n";
-        body += &words::uses(&tree, &uses, &templates);
+        body += &words::uses(&tree, &uses, &templates, &servers);
         body += "\nThese will ask for the login at each connect, and so will everything that \
                  inherits from them.\n";
     }

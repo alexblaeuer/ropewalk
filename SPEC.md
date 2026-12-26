@@ -94,7 +94,7 @@ If `connections.toml` was changed by something else since it was read (for examp
 
 **Credential** (in the vault): id, name, user name, and either a password or a key file path with an optional passphrase. The private key itself stays in its file.
 
-Deleting a credential that is in use shows where it is used and asks first. Affected entries change to `ask`, and undo does not bring the credential back. A connection whose credential does not exist says so and asks for the login. The same applies to deleting a connection used as a jump host (changes to none) and a highlight set in use (changes to none), except that undo brings a jump host back together with its uses.
+Deleting a credential that is in use shows where it is used and asks first. Affected entries change to `ask`, and undo does not bring the credential back. A connection whose credential does not exist says so and asks for the login. The same applies to deleting a connection used as a jump host (changes to none) and a highlight set in use (changes to none), except that undo brings a jump host back together with its uses. Inventory servers and their groups keep a deleted jump host (section 15).
 
 ## 4. Connection tree
 
@@ -422,6 +422,7 @@ What is synced can be limited by: device type, manufacturer, role, platform, reg
 - Name: device name, otherwise device type with its ID. Address: primary IP without the prefix length; can be switched to the device name (for DNS) per server. Port 22 unless set on the server.
 - Names, folders and addresses from NetBox cannot be edited, moved or deleted. Those actions are absent, and the selected item's panel says "Managed in NetBox" with a link that opens the device there.
 - Connection settings (login, logging, jump host and so on) can be set on the server and on each of its groups. They are stored locally, next to the NetBox ID, and are never sent to NetBox. The dialog says this.
+- A deleted jump host stays in the settings of a server or group, because undo does not cover them. Its devices refuse to connect, with a clear message, until the deletion is undone or another jump host is chosen. They never connect directly instead.
 - A single device that needs its own settings is copied to the local inventory.
 
 ### Copy to the local inventory

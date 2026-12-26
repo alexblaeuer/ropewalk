@@ -2,19 +2,21 @@
 //! are written in the background. One that cannot be saved is taken back.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gtk::glib;
 use ropewalk_core::Target;
 use ropewalk_core::book::Book;
 use ropewalk_core::highlight::{HighlightSet, Highlighter, ReadySet};
-use ropewalk_core::inventory::{Server, Sources};
+use ropewalk_core::inventory::{Inventory, ObjectRef, Remote, Server, Sources};
 use ropewalk_core::log::{self, LocalTime};
+use ropewalk_core::rows::ConnectionId;
 use ropewalk_core::session::{Hop, Sessions};
-use ropewalk_core::settings::{Label, Logging, Login, Origin, Scheme};
+use ropewalk_core::settings::{Label, Logging, Login, Origin, Scheme, Settings};
 use ropewalk_core::storage::{self, LogSettings, Storage, StorageError};
 use ropewalk_core::template::Template;
 use ropewalk_core::tree::{Id, Tree, TreeError};
@@ -25,6 +27,24 @@ pub enum Notice {
     NotSaved(StorageError),
     /// The templates are what the file contains now.
     TemplatesNotSaved(StorageError),
+    /// The inventory servers are what the file contains now.
+    ServersNotSaved(StorageError),
+}
+
+/// How reading an inventory server goes.
+#[derive(Debug, Clone, Default)]
+pub struct SyncState {
+    pub is_reading: bool,
+    /// Why the last sync failed, or why there is no last state.
+    pub problem: Option<String>,
+    /// In seconds since 1970.
+    pub last_try: Option<u64>,
+}
+
+/// Seconds since 1970.
+pub fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| now.as_secs())
 }
 
 /// Everything a session needs to know to connect.
@@ -78,6 +98,14 @@ pub struct Library {
     /// Why the templates cannot be used or changed.
     template_problem: RefCell<Option<String>>,
     servers: RefCell<Vec<Server>>,
+    changing_servers: Cell<bool>,
+    /// The syncs that are running.
+    pub syncs: RefCell<HashMap<Id, glib::JoinHandle<()>>>,
+    /// The same servers with their groups and devices.
+    remotes: RefCell<Vec<Arc<Remote>>>,
+    /// The last state of each server that was read before.
+    states: RefCell<HashMap<Id, Arc<Inventory>>>,
+    sync_states: RefCell<HashMap<Id, SyncState>>,
     /// Why the inventory servers cannot be used or changed.
     server_problem: RefCell<Option<String>>,
     listener: RefCell<Option<Listener>>,
@@ -101,6 +129,11 @@ impl Library {
             templates: RefCell::default(),
             template_problem: RefCell::default(),
             servers: RefCell::default(),
+            changing_servers: Cell::default(),
+            syncs: RefCell::default(),
+            remotes: RefCell::default(),
+            states: RefCell::default(),
+            sync_states: RefCell::default(),
             server_problem: RefCell::default(),
             listener: RefCell::default(),
         })
@@ -128,8 +161,36 @@ impl Library {
         self.problem.borrow().is_none() && self.book.borrow().can_undo()
     }
 
-    /// How to connect, as it is set now.
-    pub fn route(&self, id: Id) -> Option<Route> {
+    /// How to connect, as it is set now. `None` if it does not exist or has no
+    /// address.
+    pub fn route(&self, id: &ConnectionId) -> Option<Route> {
+        match id {
+            ConnectionId::Local(id) => self.local_route(*id),
+            ConnectionId::Device(device) => self.device_route(device),
+        }
+    }
+
+    fn device_route(&self, device: &ObjectRef) -> Option<Route> {
+        let (remote, at) = self.device(device)?;
+        let (tree, name) = (self.tree(), remote.name(at));
+        let login = remote.effective(Some(at), |s| &s.login).value;
+        let jump = remote.effective(Some(at), |s| &s.jump).value;
+        let jumps = tree.jumps_for_device(&name, jump);
+        let jumps = jumps.and_then(|ids| Hop::through(&tree, ids, agent_socket()));
+        Some(Route {
+            target: Target {
+                user: login.user().map(str::to_owned),
+                host: remote.host(at)?,
+                port: remote.server.port,
+            },
+            name,
+            login,
+            jumps: jumps.map_err(|error| error.to_string()),
+            commands: remote.effective(Some(at), |s| &s.commands).value,
+        })
+    }
+
+    fn local_route(&self, id: Id) -> Option<Route> {
         let tree = self.tree();
         Some(Route {
             name: tree.get(id)?.name.clone(),
@@ -142,22 +203,38 @@ impl Library {
 
     /// How a session of this connection looks. For `None`, it belongs to no
     /// connection. Returns `None` if the connection does not exist.
-    pub fn look(&self, id: Option<Id>) -> Option<Look> {
-        let Some(id) = id else {
-            return Some(Look {
-                scheme: self.scheme.get(),
-                ..Look::default()
-            });
+    pub fn look(&self, id: Option<&ConnectionId>) -> Option<Look> {
+        let (label, colors, highlight) = match id {
+            None => {
+                return Some(Look {
+                    scheme: self.scheme.get(),
+                    ..Look::default()
+                });
+            }
+            Some(ConnectionId::Local(id)) => {
+                let tree = self.tree();
+                tree.get(*id)?;
+                (
+                    tree.effective(*id, |s| &s.label),
+                    tree.effective(*id, |s| &s.colors),
+                    tree.effective(*id, |s| &s.highlight),
+                )
+            }
+            Some(ConnectionId::Device(device)) => {
+                let (remote, at) = self.device(device)?;
+                (
+                    remote.effective(Some(at), |s| &s.label),
+                    remote.effective(Some(at), |s| &s.colors),
+                    remote.effective(Some(at), |s| &s.highlight),
+                )
+            }
         };
-        let tree = self.tree();
-        tree.get(id)?;
-        let colors = tree.effective(id, |s| &s.colors);
-        let highlight = tree.effective(id, |s| &s.highlight).value;
+        let highlight = highlight.value;
         Some(Look {
-            label: tree.effective(id, |s| &s.label).value,
+            label: label.value,
             scheme: match colors.origin {
                 Origin::Default => self.scheme.get(),
-                Origin::Own | Origin::Folder(_) => colors.value,
+                _ => colors.value,
             },
             highlighter: highlight.set().and_then(|id| self.highlighter(id)),
         })
@@ -276,6 +353,11 @@ impl Library {
         self.servers.borrow().clone()
     }
 
+    pub fn server(&self, id: Id) -> Option<Server> {
+        let servers = self.servers.borrow();
+        servers.iter().find(|server| server.id == id).cloned()
+    }
+
     pub fn server_problem(&self) -> Option<String> {
         self.server_problem.borrow().clone()
     }
@@ -285,15 +367,61 @@ impl Library {
             Ok(servers) => (servers, None),
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
-        self.servers.replace(servers);
+        for server in &servers {
+            self.load_state(server.id).await;
+        }
         self.server_problem.replace(problem);
+        self.use_servers(servers);
+        self.tell(Notice::Changed);
     }
 
-    /// After a problem, the servers are what the file contains now.
-    pub async fn save_servers(&self, servers: Vec<Server>) -> Result<(), StorageError> {
+    /// Reads the last state of a server, unless it is known.
+    async fn load_state(&self, id: Id) {
+        if self.states.borrow().contains_key(&id) {
+            return;
+        }
+        match self.storage.load_inventory(id).await {
+            Ok(Some(state)) => {
+                // A sync may have been faster.
+                self.states.borrow_mut().entry(id).or_insert(state.into());
+            }
+            Ok(None) => {}
+            Err(error) => self.set_sync(id, |sync| sync.problem = Some(error.to_string())),
+        }
+    }
+
+    /// Changes the servers and saves them, one change after the other. After a
+    /// problem, they are what the file contains now.
+    pub async fn change_servers(
+        &self,
+        change: impl FnOnce(&mut Vec<Server>),
+    ) -> Result<(), StorageError> {
+        /// Also if the future is dropped before it is done.
+        struct Turn<'a>(&'a Cell<bool>);
+        impl Drop for Turn<'_> {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+        while self.changing_servers.get() {
+            glib::timeout_future(Duration::from_millis(10)).await;
+        }
+        self.changing_servers.set(true);
+        let _turn = Turn(&self.changing_servers);
+        let before = self.servers();
+        let mut servers = before.clone();
+        change(&mut servers);
+        if servers == before {
+            return Ok(());
+        }
+        self.save_servers(servers).await
+    }
+
+    async fn save_servers(&self, servers: Vec<Server>) -> Result<(), StorageError> {
         match self.storage.save_servers(servers.clone()).await {
             Ok(()) => {
-                self.servers.replace(servers);
+                self.use_servers(servers);
+                self.tell(Notice::Changed);
                 Ok(())
             }
             Err(error) => {
@@ -303,9 +431,89 @@ impl Library {
         }
     }
 
+    async fn forget_in_servers(&self, forget: impl Fn(&mut Server)) -> bool {
+        let forget_all = |servers: &mut Vec<Server>| servers.iter_mut().for_each(forget);
+        let result = self.change_servers(forget_all).await;
+        if let Err(error) = result {
+            self.tell(Notice::ServersNotSaved(error));
+            return false;
+        }
+        true
+    }
+
+    /// The servers and groups whose own settings match, in words.
+    pub fn servers_where(&self, matches: impl Fn(&Settings) -> bool) -> Vec<String> {
+        let servers = self.servers.borrow();
+        servers
+            .iter()
+            .flat_map(|server| server.uses(&matches))
+            .collect()
+    }
+
+    /// The servers with their groups and devices, in the order of the tree.
+    pub fn remotes(&self) -> Vec<Arc<Remote>> {
+        self.remotes.borrow().clone()
+    }
+
+    pub fn remote(&self, id: Id) -> Option<Arc<Remote>> {
+        let remotes = self.remotes.borrow();
+        remotes.iter().find(|r| r.server.id == id).cloned()
+    }
+
+    /// The server of a device, and the place of the device there.
+    pub fn device(&self, device: &ObjectRef) -> Option<(Arc<Remote>, usize)> {
+        let remote = self.remote(device.server)?;
+        let at = remote.find_device(device)?;
+        Some((remote, at))
+    }
+
+    /// Takes over a list of servers. Those that are the same stay as they are.
+    fn use_servers(&self, servers: Vec<Server>) {
+        let states = self.states.borrow();
+        let old = self.remotes();
+        let remotes = servers.iter().map(|server| {
+            let state = states.get(&server.id);
+            let same = old.iter().find(|old| {
+                old.server == *server
+                    && match (&old.state, state) {
+                        (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+                        (None, None) => true,
+                        _ => false,
+                    }
+            });
+            let make = || Arc::new(Remote::new(server.clone(), state.cloned()));
+            same.cloned().unwrap_or_else(make)
+        });
+        let remotes = remotes.collect();
+        drop(states);
+        let is_there = |id: &Id| servers.iter().any(|server| server.id == *id);
+        self.states.borrow_mut().retain(|id, _| is_there(id));
+        self.sync_states.borrow_mut().retain(|id, _| is_there(id));
+        self.remotes.replace(remotes);
+        self.servers.replace(servers);
+    }
+
+    /// Shows a new state of a server.
+    pub fn set_state(&self, id: Id, state: Arc<Inventory>) {
+        self.states.borrow_mut().insert(id, state);
+        self.use_servers(self.servers());
+        self.tell(Notice::Changed);
+    }
+
+    pub fn sync_state(&self, id: Id) -> SyncState {
+        let states = self.sync_states.borrow();
+        states.get(&id).cloned().unwrap_or_default()
+    }
+
+    pub fn set_sync(&self, id: Id, change: impl FnOnce(&mut SyncState)) {
+        change(self.sync_states.borrow_mut().entry(id).or_default());
+        self.tell(Notice::Changed);
+    }
+
     /// Why it is not known where something is used.
     pub fn uses_problem(&self) -> Option<String> {
-        self.problem().or_else(|| self.template_problem())
+        let problem = self.problem().or_else(|| self.template_problem());
+        problem.or_else(|| self.server_problem())
     }
 
     /// Whatever uses this set has no highlighting from now on, also after
@@ -314,13 +522,25 @@ impl Library {
         self.change_for_good(|tree| tree.forget_highlight(id)).await;
         self.tree().uses_of_highlight(id).is_empty()
             && self.forget_in_templates(|t| t.forget_highlight(id)).await
+            && self.forget_in_servers(|s| s.forget_highlight(id)).await
     }
 
     /// How to log a new session. `None` if it is off.
-    pub fn log(&self, id: Id) -> Option<log::Options> {
-        let tree = self.tree();
-        let name = tree.get(id)?.name.clone();
-        let logging = tree.effective(id, |s| &s.logging).value;
+    pub fn log(&self, id: &ConnectionId) -> Option<log::Options> {
+        let (name, folders, logging) = match id {
+            ConnectionId::Local(id) => {
+                let tree = self.tree();
+                let folders = tree.path(*id).into_iter().map(str::to_owned).collect();
+                let logging = tree.effective(*id, |s| &s.logging).value;
+                (tree.get(*id)?.name.clone(), folders, logging)
+            }
+            // With the name of the server as the first folder.
+            ConnectionId::Device(device) => {
+                let (remote, at) = self.device(device)?;
+                let logging = remote.effective(Some(at), |s| &s.logging).value;
+                (remote.name(at), remote.path(at), logging)
+            }
+        };
         if logging == Logging::Off {
             return None;
         }
@@ -329,7 +549,7 @@ impl Library {
             // Without a home folder, no session can start at all.
             root: storage::data_folder()?.join("logs"),
             settings: self.log_settings.borrow().clone(),
-            folders: tree.path(id).into_iter().map(str::to_owned).collect(),
+            folders,
             name,
             now: local_time,
         })
@@ -377,6 +597,7 @@ impl Library {
             .await;
         self.tree().uses_of_credential(id).is_empty()
             && self.forget_in_templates(|t| t.forget_credential(id)).await
+            && self.forget_in_servers(|s| s.forget_credential(id)).await
     }
 
     /// If it cannot be saved, the change is taken back.

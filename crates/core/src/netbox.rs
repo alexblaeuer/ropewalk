@@ -6,7 +6,7 @@ mod read;
 use std::sync::Arc;
 
 use crate::inventory::{
-    Access, Answer, Catalog, Choice, Filter, Found, Kind, Level, Server, Shape, Source,
+    Access, Answer, Catalog, Choice, Device, Filter, Found, Kind, Level, Server, Shape, Source,
 };
 use client::Client;
 
@@ -198,6 +198,18 @@ impl Source for NetBox {
             Ok(client.devices(&access.server, &catalog).await?)
         })
     }
+
+    fn web_page(&self, server: &Server, device: &Device) -> Option<String> {
+        let path = match &*device.kind {
+            DEVICE => "dcim/devices",
+            VIRTUAL => "virtualization/virtual-machines",
+            _ => return None,
+        };
+        let id: u64 = device.id.parse().ok()?;
+        let mut url = client::base(server).ok()?;
+        url.set_path(&format!("{}{path}/{id}/", url.path()));
+        Some(url.into())
+    }
 }
 
 #[cfg(test)]
@@ -242,6 +254,32 @@ mod tests {
         assert_eq!(query(&server, DEVICE), Some(vec![]));
         server.filters.kinds = [DEVICE.into()].into();
         assert_eq!(query(&server, VIRTUAL), None);
+    }
+
+    #[test]
+    fn web_pages() {
+        let page = |address: &str, kind: &str, id: &str| {
+            let server = Server {
+                address: address.into(),
+                ..NetBox.new_server()
+            };
+            let device = Device {
+                kind: kind.into(),
+                id: id.into(),
+                ..Device::default()
+            };
+            NetBox.web_page(&server, &device)
+        };
+        assert_eq!(
+            page("https://n.example/netbox/api/", DEVICE, "12").as_deref(),
+            Some("https://n.example/netbox/dcim/devices/12/")
+        );
+        assert_eq!(
+            page("https://n.example", VIRTUAL, "3").as_deref(),
+            Some("https://n.example/virtualization/virtual-machines/3/")
+        );
+        assert_eq!(page("https://n.example", DEVICE, "../../x"), None);
+        assert_eq!(page("https://n.example", "other", "1"), None);
     }
 
     /// The names that connect the tables are only checked here.
