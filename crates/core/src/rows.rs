@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::settings::Label;
 use crate::tree::{Id, Kind, Tree};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,6 +10,8 @@ pub struct Row {
     pub id: Id,
     pub name: String,
     pub depth: u32,
+    /// As it applies, also from a folder above.
+    pub label: Label,
     /// `None` for a connection.
     pub folder: Option<FolderRow>,
 }
@@ -63,6 +66,7 @@ pub fn rows(tree: &Tree, open: &HashSet<Id>, search: &str) -> Vec<Row> {
             id,
             name: item.name.clone(),
             depth,
+            label: tree.effective(id, |s| &s.label).value,
             folder,
         });
     }

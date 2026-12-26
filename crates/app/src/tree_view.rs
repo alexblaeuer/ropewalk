@@ -9,9 +9,10 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene};
 use ropewalk_core::rows::Row;
+use ropewalk_core::settings::Label;
 use ropewalk_core::tree::{Id, Place, Tree};
 
-use crate::{icons, words};
+use crate::{icons, style, words};
 
 pub const ROW_HEIGHT: i32 = 24;
 /// Indentation for each level.
@@ -108,6 +109,8 @@ mod imp {
         pub arrow: gtk::Image,
         pub icon: gtk::DrawingArea,
         pub name: gtk::Label,
+        /// Thin bar in the colour of the label.
+        pub mark: gtk::Box,
         pub info: gtk::Label,
     }
 
@@ -169,7 +172,10 @@ impl TreeRow {
         });
         row.append(&imp.arrow);
         row.append(&imp.icon);
+        imp.mark.add_css_class("label-mark");
+        imp.mark.set_valign(gtk::Align::Center);
         row.append(&imp.name);
+        row.append(&imp.mark);
         row.append(&imp.info);
         row
     }
@@ -188,7 +194,16 @@ impl TreeRow {
             self.remove_css_class(class);
         }
         let state = if open == Some(true) { "open" } else { "closed" };
-        let text = match entry {
+        let label = match entry {
+            Entry::Item { row, .. } => &row.label,
+            Entry::Section { .. } => &Label::None,
+        };
+        imp.mark.set_visible(*label != Label::None);
+        if let Label::Shown { text, color } = label {
+            style::set_label_color(&imp.mark, *color);
+            imp.mark.set_tooltip_text(Some(text));
+        }
+        let mut text = match entry {
             Entry::Section { .. } => {
                 self.add_css_class("section");
                 imp.arrow.set_margin_start(LEFT);
@@ -228,6 +243,9 @@ impl TreeRow {
                 }
             }
         };
+        if let Label::Shown { text: label, .. } = label {
+            text += &format!(", label {label}");
+        }
         imp.entry.replace(Some(entry.clone()));
         self.queue_draw();
         text

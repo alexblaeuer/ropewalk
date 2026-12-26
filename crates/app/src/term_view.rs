@@ -9,6 +9,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
 use ropewalk_core::session::TerminalSize;
+use ropewalk_core::settings::Scheme;
 use vte4::prelude::*;
 
 use crate::style;
@@ -91,14 +92,19 @@ impl TermView {
         vte.set_scrollback_lines(SCROLLBACK_LINES);
         vte.set_mouse_autohide(true);
         vte.set_audible_bell(false);
-        let palette = style::TERMINAL_PALETTE.map(style::color);
+        view
+    }
+
+    /// Also changes the text that is there already.
+    pub fn set_scheme(&self, scheme: Scheme) {
+        let look = style::terminal(scheme);
+        let palette = look.palette.map(style::color);
         let palette: Vec<&gdk::RGBA> = palette.iter().collect();
-        vte.set_colors(
-            Some(&style::color(style::TERMINAL_TEXT)),
-            Some(&style::color(style::TERMINAL_BACKGROUND)),
+        self.vte().set_colors(
+            Some(&style::color(look.text)),
+            Some(&style::color(look.background)),
             &palette,
         );
-        view
     }
 
     pub fn vte(&self) -> &vte4::Terminal {

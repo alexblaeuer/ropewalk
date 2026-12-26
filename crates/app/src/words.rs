@@ -1,6 +1,9 @@
 //! Settings in words.
 
-use ropewalk_core::settings::{Effective, Jump, Logging, Login, Origin};
+use ropewalk_core::highlight::{HighlightSet, Ink};
+use ropewalk_core::settings::{
+    Effective, Highlight, Jump, Label, LabelColor, Logging, Login, Origin, Scheme,
+};
 use ropewalk_core::tree::Tree;
 use ropewalk_core::vault::{Vault, VaultError};
 
@@ -11,6 +14,7 @@ pub const LOGS_ARE_PRIVATE: &str = "Logs contain everything the server shows, wh
 
 pub const NO_CREDENTIAL: &str = "credential that no longer exists";
 pub const NO_JUMP_HOST: &str = "connection that no longer exists";
+pub const NO_HIGHLIGHT_SET: &str = "set that no longer exists";
 pub const COMMANDS_ARE_READABLE: &str = "These lines are stored unencrypted. Do not put \
                                          passwords in them.";
 pub const LOCKED_CREDENTIAL: &str = "saved credential (vault locked)";
@@ -35,6 +39,64 @@ pub fn logging(logging: Logging) -> &'static str {
         Logging::Off => "off",
         Logging::Plain => "plain text",
         Logging::Raw => "raw",
+    }
+}
+
+pub fn label(label: &Label) -> &str {
+    match label {
+        Label::None => "none",
+        Label::Shown { text, .. } => text,
+    }
+}
+
+pub fn label_color(color: LabelColor) -> &'static str {
+    match color {
+        LabelColor::Red => "Red",
+        LabelColor::Orange => "Orange",
+        LabelColor::Green => "Green",
+        LabelColor::Teal => "Teal",
+        LabelColor::Blue => "Blue",
+        LabelColor::Purple => "Purple",
+        LabelColor::Grey => "Grey",
+    }
+}
+
+pub fn scheme(scheme: Scheme) -> &'static str {
+    match scheme {
+        Scheme::RopewalkDark => "Ropewalk dark",
+        Scheme::RopewalkLight => "Ropewalk light",
+        Scheme::HighContrast => "High contrast",
+    }
+}
+
+pub fn highlight(sets: &[HighlightSet], highlight: Highlight) -> String {
+    match highlight.set() {
+        None => "none".into(),
+        Some(id) => match sets.iter().find(|set| set.id == id) {
+            Some(set) => set.name.clone(),
+            None => NO_HIGHLIGHT_SET.into(),
+        },
+    }
+}
+
+pub fn ink(ink: Ink) -> &'static str {
+    match ink {
+        Ink::Black => "Black",
+        Ink::Red => "Red",
+        Ink::Green => "Green",
+        Ink::Yellow => "Yellow",
+        Ink::Blue => "Blue",
+        Ink::Magenta => "Magenta",
+        Ink::Cyan => "Cyan",
+        Ink::White => "White",
+        Ink::BrightBlack => "Bright black",
+        Ink::BrightRed => "Bright red",
+        Ink::BrightGreen => "Bright green",
+        Ink::BrightYellow => "Bright yellow",
+        Ink::BrightBlue => "Bright blue",
+        Ink::BrightMagenta => "Bright magenta",
+        Ink::BrightCyan => "Bright cyan",
+        Ink::BrightWhite => "Bright white",
     }
 }
 

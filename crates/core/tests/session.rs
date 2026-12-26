@@ -13,6 +13,7 @@ use std::time::Duration;
 use async_channel::Receiver;
 use ropewalk_core::Target;
 use ropewalk_core::broadcast::{Candidate, Choice, Lines};
+use ropewalk_core::highlight::HighlightSet;
 use ropewalk_core::known_hosts::KnownHosts;
 use ropewalk_core::log::{self, LocalTime};
 use ropewalk_core::session::{
@@ -917,4 +918,49 @@ async fn lines_reach_exactly_the_chosen_sessions_in_order() {
     received.sort();
     assert_eq!(received, ["<end>", "exit\r", expected, expected]);
     assert_eq!(targets.skipped[0].name, "host-3");
+}
+
+#[tokio::test]
+async fn highlighting_changes_the_screen_but_not_the_log() {
+    let mut setup = Setup::password("right");
+    setup.greeting = Some("an error here\r\n\x1b[?1049herror\r\n\x1b[?1049l\r\n");
+    let server = TestServer::start(setup).await;
+    let fixture = Fixture::new();
+    let mut options = fixture.logged(server.port, Logging::Raw);
+    let set = HighlightSet::common().compile().unwrap();
+    options.highlighter = Some(Arc::new(set));
+    let mut user = User::start(options, &["right"]);
+    user.connected().await.unwrap();
+    // Alone, the start of a word is shown after a short time.
+    user.until_output("\x1b[?1049l\r\n").await;
+    user.type_text("half");
+    user.until_output("half").await;
+    let shown = String::from_utf8(user.output.clone()).unwrap();
+    assert!(
+        shown.contains("an \x1b[31merror\x1b[39m here\r\n"),
+        "{shown:?}"
+    );
+    assert!(
+        shown.contains("\x1b[?1049herror\r\n\x1b[?1049l"),
+        "{shown:?}"
+    );
+
+    // Another set applies to what follows.
+    user.session.as_ref().unwrap().highlight(None);
+    user.output.clear();
+    user.type_text("\nerror \n");
+    user.until_output("error \n").await;
+    assert_eq!(user.output, b"\nerror \n");
+    // Ends the line for the server. Its answer to the new size shows that it got it.
+    user.type_text("\r");
+    user.session.as_ref().unwrap().resize(TerminalSize {
+        columns: 90,
+        rows: 24,
+    });
+    user.until_output("size 90x24").await;
+    user.type_text("exit\r");
+    user.end().await;
+    let log = String::from_utf8(fixture.logs().remove(0)).unwrap();
+    assert!(!log.contains("[31m"), "{log:?}");
+    assert!(log.contains("an error here\r\n\x1b[?1049herror"), "{log:?}");
 }

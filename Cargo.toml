@@ -18,6 +18,7 @@ chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 data-encoding = "2.11"
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_12"] }
 hmac = "0.13"
+regex = "1.13"
 russh = "0.67.1"
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
@@ -34,10 +35,15 @@ vte_parser = { package = "vte", version = "0.15" }
 vte4 = { version = "0.10.0", features = ["v0_76"] }
 zeroize = "1.9"
 
-# Unlocking a key or the vault takes many seconds without optimisation.
+# Unlocking a key or the vault takes many seconds without optimisation, and
+# highlighting slows down large output.
 [profile.dev.package]
+aho-corasick.opt-level = 3
 argon2.opt-level = 3
 bcrypt-pbkdf.opt-level = 3
 blake2.opt-level = 3
 blowfish.opt-level = 3
+memchr.opt-level = 3
+regex.opt-level = 3
+regex-automata.opt-level = 3
 sha2.opt-level = 3

@@ -16,7 +16,8 @@ use thiserror::Error;
 
 use crate::address::DEFAULT_PORT;
 use crate::files::write_atomically;
-use crate::settings::Settings;
+use crate::highlight::{HighlightSet, ReadySet, compile_sets};
+use crate::settings::{Scheme, Settings};
 use crate::tree::{Id, Item, Kind, Tree};
 
 const VERSION: u32 = 1;
@@ -301,30 +302,36 @@ enum Known {
     Content(Vec<u8>),
 }
 
-struct TreeFile {
+/// A file that is only written if it is as we know it.
+struct GuardedFile {
     path: PathBuf,
     known: Known,
 }
 
-impl TreeFile {
-    fn load(&mut self) -> Result<Tree, StorageError> {
+impl GuardedFile {
+    /// `None` if there is no file. `convert` checks the content and says what
+    /// is wrong with it.
+    fn load<C: DeserializeOwned, T>(
+        &mut self,
+        convert: impl FnOnce(C) -> Result<T, String>,
+    ) -> Result<Option<T>, StorageError> {
         self.known = Known::Nothing;
         let Some(bytes) = read(&self.path)? else {
             self.known = Known::NoFile;
-            return Ok(Tree::default());
+            return Ok(None);
         };
-        let content: TreeContent = parse(&self.path, &bytes)?;
-        let tree = content.into_tree().map_err(|error| StorageError::Damaged {
-            path: self.path.clone(),
-            reason: error.to_string().trim_end_matches('.').to_owned(),
-        })?;
+        let content =
+            convert(parse(&self.path, &bytes)?).map_err(|reason| StorageError::Damaged {
+                path: self.path.clone(),
+                reason: reason.trim_end_matches('.').to_owned(),
+            })?;
         self.known = Known::Content(bytes);
-        Ok(tree)
+        Ok(Some(content))
     }
 
-    fn save(&mut self, tree: &Tree) -> Result<(), StorageError> {
+    fn save(&mut self, content: &impl Serialize) -> Result<(), StorageError> {
         let path = &self.path;
-        let new = write_text(path, &TreeContent::new(tree))?;
+        let new = write_text(path, content)?;
         replace(path, &new, |current| match (&self.known, current) {
             (Known::Nothing, _) => Err(StorageError::NotLoaded { path: path.clone() }),
             (Known::NoFile, None) => Ok(()),
@@ -333,6 +340,75 @@ impl TreeFile {
         })?;
         self.known = Known::Content(new);
         Ok(())
+    }
+}
+
+struct TreeFile(GuardedFile);
+
+impl TreeFile {
+    fn new(path: PathBuf) -> Self {
+        Self(GuardedFile {
+            path,
+            known: Known::Nothing,
+        })
+    }
+
+    fn load(&mut self) -> Result<Tree, StorageError> {
+        let tree = self
+            .0
+            .load(|content: TreeContent| content.into_tree().map_err(|e| e.to_string()))?;
+        Ok(tree.unwrap_or_default())
+    }
+
+    fn save(&mut self, tree: &Tree) -> Result<(), StorageError> {
+        self.0.save(&TreeContent::new(tree))
+    }
+}
+
+// highlights.toml
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetsContent {
+    version: u32,
+    #[serde(default, rename = "set", skip_serializing_if = "Vec::is_empty")]
+    sets: Vec<HighlightSet>,
+}
+
+struct SetsFile(GuardedFile);
+
+impl SetsFile {
+    fn new(path: PathBuf) -> Self {
+        Self(GuardedFile {
+            path,
+            known: Known::Nothing,
+        })
+    }
+
+    /// Without a file, there is the included set.
+    fn load(&mut self) -> Result<Vec<ReadySet>, StorageError> {
+        let compile = |sets| compile_sets(sets).map_err(|error| error.to_string());
+        match self.0.load(|content: SetsContent| compile(content.sets))? {
+            Some(sets) => Ok(sets),
+            None => self.compile(vec![HighlightSet::common()]),
+        }
+    }
+
+    fn compile(&self, sets: Vec<HighlightSet>) -> Result<Vec<ReadySet>, StorageError> {
+        compile_sets(sets).map_err(|error| StorageError::Unwritable {
+            path: self.0.path.clone(),
+            reason: error.to_string().trim_end_matches('.').to_owned(),
+        })
+    }
+
+    /// Returns the sets ready to use.
+    fn save(&mut self, sets: Vec<HighlightSet>) -> Result<Vec<ReadySet>, StorageError> {
+        let ready = self.compile(sets.clone())?;
+        self.0.save(&SetsContent {
+            version: VERSION,
+            sets,
+        })?;
+        Ok(ready)
     }
 }
 
@@ -392,6 +468,13 @@ impl Default for LogSettings {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TerminalSettings {
+    /// For sessions where neither the connection nor a folder says otherwise.
+    pub color_scheme: Scheme,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SettingsContent {
@@ -404,6 +487,8 @@ struct SettingsContent {
     log: LogSettings,
     #[serde(default)]
     command_bar: CommandBarSettings,
+    #[serde(default)]
+    terminal: TerminalSettings,
 }
 
 impl Default for SettingsContent {
@@ -414,6 +499,7 @@ impl Default for SettingsContent {
             vault: VaultSettings::default(),
             log: LogSettings::default(),
             command_bar: CommandBarSettings::default(),
+            terminal: TerminalSettings::default(),
         }
     }
 }
@@ -459,6 +545,7 @@ pub struct Storage {
 
 struct Files {
     tree: Mutex<TreeFile>,
+    sets: Mutex<SetsFile>,
     folder: PathBuf,
     /// Locked while the file is read, changed and written.
     settings: Mutex<PathBuf>,
@@ -469,10 +556,8 @@ impl Storage {
     pub fn new(runtime: tokio::runtime::Handle, folder: Option<PathBuf>) -> Self {
         let files = folder.map(|folder| {
             Arc::new(Files {
-                tree: Mutex::new(TreeFile {
-                    path: folder.join("connections.toml"),
-                    known: Known::Nothing,
-                }),
+                tree: Mutex::new(TreeFile::new(folder.join("connections.toml"))),
+                sets: Mutex::new(SetsFile::new(folder.join("highlights.toml"))),
                 settings: Mutex::new(folder.join("settings.toml")),
                 folder,
             })
@@ -513,6 +598,26 @@ impl Storage {
         .await
     }
 
+    pub async fn load_highlights(&self) -> Result<Vec<ReadySet>, StorageError> {
+        self.run(|files| {
+            let mut file = files.sets.lock().unwrap_or_else(PoisonError::into_inner);
+            file.load()
+        })
+        .await
+    }
+
+    /// Returns the sets ready to use.
+    pub async fn save_highlights(
+        &self,
+        sets: Vec<HighlightSet>,
+    ) -> Result<Vec<ReadySet>, StorageError> {
+        self.run(move |files| {
+            let mut file = files.sets.lock().unwrap_or_else(PoisonError::into_inner);
+            file.save(sets)
+        })
+        .await
+    }
+
     pub async fn load_window(&self) -> Result<WindowState, StorageError> {
         self.load_part(|content| content.window).await
     }
@@ -531,6 +636,10 @@ impl Storage {
 
     pub async fn load_log_settings(&self) -> Result<LogSettings, StorageError> {
         self.load_part(|content| content.log).await
+    }
+
+    pub async fn load_terminal_settings(&self) -> Result<TerminalSettings, StorageError> {
+        self.load_part(|content| content.terminal).await
     }
 
     pub async fn load_command_bar(&self) -> Result<CommandBarSettings, StorageError> {
@@ -577,7 +686,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
-    use crate::settings::{Jump, Logging, Login};
+    use crate::settings::{Highlight, Jump, Label, LabelColor, Logging, Login};
     use crate::tree::tests::{connection, folder, sample};
 
     struct Fixture {
@@ -596,10 +705,7 @@ mod tests {
         }
 
         fn file(&self) -> TreeFile {
-            TreeFile {
-                path: self.path(),
-                known: Known::Nothing,
-            }
+            TreeFile::new(self.path())
         }
 
         fn write(&self, content: &str) {
@@ -641,6 +747,18 @@ mod tests {
                 login: Some(Login::Agent {
                     user: "me".into(),
                     key: Some("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU".into()),
+                }),
+                colors: Some(Scheme::HighContrast),
+                highlight: Some(match jump {
+                    Jump::None => Highlight::None,
+                    Jump::Via(_) => Highlight::Set(Id::new_v4()),
+                }),
+                label: Some(match jump {
+                    Jump::None => Label::None,
+                    Jump::Via(_) => Label::Shown {
+                        text: "PRODUCTION".into(),
+                        color: LabelColor::Red,
+                    },
                 }),
             };
             tree.add(item).unwrap();
@@ -816,5 +934,53 @@ mod tests {
         assert!(storage.save_window(state).await.is_err());
         let none = Storage::new(tokio::runtime::Handle::current(), None);
         assert_eq!(none.load_tree().await, Err(StorageError::NoHome));
+    }
+
+    #[test]
+    fn highlight_sets_survive_and_are_protected() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("ropewalk/highlights.toml");
+        let mut file = SetsFile::new(path.clone());
+        assert!(matches!(
+            file.save(vec![]),
+            Err(StorageError::NotLoaded { .. })
+        ));
+        // The included set is there without a file, and can be deleted
+        let plain = |sets: Vec<ReadySet>| sets.into_iter().map(|s| s.set).collect::<Vec<_>>();
+        let mut sets = plain(file.load().unwrap());
+        assert_eq!(sets, [HighlightSet::common()]);
+        sets[0].name = "My \"set\"".into();
+        sets[0].rules[0].pattern = r"^\d+'''\s\[x\]".into();
+        file.save(sets.clone()).unwrap();
+        assert_eq!(plain(SetsFile::new(path.clone()).load().unwrap()), sets);
+        file.save(vec![]).unwrap();
+        assert!(SetsFile::new(path.clone()).load().unwrap().is_empty());
+
+        let good = fs::read_to_string(&path).unwrap();
+        file.save(sets).unwrap();
+        fs::write(&path, &good).unwrap();
+        assert!(matches!(
+            file.save(vec![]),
+            Err(StorageError::ChangedOnDisk { .. })
+        ));
+        for (text, newer) in [
+            ("version = 2\nother = 1", true),
+            ("version = 1\n[[set]]\nname = \"x\"", false),
+            (
+                "version = 1\n[[set]]\nid = \"8f0c52d1-6b1e-4c37-9a44-1d5e70c3b2a6\"\n\
+                 name = \"x\"\n[[set.rule]]\npattern = \"(a\"\nregex = true",
+                false,
+            ),
+        ] {
+            fs::write(&path, text).unwrap();
+            let error = file.load().unwrap_err();
+            assert_eq!(
+                matches!(error, StorageError::Newer { .. }),
+                newer,
+                "{error}"
+            );
+            assert!(file.save(vec![]).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
     }
 }

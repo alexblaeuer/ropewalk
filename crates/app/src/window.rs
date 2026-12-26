@@ -13,13 +13,13 @@ use ropewalk_core::storage::Storage;
 use ropewalk_core::vault::{Status, Vault};
 
 use crate::args::Start;
-use crate::dialogs;
 use crate::library::Library;
 use crate::pane::Source;
 use crate::safe::Safe;
 use crate::side_split::SMALLEST_WINDOW;
 use crate::tree_panel::TreePanel;
 use crate::workspace::Workspace;
+use crate::{dialogs, highlights};
 
 /// How long closed connections may take to say goodbye.
 const GOODBYE: Duration = Duration::from_secs(3);
@@ -191,6 +191,7 @@ fn menu_bar() -> gtk::PopoverMenuBar {
             &[
                 ("Undo", "win.undo", "<Control>z"),
                 ("Edit selected…", "win.edit-selected", "F2"),
+                ("Highlight sets…", "win.highlight-sets", ""),
             ],
         ),
         (
@@ -284,6 +285,13 @@ fn add_actions(
     for (name, run) in VAULT_ACTIONS {
         add_action(window, dialogs, &workspace.safe, name, run);
     }
+    add_action(
+        window,
+        dialogs,
+        &workspace.safe,
+        "highlight-sets",
+        highlights::show,
+    );
     app.set_accels_for_action("win.open-selected", &["<Control><Shift>t"]);
     add_action(
         window,

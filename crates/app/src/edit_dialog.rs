@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use adw::prelude::*;
 use gtk::glib;
-use ropewalk_core::settings::{Jump, Logging, Login, Settings};
+use ropewalk_core::settings::{
+    Highlight, Jump, Label, LabelColor, Logging, Login, MAX_LABEL_CHARS, Origin, Scheme, Settings,
+};
 use ropewalk_core::tree::{Id, Item, Kind, Tree, TreeError};
 use ropewalk_core::{AddressError, address};
 
@@ -22,6 +24,10 @@ const CREDENTIAL: u32 = 3;
 /// Places in the list for the commands.
 const NO_COMMANDS: u32 = 1;
 const COMMANDS: u32 = 2;
+
+/// Places in the list for the label.
+const NO_LABEL: u32 = 1;
+const OWN_LABEL: u32 = 2;
 
 const LOGGING: [(Logging, &str); 3] = [
     (Logging::Off, "Off"),
@@ -55,6 +61,15 @@ struct Fields {
     lines_note: gtk::Label,
     logging: gtk::DropDown,
     log_note: gtk::Label,
+    label: gtk::DropDown,
+    label_text: gtk::Entry,
+    label_color: gtk::DropDown,
+    /// Text and colour.
+    own_label: gtk::Box,
+    colors: gtk::DropDown,
+    /// What the list of highlight sets contains, without its first entry.
+    highlights: Vec<Highlight>,
+    highlight: gtk::DropDown,
     error: gtk::Label,
 }
 
@@ -98,6 +113,9 @@ pub fn new(
             .join("\n"),
     );
     lines.set_monospace(true);
+    let (highlights, highlight_names) = highlights(safe, item.settings.highlight);
+    let mut highlight_texts = vec![""];
+    highlight_texts.extend(highlight_names.iter().map(String::as_str));
     let fields = Rc::new_cyclic(|weak: &Weak<Fields>| Fields {
         dialog: dialog.clone(),
         id,
@@ -136,6 +154,23 @@ pub fn new(
         lines_note: note(words::COMMANDS_ARE_READABLE),
         logging: drop_down(&["", LOGGING[0].1, LOGGING[1].1, LOGGING[2].1]),
         log_note: note(words::LOGS_ARE_PRIVATE),
+        label: drop_down(&["", "None", "Own label"]),
+        label_text: gtk::Entry::builder()
+            .hexpand(true)
+            .activates_default(true)
+            .max_length(MAX_LABEL_CHARS as i32)
+            .placeholder_text("For example PRODUCTION")
+            .build(),
+        label_color: drop_down(&LabelColor::ALL.map(words::label_color)),
+        own_label: gtk::Box::builder().spacing(6).build(),
+        colors: drop_down(&[
+            "",
+            words::scheme(Scheme::ALL[0]),
+            words::scheme(Scheme::ALL[1]),
+            words::scheme(Scheme::ALL[2]),
+        ]),
+        highlights,
+        highlight: drop_down(&highlight_texts),
         error: note(""),
     });
     fields.fill(&item);
@@ -181,6 +216,21 @@ fn jumps(tree: &Tree, id: Option<Id>, current: Option<Jump>) -> (Vec<Jump>, Vec<
         names.push(words::jump(tree, current));
     }
     (jumps, names)
+}
+
+/// All highlight sets, with "none" as the first one.
+fn highlights(safe: &Safe, current: Option<Highlight>) -> (Vec<Highlight>, Vec<String>) {
+    let sets = safe.library.highlight_sets();
+    let mut choices = vec![Highlight::None];
+    choices.extend(sets.iter().map(|set| Highlight::Set(set.id)));
+    // One that is gone stays visible until another one is chosen.
+    choices.extend(current.filter(|current| !choices.contains(current)));
+    let mut names: Vec<_> = choices
+        .iter()
+        .map(|h| words::highlight(&sets, *h))
+        .collect();
+    names[0] = "None".into();
+    (choices, names)
 }
 
 fn text_view(text: &str) -> gtk::TextView {
@@ -307,6 +357,24 @@ impl Fields {
             .position(|(value, _)| Some(*value) == item.settings.logging);
         self.logging
             .set_selected(logging.map_or(0, |at| at as u32 + 1));
+        match &item.settings.label {
+            None => self.label.set_selected(0),
+            Some(Label::None) => self.label.set_selected(NO_LABEL),
+            Some(Label::Shown { text, color }) => {
+                self.label.set_selected(OWN_LABEL);
+                self.label_text.set_text(text);
+                let at = LabelColor::ALL.iter().position(|other| other == color);
+                self.label_color.set_selected(at.unwrap_or(0) as u32);
+            }
+        }
+        let place = |at: Option<usize>| at.map_or(0, |at| at as u32 + 1);
+        let colors = item.settings.colors;
+        self.colors
+            .set_selected(place(Scheme::ALL.iter().position(|s| Some(*s) == colors)));
+        let highlight = item.settings.highlight;
+        self.highlight.set_selected(place(
+            self.highlights.iter().position(|h| Some(*h) == highlight),
+        ));
     }
 
     fn arrange(&self) {
@@ -332,12 +400,23 @@ impl Fields {
         rows.push(("", self.lines_note.clone().upcast()));
         self.lines
             .update_property(&[gtk::accessible::Property::Label("Commands after login")]);
+        self.own_label.append(&self.label_text);
+        self.own_label.append(&self.label_color);
+        self.label_text
+            .update_property(&[gtk::accessible::Property::Label("Text of the label")]);
+        self.label_color
+            .update_property(&[gtk::accessible::Property::Label("Colour of the label")]);
+        rows.push(("Label", self.label.clone().upcast()));
+        rows.push(("", self.own_label.clone().upcast()));
+        rows.push(("Colours", self.colors.clone().upcast()));
+        rows.push(("Highlighting", self.highlight.clone().upcast()));
         if let Some((_, _, notes)) = &self.connection {
             rows.push(("Notes", scrolled(notes).upcast()));
             notes.update_property(&[gtk::accessible::Property::Label("Notes")]);
         }
         let hint = note(
-            "Changes apply the next time a session connects. Sessions that are open stay as they are.",
+            "Label, colours and highlighting change at once in open sessions. Everything else \
+             applies the next time a session connects.",
         );
         rows.push(("", hint.upcast()));
         rows.push(("", self.error.clone().upcast()));
@@ -347,7 +426,7 @@ impl Fields {
     }
 
     fn follow_changes(self: &Rc<Self>) {
-        let mut entries = vec![&self.name, &self.user];
+        let mut entries = vec![&self.name, &self.user, &self.label_text];
         if let Some((host, port, _)) = &self.connection {
             entries.extend([host, port]);
         }
@@ -371,6 +450,7 @@ impl Fields {
             &self.jump,
             &self.logging,
             &self.commands,
+            &self.label,
         ] {
             let weak = Rc::downgrade(self);
             list.connect_selected_notify(move |_| {
@@ -418,13 +498,32 @@ impl Fields {
         }
     }
 
+    fn own_label(&self) -> Option<Label> {
+        match self.label.selected() {
+            NO_LABEL => Some(Label::None),
+            OWN_LABEL => {
+                let color = LabelColor::ALL.get(self.label_color.selected() as usize);
+                Some(Label::Shown {
+                    text: self.label_text.text().trim().to_owned(),
+                    color: color.copied().unwrap_or(LabelColor::Red),
+                })
+            }
+            _ => None,
+        }
+    }
+
     fn settings(&self) -> Settings {
         let jump = (self.jump.selected() as usize).checked_sub(1);
         let logging = (self.logging.selected() as usize).checked_sub(1);
+        let colors = (self.colors.selected() as usize).checked_sub(1);
+        let highlight = (self.highlight.selected() as usize).checked_sub(1);
         Settings {
             commands: self.commands(),
             jump: jump.and_then(|at| self.jumps.get(at)).copied(),
             login: self.login(),
+            label: self.own_label(),
+            colors: colors.and_then(|at| Scheme::ALL.get(at)).copied(),
+            highlight: highlight.and_then(|at| self.highlights.get(at)).copied(),
             logging: logging
                 .and_then(|at| LOGGING.get(at))
                 .map(|(value, _)| *value),
@@ -512,6 +611,20 @@ impl Fields {
             &self.commands,
             &format!("{from} ({})", words::commands(&commands)),
         );
+        let label = self.tree.inherited(parent, |s| &s.label).value;
+        rename_first(&self.label, &format!("{from} ({})", words::label(&label)));
+        self.own_label
+            .set_visible(self.label.selected() == OWN_LABEL);
+        let library = &self.safe.library;
+        let colors = self.tree.inherited(parent, |s| &s.colors);
+        let scheme = match colors.origin {
+            Origin::Default => library.default_scheme(),
+            Origin::Own | Origin::Folder(_) => colors.value,
+        };
+        rename_first(&self.colors, &format!("{from} ({})", words::scheme(scheme)));
+        let highlight = self.tree.inherited(parent, |s| &s.highlight).value;
+        let highlight = words::highlight(&library.highlight_sets(), highlight);
+        rename_first(&self.highlight, &format!("{from} ({highlight})"));
         let method = self.login.selected();
         self.user.set_visible(matches!(method, ASK | AGENT));
         self.user.set_placeholder_text(match method {

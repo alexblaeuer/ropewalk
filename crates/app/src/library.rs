@@ -10,9 +10,10 @@ use std::time::Duration;
 use gtk::glib;
 use ropewalk_core::Target;
 use ropewalk_core::book::Book;
+use ropewalk_core::highlight::{HighlightSet, Highlighter, ReadySet};
 use ropewalk_core::log::{self, LocalTime};
 use ropewalk_core::session::{Hop, Sessions};
-use ropewalk_core::settings::{Logging, Login};
+use ropewalk_core::settings::{Label, Logging, Login, Origin, Scheme};
 use ropewalk_core::storage::{self, LogSettings, Storage, StorageError};
 use ropewalk_core::tree::{Id, Tree, TreeError};
 
@@ -31,6 +32,15 @@ pub struct Route {
     /// The jump hosts, or why they cannot be used.
     pub jumps: Result<Vec<Hop>, String>,
     pub commands: Vec<String>,
+}
+
+/// How a session looks. Unlike a [`Route`], it changes while the session is
+/// open.
+#[derive(Clone, Default)]
+pub struct Look {
+    pub label: Label,
+    pub scheme: Scheme,
+    pub highlighter: Option<Arc<Highlighter>>,
 }
 
 /// Where the SSH agent listens.
@@ -54,6 +64,11 @@ pub struct Library {
     /// Why nothing can be changed.
     problem: RefCell<Option<String>>,
     log_settings: RefCell<LogSettings>,
+    /// For sessions where nothing else is set.
+    scheme: Cell<Scheme>,
+    highlights: RefCell<Vec<ReadySet>>,
+    /// Why the highlight sets cannot be used or changed.
+    highlight_problem: RefCell<Option<String>>,
     listener: RefCell<Option<Listener>>,
 }
 
@@ -68,6 +83,9 @@ impl Library {
             again: Cell::default(),
             problem: RefCell::new(Some("The connections are being read.".into())),
             log_settings: RefCell::default(),
+            scheme: Cell::default(),
+            highlights: RefCell::default(),
+            highlight_problem: RefCell::default(),
             listener: RefCell::default(),
         })
     }
@@ -106,6 +124,86 @@ impl Library {
         })
     }
 
+    /// How a session of this connection looks. For `None`, it belongs to no
+    /// connection. Returns `None` if the connection does not exist.
+    pub fn look(&self, id: Option<Id>) -> Option<Look> {
+        let Some(id) = id else {
+            return Some(Look {
+                scheme: self.scheme.get(),
+                ..Look::default()
+            });
+        };
+        let tree = self.tree();
+        tree.get(id)?;
+        let colors = tree.effective(id, |s| &s.colors);
+        let highlight = tree.effective(id, |s| &s.highlight).value;
+        Some(Look {
+            label: tree.effective(id, |s| &s.label).value,
+            scheme: match colors.origin {
+                Origin::Default => self.scheme.get(),
+                Origin::Own | Origin::Folder(_) => colors.value,
+            },
+            highlighter: highlight.set().and_then(|id| self.highlighter(id)),
+        })
+    }
+
+    /// The scheme for sessions where nothing else is set.
+    pub fn default_scheme(&self) -> Scheme {
+        self.scheme.get()
+    }
+
+    // Highlight sets
+
+    fn highlighter(&self, id: Id) -> Option<Arc<Highlighter>> {
+        let sets = self.highlights.borrow();
+        let ready = sets.iter().find(|ready| ready.set.id == id)?;
+        Some(ready.highlighter.clone())
+    }
+
+    pub fn highlight_sets(&self) -> Vec<HighlightSet> {
+        let sets = self.highlights.borrow();
+        sets.iter().map(|ready| ready.set.clone()).collect()
+    }
+
+    pub fn highlight_problem(&self) -> Option<String> {
+        self.highlight_problem.borrow().clone()
+    }
+
+    pub async fn load_highlights(&self) {
+        let (sets, problem) = match self.storage.load_highlights().await {
+            Ok(sets) => (sets, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        self.use_highlights(sets);
+        self.highlight_problem.replace(problem);
+        self.tell(Notice::Changed);
+    }
+
+    /// Open sessions use the new sets at once.
+    pub async fn save_highlights(&self, sets: Vec<HighlightSet>) -> Result<(), StorageError> {
+        let ready = self.storage.save_highlights(sets).await?;
+        self.use_highlights(ready);
+        self.tell(Notice::Changed);
+        Ok(())
+    }
+
+    fn use_highlights(&self, mut sets: Vec<ReadySet>) {
+        // Sets that are the same stay the same for open sessions.
+        for old in &*self.highlights.borrow() {
+            if let Some(new) = sets.iter_mut().find(|new| new.set == old.set) {
+                *new = old.clone();
+            }
+        }
+        self.highlights.replace(sets);
+    }
+
+    /// Whatever uses this set has no highlighting from now on, also after
+    /// undoing something. Returns whether that was saved.
+    pub async fn forget_highlight(self: &Rc<Self>, id: Id) -> bool {
+        self.change_for_good(|tree| tree.forget_highlight(id)).await;
+        self.tree().uses_of_highlight(id).is_empty()
+    }
+
     /// How to log a new session. `None` if it is off.
     pub fn log(&self, id: Id) -> Option<log::Options> {
         let tree = self.tree();
@@ -132,6 +230,10 @@ impl Library {
         if let Ok(settings) = self.storage.load_log_settings().await {
             self.log_settings.replace(settings);
         }
+        if let Ok(settings) = self.storage.load_terminal_settings().await {
+            self.scheme.set(settings.color_scheme);
+        }
+        self.load_highlights().await;
         let result = self.storage.load_tree().await;
         let (book, problem) = match result {
             Ok(tree) => (Book::new(tree), None),
@@ -157,15 +259,18 @@ impl Library {
     /// Whatever uses this credential asks for the login from now on, also after
     /// undoing something. Returns whether that was saved.
     pub async fn forget_credential(self: &Rc<Self>, id: Id) -> bool {
+        self.change_for_good(|tree| tree.forget_credential(id))
+            .await;
+        self.tree().uses_of_credential(id).is_empty()
+    }
+
+    /// If it cannot be saved, the change is taken back.
+    async fn change_for_good(self: &Rc<Self>, change: impl Fn(&mut Tree)) {
         self.saved().await;
-        self.book
-            .borrow_mut()
-            .change_for_good(|tree| tree.forget_credential(id));
+        self.book.borrow_mut().change_for_good(change);
         self.save();
         self.tell(Notice::Changed);
         self.saved().await;
-        // Otherwise the change was taken back.
-        self.tree().uses_of_credential(id).is_empty()
     }
 
     /// Returns what was undone.

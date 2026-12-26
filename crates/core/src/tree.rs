@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 use crate::address::{AddressError, Target, check_host};
-use crate::settings::{Effective, Jump, Login, Origin, Settings, are_commands, nearest};
+use crate::settings::{
+    Effective, Highlight, Jump, Login, MAX_LABEL_CHARS, Origin, Settings, are_commands, nearest,
+};
 use crate::text::is_plain;
 
 pub type Id = uuid::Uuid;
@@ -54,6 +56,11 @@ impl Item {
         {
             return Err(TreeError::BadCommands);
         }
+        if let Some(label) = &self.settings.label
+            && !label.is_valid()
+        {
+            return Err(TreeError::BadLabel);
+        }
         if let Kind::Connection { host, port, notes } = &self.kind {
             check_host(host)?;
             if *port == 0 {
@@ -83,6 +90,8 @@ pub enum TreeError {
     NoJump,
     #[error("Enter the commands, at most 100 lines without special characters.")]
     BadCommands,
+    #[error("Enter a text for the label, at most {MAX_LABEL_CHARS} characters.")]
+    BadLabel,
     /// The names of the connections, in the order of the jumps.
     #[error("The jump hosts form a loop: {}.", .0.join(" → "))]
     JumpLoop(Vec<String>),
@@ -286,6 +295,20 @@ impl Tree {
             .collect()
     }
 
+    /// Folders and connections that have this highlight set chosen themselves,
+    /// in the order of the tree.
+    pub fn uses_of_highlight(&self, set: Id) -> Vec<Id> {
+        let uses = |id: &Id| {
+            let highlight = self.get(*id).and_then(|item| item.settings.highlight);
+            highlight.and_then(Highlight::set) == Some(set)
+        };
+        self.walk(None)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(uses)
+            .collect()
+    }
+
     // Jump hosts
 
     /// The connections to go through, starting with the first one to connect
@@ -363,6 +386,15 @@ impl Tree {
         for id in self.uses_of_credential(credential) {
             if let Some(item) = self.items.get_mut(&id) {
                 item.settings.login = Some(Login::default());
+            }
+        }
+    }
+
+    /// Whatever uses this highlight set has none from now on.
+    pub fn forget_highlight(&mut self, set: Id) {
+        for id in self.uses_of_highlight(set) {
+            if let Some(item) = self.items.get_mut(&id) {
+                item.settings.highlight = Some(Highlight::None);
             }
         }
     }
@@ -536,7 +568,7 @@ impl Tree {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::settings::{Logging, Login};
+    use crate::settings::{Label, LabelColor, Logging, Login, Scheme};
 
     pub(crate) fn folder(name: &str, parent: Option<Id>) -> Item {
         Item {
@@ -620,6 +652,56 @@ pub(crate) mod tests {
         );
         set_logging(&mut tree, deep, Some(Logging::Plain));
         assert_eq!(logging(&tree, deep), (Logging::Plain, Origin::Own));
+    }
+
+    #[test]
+    fn labels_colours_and_highlighting_are_inherited() {
+        let (mut tree, ids) = sample();
+        let set = Id::new_v4();
+        let red = Label::Shown {
+            text: "PRODUCTION".into(),
+            color: LabelColor::Red,
+        };
+        let mut change = |name: &str, change: &dyn Fn(&mut Settings)| {
+            let mut item = tree.get(ids[name]).unwrap().clone();
+            change(&mut item.settings);
+            tree.edit(ids[name], item).unwrap();
+        };
+        change("a", &|s| {
+            s.label = Some(red.clone());
+            s.colors = Some(Scheme::HighContrast);
+            s.highlight = Some(Highlight::Set(set));
+        });
+        // "None" stops the inheritance, each setting on its own
+        change("c", &|s| s.label = Some(Label::None));
+        change("x-c", &|s| s.highlight = Some(Highlight::None));
+        let label = |name: &str| tree.effective(ids[name], |s| &s.label).value;
+        assert_eq!(label("x-b"), red);
+        assert_eq!(label("x-c"), Label::None);
+        assert_eq!(label("top"), Label::None);
+        let highlight = |name: &str| tree.effective(ids[name], |s| &s.highlight).value;
+        assert_eq!(highlight("x-b"), Highlight::Set(set));
+        assert_eq!(highlight("x-c"), Highlight::None);
+        let colors = tree.effective(ids["x-c"], |s| &s.colors);
+        assert_eq!(colors.value, Scheme::HighContrast);
+        assert_eq!(colors.origin, Origin::Folder(ids["a"]));
+    }
+
+    #[test]
+    fn a_label_needs_a_text() {
+        let mut item = connection("x", None);
+        for (text, valid) in [
+            ("TEST", true),
+            (" ", false),
+            ("a\nb", false),
+            (&*"x".repeat(31), false),
+        ] {
+            item.settings.label = Some(Label::Shown {
+                text: text.into(),
+                color: LabelColor::Grey,
+            });
+            assert_eq!(item.check().is_ok(), valid, "{text:?}");
+        }
     }
 
     #[test]

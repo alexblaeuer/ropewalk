@@ -10,6 +10,7 @@ use gtk::{gdk, gio, glib};
 use ropewalk_core::broadcast::{Candidate, Choice, Lines, Target, report};
 use ropewalk_core::layout::{Layout, Node, PaneId, Side, Size};
 use ropewalk_core::session::Sessions;
+use ropewalk_core::settings::{Label, LabelColor};
 use ropewalk_core::storage::CommandBarSettings;
 use ropewalk_core::tree::Id;
 use ropewalk_core::vault::Vault;
@@ -22,7 +23,7 @@ use crate::safe::Safe;
 use crate::split::{Change, DIVIDER, SplitView};
 use crate::status_bar::StatusBar;
 use crate::tree_view::DraggedItems;
-use crate::{dialogs, quick_connect};
+use crate::{dialogs, icons, quick_connect, style};
 
 const DELETED: &str = "This connection was deleted, so it cannot be opened again.";
 /// More sessions than this at once are opened only after asking.
@@ -45,6 +46,7 @@ pub struct Workspace {
     pub dialogs: Rc<dialogs::Queue>,
     pub safe: Rc<Safe>,
     view: adw::TabView,
+    bar: adw::TabBar,
     sessions: Sessions,
     library: Rc<Library>,
     /// Gives the keyboard back to the tree.
@@ -66,6 +68,8 @@ struct Tab {
     active: Cell<PaneId>,
     /// Set by the user.
     name: RefCell<Option<String>>,
+    /// Colours of the labels that the tab shows now.
+    marks: RefCell<Vec<LabelColor>>,
 }
 
 impl Tab {
@@ -148,7 +152,10 @@ impl Tab {
             .iter()
             .map(|pane| {
                 let state = pane.state().text().unwrap_or("connected");
-                format!("{}: {state}", pane.name())
+                match pane.label() {
+                    Label::Shown { text, .. } => format!("{} [{text}]: {state}", pane.name()),
+                    Label::None => format!("{}: {state}", pane.name()),
+                }
             })
             .collect();
         // The tooltip is markup.
@@ -157,6 +164,31 @@ impl Tab {
         self.page.set_loading(states.contains(&State::Connecting));
         self.page
             .set_needs_attention(!selected && states.contains(&State::Waiting));
+        self.show_marks(&panes);
+    }
+
+    /// One bar for each label in this tab.
+    fn show_marks(&self, panes: &[Rc<Pane>]) {
+        let mut labels: Vec<Label> = Vec::new();
+        for pane in panes {
+            let label = pane.label();
+            if label != Label::None && !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+        let colors: Vec<_> = labels
+            .iter()
+            .filter_map(|label| match label {
+                Label::Shown { color, .. } => Some(*color),
+                Label::None => None,
+            })
+            .collect();
+        if *self.marks.borrow() != colors {
+            let marks: Vec<_> = colors.iter().map(|c| style::label_mark(*c)).collect();
+            let icon = (!marks.is_empty()).then(|| icons::bars(&marks));
+            self.page.set_icon(icon.as_ref());
+            self.marks.replace(colors);
+        }
     }
 }
 
@@ -261,6 +293,7 @@ impl Workspace {
                 dialogs,
                 safe,
                 view,
+                bar: bar.clone(),
                 sessions: sessions.clone(),
                 library: library.clone(),
                 focus_tree: RefCell::default(),
@@ -477,6 +510,16 @@ impl Workspace {
         counts
     }
 
+    /// After settings have changed.
+    pub fn refresh_looks(&self) {
+        for tab in &*self.tabs.borrow() {
+            for pane in &*tab.panes.borrow() {
+                pane.refresh_look();
+            }
+        }
+        self.refresh();
+    }
+
     fn refresh(&self) {
         let selected = self.view.selected_page();
         let (mut connected, mut all, mut logging) = (0, 0, 0);
@@ -485,6 +528,10 @@ impl Workspace {
             connected += tab.connected().len();
             all += tab.panes.borrow().len();
             logging += tab.panes.borrow().iter().filter(|p| p.is_logging()).count();
+        }
+        // The selected tab and the pane below it look like one piece.
+        if let Some(pane) = self.active_pane() {
+            style::set_scheme(&self.bar, pane.scheme());
         }
         self.status.set_connected(connected, all);
         self.status.set_logging(logging);
@@ -700,6 +747,7 @@ impl Workspace {
             panes: RefCell::new(vec![pane]),
             active: Cell::new(id),
             name: RefCell::default(),
+            marks: RefCell::default(),
         });
         tab.rebuild();
         self.tabs.borrow_mut().push(tab);

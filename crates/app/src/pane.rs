@@ -14,17 +14,17 @@ use ropewalk_core::layout::{Axis, PaneId, Side};
 use ropewalk_core::session::{
     AgentLogin, End, Event, Options, Prompt, Session, Sessions, TerminalSize,
 };
-use ropewalk_core::settings::Login;
+use ropewalk_core::settings::{Label, Login, Scheme};
 use ropewalk_core::tree::Id;
 use ropewalk_core::vault::{Credential, Status};
 use vte4::prelude::*;
 
 use crate::find::Find;
-use crate::library::{Library, Route, agent_socket};
+use crate::library::{Library, Look, Route, agent_socket};
 use crate::safe::{Found, Safe};
 use crate::term_view::TermView;
 use crate::tree_view::DraggedItems;
-use crate::{dialogs, icons};
+use crate::{dialogs, icons, style};
 
 const RECEIVES: &str = "Receives commands";
 /// After this much output the window gets time to draw and react.
@@ -118,6 +118,7 @@ type Callback = Box<dyn Fn(&Rc<Pane>, Request)>;
 pub struct Pane {
     pub id: PaneId,
     pub root: gtk::Overlay,
+    content: gtk::Box,
     header: gtk::Box,
     view: TermView,
     state_label: gtk::Label,
@@ -125,6 +126,8 @@ pub struct Pane {
     /// Covers the half that a dropped pane would get.
     drop_mark: gtk::Box,
     name_label: gtk::Label,
+    /// For example "PRODUCTION", if the connection has one.
+    label: gtk::Label,
     /// Shown while the command bar sends to this pane.
     receives_dot: gtk::Box,
     find: Rc<Find>,
@@ -133,6 +136,7 @@ pub struct Pane {
     save_button: gtk::Button,
     /// As used last. For a saved connection that has been deleted, it stays.
     route: RefCell<Route>,
+    look: RefCell<Look>,
     library: Rc<Library>,
     safe: Rc<Safe>,
     sessions: Sessions,
@@ -201,7 +205,13 @@ impl Pane {
             .css_classes(["pane-header"])
             .build();
         header.append(&receives_dot);
+        let label = gtk::Label::builder()
+            .valign(gtk::Align::Center)
+            .visible(false)
+            .css_classes(["pane-label"])
+            .build();
         header.append(&name_label);
+        header.append(&label);
         header.append(&state_label);
 
         let view = TermView::new();
@@ -237,17 +247,20 @@ impl Pane {
         let pane = Rc::new(Self {
             id,
             root,
+            content,
             header,
             view,
             state_label,
             message,
             drop_mark,
             name_label,
+            label,
             receives_dot,
             find,
             source: RefCell::new(source),
             save_button,
             route: RefCell::new(route),
+            look: RefCell::default(),
             library: library.clone(),
             safe: safe.clone(),
             sessions: sessions.clone(),
@@ -271,6 +284,8 @@ impl Pane {
         pane.connect_drop();
         pane.show_name();
         pane.show_state();
+        pane.show_look(Look::default());
+        pane.refresh_look();
         Some(pane)
     }
 
@@ -283,6 +298,46 @@ impl Pane {
         self.name_label.set_label(&route.name);
         self.name_label
             .set_tooltip_text(Some(&route.target.to_string()));
+    }
+
+    /// Label, colours and highlighting follow the settings at once, unlike
+    /// everything else.
+    pub fn refresh_look(&self) {
+        // A connection that was deleted keeps the look it had.
+        let Some(look) = self.library.look(self.saved()) else {
+            return;
+        };
+        let old = self.look.borrow().clone();
+        let same_words = match (&old.highlighter, &look.highlighter) {
+            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_words && let Some(session) = &*self.session.borrow() {
+            session.highlight(look.highlighter.clone());
+        }
+        if !same_words || old.scheme != look.scheme || old.label != look.label {
+            self.show_look(look);
+        }
+    }
+
+    fn show_look(&self, look: Look) {
+        style::set_scheme(&self.content, look.scheme);
+        self.view.set_scheme(look.scheme);
+        if let Label::Shown { text, color } = &look.label {
+            self.label.set_label(text);
+            style::set_label_color(&self.label, *color);
+        }
+        self.label.set_visible(look.label != Label::None);
+        self.look.replace(look);
+    }
+
+    pub fn label(&self) -> Label {
+        self.look.borrow().label.clone()
+    }
+
+    pub fn scheme(&self) -> Scheme {
+        self.look.borrow().scheme
     }
 
     /// The connection in the tree, if this session belongs to one.
@@ -306,6 +361,7 @@ impl Pane {
             self.route.borrow_mut().name = route.name;
         }
         self.show_name();
+        self.refresh_look();
         self.request(Request::StateChanged);
     }
 
@@ -642,6 +698,7 @@ impl Pane {
         }
         // As it is now. Later changes do not affect this session.
         options.log = self.saved().and_then(|id| self.library.log(id));
+        options.highlighter = self.look.borrow().highlighter.clone();
         self.log_problem.take();
         let (session, events) = Session::start(&self.sessions, options);
         self.session.replace(Some(session));

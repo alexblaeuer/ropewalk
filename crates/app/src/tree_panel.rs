@@ -8,7 +8,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use ropewalk_core::rows::{self, Row};
-use ropewalk_core::settings::{Login, Settings};
+use ropewalk_core::settings::{Label, Login, Settings};
 use ropewalk_core::storage::WindowState;
 use ropewalk_core::tree::{Id, Item, Kind, Place, TreeError};
 
@@ -139,7 +139,8 @@ impl TreePanel {
         let weak = Rc::downgrade(&panel);
         library.on_notice(move |notice| {
             let Some(panel) = weak.upgrade() else { return };
-            panel.refresh();
+            // This refreshes the tree as well.
+            panel.workspace.refresh_looks();
             if let Notice::NotSaved(error) = notice {
                 panel.show_result("The last change was not saved.");
                 let weak = weak.clone();
@@ -182,6 +183,11 @@ impl TreePanel {
             Err(error) => self.workspace.status.show(&error.to_string()),
         }
         self.library.load().await;
+        if let Some(problem) = self.library.highlight_problem() {
+            let heading = "The highlight sets cannot be used";
+            let dialog = dialogs::problem(heading, &problem);
+            self.workspace.dialogs.show(dialog);
+        }
     }
 
     pub fn reload(self: &Rc<Self>) {
@@ -390,6 +396,14 @@ impl TreePanel {
                 let origin = words::origin(&tree, &logging);
                 let word = words::logging(logging.value);
                 add(&format!("Logging: {word}{origin}"), "");
+                let label = tree.effective(id, |s| &s.label);
+                if label.value != Label::None {
+                    let origin = words::origin(&tree, &label);
+                    add(
+                        &format!("Label: {}{origin}", words::label(&label.value)),
+                        "",
+                    );
+                }
             }
         }
         let is_connection = one.is_some_and(|(_, item)| !item.is_folder());

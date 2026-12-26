@@ -8,6 +8,7 @@ use crate::tree::Id;
 
 const MAX_COMMANDS: usize = 100;
 const MAX_COMMAND_BYTES: usize = 4096;
+pub const MAX_LABEL_CHARS: usize = 30;
 
 /// How to log in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +113,88 @@ pub enum Logging {
     Raw,
 }
 
+/// Yellow is missing on purpose: in Ropewalk it means "receives commands".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LabelColor {
+    Red,
+    Orange,
+    Green,
+    Teal,
+    Blue,
+    Purple,
+    Grey,
+}
+
+impl LabelColor {
+    pub const ALL: [Self; 7] = [
+        Self::Red,
+        Self::Orange,
+        Self::Green,
+        Self::Teal,
+        Self::Blue,
+        Self::Purple,
+        Self::Grey,
+    ];
+}
+
+/// A short text that marks sessions, for example "PRODUCTION" in red.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Label {
+    #[default]
+    None,
+    Shown {
+        text: String,
+        color: LabelColor,
+    },
+}
+
+impl Label {
+    /// The text is required, so that the meaning never depends on the colour.
+    pub(crate) fn is_valid(&self) -> bool {
+        match self {
+            Self::None => true,
+            Self::Shown { text, .. } => {
+                !text.trim().is_empty() && text.chars().count() <= MAX_LABEL_CHARS && is_plain(text)
+            }
+        }
+    }
+}
+
+/// Colours of the terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Scheme {
+    #[default]
+    RopewalkDark,
+    RopewalkLight,
+    HighContrast,
+}
+
+impl Scheme {
+    pub const ALL: [Self; 3] = [Self::RopewalkDark, Self::RopewalkLight, Self::HighContrast];
+}
+
+/// Which words are coloured in the output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Highlight {
+    #[default]
+    None,
+    /// A highlight set.
+    Set(Id),
+}
+
+impl Highlight {
+    pub fn set(self) -> Option<Id> {
+        match self {
+            Self::None => None,
+            Self::Set(id) => Some(id),
+        }
+    }
+}
+
 /// The same set for folders and connections. `None` means "from the folder".
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -121,6 +204,12 @@ pub struct Settings {
     pub commands: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logging: Option<Logging>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colors: Option<Scheme>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<Highlight>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<Label>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jump: Option<Jump>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

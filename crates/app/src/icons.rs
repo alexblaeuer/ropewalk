@@ -1,6 +1,7 @@
 //! Icons that the icon theme does not have.
 
 use gtk::prelude::*;
+use gtk::{gdk, glib};
 use ropewalk_core::layout::Axis;
 
 /// Size and place shared by all icons drawn here.
@@ -55,6 +56,42 @@ pub fn draw_folder(area: &gtk::DrawingArea) {
         folder_outline(cr);
         let _ = cr.stroke();
     });
+}
+
+/// Upright bars side by side, one for each colour. For places that take only
+/// an icon and no widget.
+pub fn bars(colors: &[gdk::RGBA]) -> gdk::MemoryTexture {
+    // Twice the size it is shown in, for sharp screens.
+    const SIZE: usize = 32;
+    const WIDTH: usize = 6;
+    const STEP: usize = 10;
+    const MARGIN: usize = 4;
+    let shown = colors.len().min(3);
+    let start = (SIZE - (shown * STEP).saturating_sub(STEP - WIDTH)) / 2;
+    let mut pixels = vec![0; SIZE * SIZE * 4];
+    for (number, color) in colors.iter().take(shown).enumerate() {
+        let left = start + number * STEP;
+        let byte = |part: f32| (part * 255.0).round() as u8;
+        let pixel = [
+            byte(color.red()),
+            byte(color.green()),
+            byte(color.blue()),
+            255,
+        ];
+        for y in MARGIN..SIZE - MARGIN {
+            for x in left..left + WIDTH {
+                let at = (y * SIZE + x) * 4;
+                pixels[at..at + 4].copy_from_slice(&pixel);
+            }
+        }
+    }
+    gdk::MemoryTexture::new(
+        SIZE as i32,
+        SIZE as i32,
+        gdk::MemoryFormat::R8g8b8a8,
+        &glib::Bytes::from_owned(pixels),
+        SIZE * 4,
+    )
 }
 
 /// A folder with a plus sign.

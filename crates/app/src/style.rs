@@ -1,14 +1,130 @@
 //! Colours from SPEC.md section 10.
 
 use gtk::gdk;
+use gtk::prelude::*;
+use ropewalk_core::settings::{LabelColor, Scheme};
 
-pub const TERMINAL_BACKGROUND: &str = "#0E1B1E";
-pub const TERMINAL_TEXT: &str = "#D7E2E1";
-/// The 16 basic colours, chosen for contrast on the terminal background.
-pub const TERMINAL_PALETTE: [&str; 16] = [
-    "#24383D", "#F07F73", "#7FCB8F", "#DDB765", "#73A9E6", "#C799DE", "#74CBC3", "#C5D1D1",
-    "#67797D", "#FFA598", "#A2E3AE", "#F2D48C", "#9DC6F7", "#DDB9EE", "#9BE5DE", "#F6F8F8",
-];
+/// How a terminal and its header look.
+pub struct Terminal {
+    pub background: &'static str,
+    pub text: &'static str,
+    /// The 16 basic colours, chosen for contrast on the background.
+    pub palette: [&'static str; 16],
+    /// Texts and icons in the header.
+    muted: &'static str,
+    /// Name of the active pane.
+    bright: &'static str,
+    /// Lines, and buttons under the pointer.
+    raised: &'static str,
+    entry: &'static str,
+}
+
+const ROPEWALK_DARK: Terminal = Terminal {
+    background: "#0E1B1E",
+    text: "#D7E2E1",
+    palette: [
+        "#24383D", "#F07F73", "#7FCB8F", "#DDB765", "#73A9E6", "#C799DE", "#74CBC3", "#C5D1D1",
+        "#67797D", "#FFA598", "#A2E3AE", "#F2D48C", "#9DC6F7", "#DDB9EE", "#9BE5DE", "#F6F8F8",
+    ],
+    muted: "#A6B9BB",
+    bright: "#F6F8F8",
+    raised: "#24383D",
+    entry: "#1C2C30",
+};
+
+const ROPEWALK_LIGHT: Terminal = Terminal {
+    background: "#FBFCFC",
+    text: "#16272A",
+    palette: [
+        "#000000", "#C8443A", "#297F43", "#976B0A", "#3672C8", "#985AB3", "#157F84", "#5E7176",
+        "#4A5E62", "#B3322A", "#23763B", "#855D00", "#2362B5", "#85459F", "#0D6F74", "#37494D",
+    ],
+    muted: "#4A5E62",
+    bright: "#0B1618",
+    raised: "#DCE4E5",
+    entry: "#EDF1F1",
+};
+
+const HIGH_CONTRAST: Terminal = Terminal {
+    background: "#000000",
+    text: "#FFFFFF",
+    palette: [
+        "#3A3A3A", "#FF7A7A", "#5CFF7A", "#FFE95C", "#7DB4FF", "#FF8CFF", "#5CFFFF", "#E6E6E6",
+        "#A8A8A8", "#FFA3A3", "#A3FFB4", "#FFF3A3", "#B0D2FF", "#FFBDFF", "#B0FFFF", "#FFFFFF",
+    ],
+    muted: "#E6E6E6",
+    bright: "#FFFFFF",
+    raised: "#4A4A4A",
+    entry: "#1A1A1A",
+};
+
+pub fn terminal(scheme: Scheme) -> &'static Terminal {
+    match scheme {
+        Scheme::RopewalkDark => &ROPEWALK_DARK,
+        Scheme::RopewalkLight => &ROPEWALK_LIGHT,
+        Scheme::HighContrast => &HIGH_CONTRAST,
+    }
+}
+
+/// For a pane or the tab bar.
+pub fn scheme_class(scheme: Scheme) -> &'static str {
+    match scheme {
+        Scheme::RopewalkDark => "ropewalk-dark",
+        Scheme::RopewalkLight => "ropewalk-light",
+        Scheme::HighContrast => "high-contrast",
+    }
+}
+
+/// Gives a widget the class of this scheme and takes that of others.
+pub fn set_scheme(widget: &impl IsA<gtk::Widget>, scheme: Scheme) {
+    for other in Scheme::ALL {
+        if other != scheme {
+            widget.remove_css_class(scheme_class(other));
+        }
+    }
+    widget.add_css_class(scheme_class(scheme));
+}
+
+struct LabelColors {
+    class: &'static str,
+    /// Text in the header of a dark and a light terminal.
+    on_dark: &'static str,
+    on_light: &'static str,
+    /// Marks in the tree and on tabs. Visible on light and dark.
+    mark: &'static str,
+}
+
+fn label_colors(color: LabelColor) -> LabelColors {
+    let (class, on_dark, on_light, mark) = match color {
+        LabelColor::Red => ("label-red", "#FF9C8C", "#A3271B", "#D9534A"),
+        LabelColor::Orange => ("label-orange", "#FF9E5E", "#93430A", "#D86F28"),
+        LabelColor::Green => ("label-green", "#8FDBA0", "#1F6B34", "#3E9A55"),
+        LabelColor::Teal => ("label-teal", "#74CBC3", "#0D5F63", "#2E938E"),
+        LabelColor::Blue => ("label-blue", "#9DC6F7", "#1F5AA8", "#4A87CF"),
+        LabelColor::Purple => ("label-purple", "#D3A9EA", "#7A3E9D", "#A268C2"),
+        LabelColor::Grey => ("label-grey", "#B5C4C6", "#4A5E62", "#7C9094"),
+    };
+    LabelColors {
+        class,
+        on_dark,
+        on_light,
+        mark,
+    }
+}
+
+/// Gives a widget the class of this label colour and takes that of others.
+pub fn set_label_color(widget: &impl IsA<gtk::Widget>, color: LabelColor) {
+    for other in LabelColor::ALL {
+        if other != color {
+            widget.remove_css_class(label_colors(other).class);
+        }
+    }
+    widget.add_css_class(label_colors(color).class);
+}
+
+pub fn label_mark(color: LabelColor) -> gdk::RGBA {
+    self::color(label_colors(color).mark)
+}
 
 struct Colors {
     window: &'static str,
@@ -72,8 +188,59 @@ pub fn load() {
     manager.connect_dark_notify(apply);
 }
 
+/// What depends on the colours of the terminal.
+fn terminal_css() -> String {
+    let mut css = String::new();
+    for scheme in Scheme::ALL {
+        let Terminal {
+            background,
+            text,
+            muted,
+            bright,
+            raised,
+            entry,
+            ..
+        } = terminal(scheme);
+        let class = scheme_class(scheme);
+        css += &format!(
+            "
+.pane.{class} {{ background: {background}; color: {text}; }}
+.{class} .pane-header .name, .{class} .pane-header .state {{ color: {muted}; }}
+.{class} .pane-header.active .name {{ color: {bright}; }}
+.{class} .pane-header button {{ color: {muted}; }}
+.{class} .pane-header button:hover {{ color: {bright}; background: {raised}; }}
+.{class} .find {{ border-top: 1px solid {raised}; border-bottom: 1px solid {raised}; }}
+.{class} .find entry {{ background: {entry}; color: {text}; }}
+.{class} .find button {{ color: {muted}; }}
+tabbar.{class} tab:selected {{ background: {background}; color: {bright}; }}
+.sample.{class}, .sample.{class} > text {{ background: {background}; color: {text}; }}
+list.sample.{class} > row:selected {{ background: {raised}; color: {text}; }}
+"
+        );
+        for color in LabelColor::ALL {
+            let label = label_colors(color);
+            let color = match scheme {
+                Scheme::RopewalkLight => label.on_light,
+                Scheme::RopewalkDark | Scheme::HighContrast => label.on_dark,
+            };
+            css += &format!(
+                ".{class} .pane-label.{} {{ color: {color}; border-color: {color}; }}\n",
+                label.class
+            );
+        }
+    }
+    for color in LabelColor::ALL {
+        let label = label_colors(color);
+        css += &format!(
+            ".label-mark.{} {{ background: {}; }}\n",
+            label.class, label.mark
+        );
+    }
+    css
+}
+
 fn css(c: &Colors) -> String {
-    format!(
+    terminal_css() + &format!(
         "
 @define-color window_bg_color {window};
 @define-color window_fg_color {text};
@@ -95,18 +262,19 @@ fn css(c: &Colors) -> String {
 headerbar {{ border-bottom: 1px solid {line}; }}
 .app-name {{ font-weight: bold; }}
 .secondary {{ color: {text_secondary}; }}
-.pane {{ background: {terminal}; color: {terminal_text}; }}
 .pane-header {{ min-height: 28px; padding: 0 6px 0 12px; font-size: 0.87em; }}
-.pane-header .name {{ color: #A6B9BB; }}
-.pane-header.active .name {{ color: #F6F8F8; }}
-.pane-header .state {{ color: #A6B9BB; }}
 .pane-header button {{
     min-width: 24px;
     min-height: 22px;
     padding: 0;
-    color: #A6B9BB;
 }}
-.pane-header button:hover {{ color: #F6F8F8; background: #24383D; }}
+.pane-label {{
+    padding: 0 5px;
+    border: 1px solid;
+    border-radius: 4px;
+    font-size: 0.9em;
+}}
+.label-mark {{ min-width: 3px; min-height: 14px; border-radius: 1px; }}
 .pane-header.receives {{ box-shadow: inset 0 2px #F0B429; }}
 .receives-dot {{
     min-width: 7px;
@@ -114,9 +282,9 @@ headerbar {{ border-bottom: 1px solid {line}; }}
     border-radius: 50%;
     background: #F0B429;
 }}
-.find {{ padding: 3px 6px 3px 12px; border-top: 1px solid #24383D; border-bottom: 1px solid #24383D; }}
-.find entry {{ min-height: 26px; background: #1C2C30; color: #E3ECEC; }}
-.find button {{ min-width: 24px; min-height: 22px; padding: 0; color: #A6B9BB; }}
+.find {{ padding: 3px 6px 3px 12px; }}
+.find entry {{ min-height: 26px; }}
+.find button {{ min-width: 24px; min-height: 22px; padding: 0; }}
 .command-bar {{ background: {window}; border-top: 1px solid {line}; padding: 0 10px 8px 10px; }}
 .command-bar .grip {{ min-height: 11px; }}
 .command-bar .handle {{ min-width: 32px; min-height: 3px; border-radius: 2px; background: {text_secondary}; }}
@@ -178,7 +346,6 @@ listview.tree > row:focus-visible {{ outline: 2px solid #F0B429; outline-offset:
 tabbar .box {{ background: {window}; box-shadow: none; border-bottom: none; padding: 6px 4px 0 4px; }}
 tabbar tabbox {{ padding-bottom: 0; }}
 tabbar tab {{ border-radius: 6px 6px 0 0; margin-bottom: 0; }}
-tabbar tab:selected {{ background: {terminal}; color: #F6F8F8; }}
 menubar {{ background: none; box-shadow: none; }}
 .status-bar {{
     background: {window};
@@ -193,6 +360,7 @@ menubar {{ background: none; box-shadow: none; }}
     font-weight: normal;
     font-size: 1em;
 }}
+list.rules > row {{ padding: 2px 10px; }}
 list.credentials > row {{ padding: 6px 10px; }}
 list.credentials > row:selected {{ background: {selection}; color: {text}; }}
 list.credentials .title {{ font-weight: bold; }}
@@ -219,8 +387,6 @@ list.credentials .secondary {{ font-size: 0.87em; }}
         main_button_text = c.main_button_text,
         warning = c.warning,
         warning_text = c.warning_text,
-        terminal = TERMINAL_BACKGROUND,
-        terminal_text = TERMINAL_TEXT,
     )
 }
 
@@ -228,13 +394,52 @@ list.credentials .secondary {{ font-size: 0.87em; }}
 mod tests {
     use super::*;
 
+    /// Contrast as WCAG defines it.
+    fn contrast(a: &str, b: &str) -> f32 {
+        let light = |text: &str| {
+            let color: gdk::RGBA = text.parse().unwrap();
+            let part = |c: f32| match c {
+                c if c <= 0.04045 => c / 12.92,
+                c => ((c + 0.055) / 1.055).powf(2.4),
+            };
+            0.2126 * part(color.red()) + 0.7152 * part(color.green()) + 0.0722 * part(color.blue())
+        };
+        let (a, b) = (light(a) + 0.05, light(b) + 0.05);
+        a.max(b) / a.min(b)
+    }
+
     #[test]
-    fn colors_are_valid() {
-        for text in TERMINAL_PALETTE
-            .iter()
-            .chain(&[TERMINAL_BACKGROUND, TERMINAL_TEXT])
-        {
-            assert!(text.parse::<gdk::RGBA>().is_ok(), "{text}");
+    fn terminal_colours_are_readable() {
+        for scheme in Scheme::ALL {
+            let look = terminal(scheme);
+            // Black is made for backgrounds in the dark schemes.
+            for (number, ink) in look.palette.iter().enumerate().skip(1) {
+                let least = if number == 8 { 3.0 } else { 4.5 };
+                let contrast = contrast(ink, look.background);
+                assert!(contrast >= least, "{scheme:?} {number}: {contrast}");
+            }
+            // Black on a colour, for example in the header of `htop`.
+            for ink in &look.palette[1..7] {
+                let contrast = contrast(look.palette[0], ink);
+                assert!(contrast >= 4.0, "{scheme:?} black on {ink}: {contrast}");
+            }
+            for text in [look.text, look.muted, look.bright] {
+                assert!(contrast(text, look.background) >= 4.5);
+            }
+        }
+    }
+
+    #[test]
+    fn labels_are_readable() {
+        for color in LabelColor::ALL {
+            let label = label_colors(color);
+            assert!(contrast(label.on_dark, ROPEWALK_DARK.background) >= 4.5);
+            assert!(contrast(label.on_dark, HIGH_CONTRAST.background) >= 4.5);
+            assert!(contrast(label.on_light, ROPEWALK_LIGHT.background) >= 4.5);
+            for behind in [LIGHT.window, LIGHT.selection, DARK.window, DARK.selection] {
+                let contrast = contrast(label.mark, behind);
+                assert!(contrast >= 2.0, "{color:?} on {behind}: {contrast}");
+            }
         }
     }
 }

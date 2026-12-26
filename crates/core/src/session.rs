@@ -12,8 +12,8 @@ mod login;
 mod prompt;
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
@@ -26,8 +26,10 @@ use tokio::time::{Instant, sleep, sleep_until};
 use zeroize::Zeroizing;
 
 use crate::address::Target;
+use crate::highlight::Highlighter;
 use crate::known_hosts::KnownHosts;
 use crate::log::{self, Log};
+use crate::paint::{HOLD, Painter};
 use crate::vault::{Credential, Secret};
 pub use agent::{AgentKey, AgentLogin};
 use client::{Client, Speaker};
@@ -78,6 +80,8 @@ pub struct Options {
     pub known_hosts: KnownHosts,
     /// Where to write the output, if it is logged.
     pub log: Option<log::Options>,
+    /// Which words to colour. Only what is shown changes, not the log.
+    pub highlighter: Option<Arc<Highlighter>>,
     pub size: TerminalSize,
     pub connect_timeout: Duration,
     pub keepalive_interval: Duration,
@@ -94,6 +98,7 @@ impl Options {
             commands: Vec::new(),
             known_hosts,
             log: None,
+            highlighter: None,
             size,
             connect_timeout: Duration::from_secs(15),
             keepalive_interval: Duration::from_secs(30),
@@ -222,6 +227,7 @@ impl Drop for Busy {
 pub struct Session {
     input: Sender<Vec<u8>>,
     resize: Sender<TerminalSize>,
+    highlighter: watch::Sender<Option<Arc<Highlighter>>>,
     _alive: Sender<()>,
 }
 
@@ -232,7 +238,9 @@ impl Session {
         let (input, input_receiver) = async_channel::bounded(INPUT_BUFFER);
         let (resize, resize_receiver) = async_channel::bounded(1);
         let (alive, closed) = async_channel::bounded(1);
+        let highlighter = watch::Sender::new(options.highlighter.take());
         let context = Context {
+            screen: Arc::new(Mutex::new(Screen::new(highlighter.subscribe()))),
             log: Arc::new(Log::new(options.log.take(), options.size.columns)),
             events,
             closed: Closed(closed),
@@ -262,6 +270,7 @@ impl Session {
                 Err(error) => End::Failed(error),
             };
             context.log.finish().await;
+            context.show(Painter::finish).await;
             tracing::info!("session ended");
             context.emit(Event::Disconnected(end)).await;
         });
@@ -269,6 +278,7 @@ impl Session {
             Self {
                 input,
                 resize,
+                highlighter,
                 _alive: alive,
             },
             event_receiver,
@@ -288,6 +298,11 @@ impl Session {
     pub fn resize(&self, size: TerminalSize) {
         let _ = self.resize.force_send(size);
     }
+
+    /// Colours other words in what arrives from now on.
+    pub fn highlight(&self, highlighter: Option<Arc<Highlighter>>) {
+        self.highlighter.send_replace(highlighter);
+    }
 }
 
 /// Resolves once the [`Session`] was dropped.
@@ -305,8 +320,36 @@ impl Closed {
     }
 }
 
+/// Colours the output on its way to the window.
+struct Screen {
+    painter: Painter,
+    highlighter: watch::Receiver<Option<Arc<Highlighter>>>,
+}
+
+impl Screen {
+    fn new(mut highlighter: watch::Receiver<Option<Arc<Highlighter>>>) -> Self {
+        highlighter.mark_changed();
+        Self {
+            painter: Painter::new(),
+            highlighter,
+        }
+    }
+
+    fn paint(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        // An error means that the session is being closed.
+        if self.highlighter.has_changed().unwrap_or_default() {
+            let highlighter = self.highlighter.borrow_and_update().clone();
+            out = self.painter.set(highlighter);
+        }
+        out.extend(self.painter.paint(bytes));
+        out
+    }
+}
+
 #[derive(Clone)]
 struct Context {
+    screen: Arc<Mutex<Screen>>,
     log: Arc<Log>,
     events: Sender<Event>,
     closed: Closed,
@@ -362,9 +405,26 @@ impl Context {
                 () = self.log.write(piece) => {}
                 () = self.closed.wait() => {}
             }
-            self.emit(Event::Output(piece.to_vec())).await;
+            let shown = self.screen().paint(piece);
+            self.emit_output(shown).await;
         }
         self.last_output.send_replace(Some(Instant::now()));
+    }
+
+    fn screen(&self) -> std::sync::MutexGuard<'_, Screen> {
+        self.screen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Shows what the painter has kept back.
+    async fn show(&self, what: fn(&mut Painter) -> Vec<u8>) {
+        let shown = what(&mut self.screen().painter);
+        self.emit_output(shown).await;
+    }
+
+    async fn emit_output(&self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            self.emit(Event::Output(bytes)).await;
+        }
     }
 
     /// Asks the user. `None` means cancelled.
@@ -599,8 +659,22 @@ async fn wait_for_reply(
 async fn read_output(reader: &mut ChannelReadHalf, context: &Context) -> Option<End> {
     let mut exit_status = None;
     let mut finished = false;
+    // Until when the start of a word may be held back.
+    let mut hold = None;
     loop {
-        match reader.wait().await {
+        hold = match hold {
+            _ if !context.screen().painter.is_holding() => None,
+            None => Some(Instant::now() + HOLD),
+            hold => hold,
+        };
+        let message = tokio::select! {
+            message = reader.wait() => message,
+            () = sleep_until(hold.unwrap_or_else(Instant::now)), if hold.is_some() => {
+                context.show(Painter::release).await;
+                continue;
+            }
+        };
+        match message {
             Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => {
                 context.output(&data).await;
             }

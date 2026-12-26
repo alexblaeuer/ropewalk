@@ -79,10 +79,10 @@ Done when:
 Start with a short test that colours a word in live output without disturbing `vim`, `htop` and coloured prompts. If that does not work well, stop and report before building the editor.
 
 Done when:
-- [ ] Labels and colour schemes are inherited and change at once in open sessions
-- [ ] Highlight sets can be created, tested on sample text and assigned
-- [ ] `vim`, `htop` and logs are unaffected by highlighting
-- [ ] A 200 MB file still prints fluently with highlighting on
+- [x] Labels and colour schemes are inherited and change at once in open sessions
+- [x] Highlight sets can be created, tested on sample text and assigned
+- [x] `vim`, `htop` and logs are unaffected by highlighting
+- [x] A 200 MB file still prints fluently with highlighting on
 
 ## M9: Templates and editing many
 Done when:

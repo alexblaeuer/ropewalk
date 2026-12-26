@@ -69,7 +69,7 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{Jump, Login};
+    use crate::settings::{Highlight, Jump, Login};
     use crate::tree::tests::{folder, sample};
     use crate::tree::{Id, Place};
 
@@ -122,6 +122,27 @@ mod tests {
         assert_eq!(*login, Some(Login::Ask { user: None }));
         // The steps themselves are still there.
         assert_eq!(book.undo().as_deref(), Some("edit"));
+    }
+
+    #[test]
+    fn a_forgotten_highlight_set_does_not_come_back() {
+        let (tree, ids) = sample();
+        let mut book = Book::new(tree);
+        let set = Id::new_v4();
+        let mut item = book.tree().get(ids["a"]).unwrap().clone();
+        item.settings.highlight = Some(Highlight::Set(set));
+        book.change("edit", |tree| tree.edit(ids["a"], item))
+            .unwrap();
+        book.change("delete", |tree| {
+            tree.remove(&[ids["a"]]);
+            Ok(())
+        })
+        .unwrap();
+        book.change_for_good(|tree| tree.forget_highlight(set));
+        assert_eq!(book.undo().as_deref(), Some("delete"));
+        assert!(book.tree().uses_of_highlight(set).is_empty());
+        let highlight = book.tree().get(ids["a"]).unwrap().settings.highlight;
+        assert_eq!(highlight, Some(Highlight::None));
     }
 
     #[test]

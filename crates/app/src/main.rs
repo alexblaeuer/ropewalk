@@ -7,6 +7,7 @@ mod credentials;
 mod dialogs;
 mod edit_dialog;
 mod find;
+mod highlights;
 mod icons;
 mod library;
 mod pane;
