@@ -10,16 +10,19 @@ mod edit_dialog;
 mod find;
 mod highlights;
 mod icons;
+mod inventories;
 mod library;
 mod pane;
 mod pickers;
 mod quick_connect;
 mod safe;
+mod server_dialog;
 mod settings_fields;
 mod side_split;
 mod split;
 mod status_bar;
 mod style;
+mod tag_picker;
 mod templates;
 mod term_view;
 mod tree_panel;
@@ -27,11 +30,14 @@ mod tree_view;
 mod window;
 mod words;
 mod workspace;
+mod wrap;
 
 use std::process::ExitCode;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use library::Library;
+use ropewalk_core::inventory::Sources;
 use ropewalk_core::session::Sessions;
 use ropewalk_core::storage::{self, Storage};
 use ropewalk_core::vault::Vault;
@@ -87,10 +93,16 @@ fn main() -> ExitCode {
         .build();
     app.connect_startup(|_| style::load());
     let sessions = Sessions::new(runtime.handle().clone());
-    let storage = Storage::new(runtime.handle().clone(), storage::config_folder());
+    let storage = Storage::new(
+        runtime.handle().clone(),
+        storage::config_folder(),
+        storage::cache_folder(),
+    );
     let vault = Vault::new(runtime.handle().clone(), storage::data_folder());
+    let sources = Sources::new(runtime.handle().clone());
     app.connect_activate(move |app| {
-        window::open(app, &sessions, &storage, &vault, start.clone());
+        let library = Library::new(storage.clone(), sessions.clone(), sources.clone());
+        window::open(app, &sessions, &library, &vault, start.clone());
     });
     // The arguments were handled above.
     let code = app.run_with_args::<&str>(&[]);

@@ -19,6 +19,7 @@ data-encoding = "2.11"
 gtk = { package = "gtk4", version = "0.11.5", features = ["v4_12"] }
 hmac = "0.13"
 regex = "1.13"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 russh = "0.67.1"
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
@@ -30,9 +31,11 @@ tokio = { version = "1.55", features = ["fs", "io-util", "macros", "net", "rt-mu
 toml = "1.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "registry", "std", "tracing-log"] }
+url = "2.5"
 uuid = { version = "1", features = ["serde", "v4"] }
 vte_parser = { package = "vte", version = "0.15" }
 vte4 = { version = "0.10.0", features = ["v0_76"] }
+wiremock = "0.6"
 zeroize = "1.9"
 
 # Unlocking a key or the vault takes many seconds without optimisation, and

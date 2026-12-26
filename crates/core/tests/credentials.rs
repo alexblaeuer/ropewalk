@@ -299,7 +299,7 @@ async fn use_secrets(folder: &Path) -> Vec<String> {
     note(&vault.save(None, bad).await.unwrap_err());
 
     let server = TestServer::start(Setup::password("MARKER-right")).await;
-    let storage = Storage::new(Handle::current(), Some(folder.join("config")));
+    let storage = Storage::new(Handle::current(), Some(folder.join("config")), None);
     storage.load_tree().await.unwrap();
     let mut tree = Tree::default();
     let ids = [id, wrong, key].map(|id| {

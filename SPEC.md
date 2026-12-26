@@ -30,7 +30,7 @@ Do not build these in v1 and add no code for them. Only keep the data model open
 - **Organising:** favourites and recent, import from CSV or SecureCRT, reopen last sessions, move a tab to its own window, online check
 - **Automation:** saved commands as buttons, scripting, daily log files and log headers
 - **Files:** SFTP file browser, Zmodem transfer
-- **Integration:** KeePass logins, device lists from a script, other remote inventories, updating copied devices from NetBox, team sharing, Proxmox, VMware and Hyper-V
+- **Integration:** KeePass logins, device lists from a script, other remote inventories than NetBox (section 15 has the interface for them), updating copied devices from NetBox, team sharing, Proxmox, VMware and Hyper-V
 - **Platforms:** Windows, macOS
 
 ## 2. Platform and libraries
@@ -63,10 +63,10 @@ Why VTE: it is the terminal engine behind GNOME Terminal, so colours, Unicode, s
 | `$XDG_CONFIG_HOME/ropewalk/connections.toml` | Folders and connections. Readable, contains no secrets |
 | `$XDG_CONFIG_HOME/ropewalk/templates.toml` | Connection templates |
 | `$XDG_CONFIG_HOME/ropewalk/highlights.toml` | Highlight sets |
-| `$XDG_CONFIG_HOME/ropewalk/inventories.toml` | NetBox servers, filters and their local connection settings. No tokens |
+| `$XDG_CONFIG_HOME/ropewalk/inventories.toml` | Inventory servers with their source (for now only NetBox), filters and local connection settings. No tokens |
 | `$XDG_CONFIG_HOME/ropewalk/settings.toml` | App settings |
-| `$XDG_DATA_HOME/ropewalk/vault.bin` | Encrypted credentials and NetBox tokens |
-| `$XDG_CACHE_HOME/ropewalk/inventory/<id>.json` | Last synced state of each NetBox server, mode 0600 |
+| `$XDG_DATA_HOME/ropewalk/vault.bin` | Encrypted credentials and tokens of inventory servers |
+| `$XDG_CACHE_HOME/ropewalk/inventory/<id>.json` | Last synced state of each inventory server, mode 0600 |
 | `$XDG_DATA_HOME/ropewalk/logs/` | Session logs |
 | `~/.ssh/known_hosts` | Shared with OpenSSH |
 
@@ -74,7 +74,7 @@ Every file has a `version` number. If the version is newer than the app knows, r
 
 **Folder**: id (UUID), name, parent id, sort position, connection settings.
 
-**Connection**: id, name, parent folder id, sort position, host, port (default 22), connection settings, notes, optional origin (NetBox server id, object type, object id).
+**Connection**: id, name, parent folder id, sort position, host, port (default 22), connection settings, notes, optional origin (server id, object type, object id as text).
 
 **Connection settings**, the same set on folders, connections, NetBox servers and NetBox groups. Each is `inherit` unless set (section 11):
 
@@ -372,21 +372,35 @@ Test: mixed selection, unchanged fields stay, undo restores everything.
 
 ## 15. Remote inventory: NetBox
 
+### Sources
+NetBox is the only source in v1. The rest of the app does not depend on it, so that others, for example Infrahub, can be added later.
+
+- A source is a module in `core` that implements the trait `Source` in `inventory/source.rs` and is named in `Sources::new`. Sources are built in. Nothing is loaded while the app runs, because loaded code could read the vault.
+- A source gives its key and name, the settings of a new server, its shape (kinds of devices, tree levels, filters) and two ways to read: the catalog (version, groups and values to choose from) and the devices. It only gets the server, its token and nothing else.
+- The shape may only be known after connecting, and may differ between two servers, for systems whose users define the data model. It is stored with the last state.
+- IDs are texts. A reference to an object is always server, object type and ID, and never has a NetBox type in it. This is also true for settings on groups and for the origin of copied devices.
+- Tree, filters, preview, dialog, storage, search and copying only use the neutral model in `inventory`. They must not name NetBox, except in texts that show the name of the source.
+- Every source only reads and never changes anything on the server. The token only goes to the configured scheme, host and port. The rules under "Safety" apply to every source. Cleaning names, applying the filters again and removing duplicates is done for all of them in one place.
+- A server whose source this version does not know stays in the file and cannot be read. A filter that the server does not have is an error and is never ignored.
+
 ### Principle
 NetBox decides which devices exist, what they are called, their address and where they are. Ropewalk shows this and never changes it. It sends only `GET` requests.
 
 ### Servers
 - Any number of NetBox servers can be added, each with a name, address, API token, filters and grouping. Each is its own section in the tree, with a lock icon and the time of the last sync.
 - The token is stored in the vault. Recommend a token without write permission.
-- Support NetBox 4.0 or newer. Send tokens starting with `nbt_` as `Authorization: Bearer`, older ones as `Authorization: Token`. The old kind is due to disappear with NetBox 5.0.
+- Support NetBox 4.7 or newer. An older version is refused with a message that names both versions. Send tokens starting with `nbt_` as `Authorization: Bearer`, older ones as `Authorization: Token`. The old kind is due to disappear with NetBox 5.0.
 - "Test connection" shows the NetBox version and the number of matching devices, or a clear reason for the failure: address, certificate, token, permission.
 - Certificates are always checked. An own CA file can be set per server. There is no option to ignore certificate errors. Plain `http://` needs an extra confirmation, because the token is then readable on the network **[assumed]**.
+- Connect directly. Proxy settings of the system are ignored, since proxy support is not in v1.
 - Do not follow redirects. Use a "next page" address only if it has the same scheme, host and port as the server, so the token never goes elsewhere.
 
 ### Filters
 What is synced can be limited by: device type, manufacturer, role, platform, region, site group, site, location, tenant, tag, status and device or virtual machine.
 
-- Several values in one filter mean "any of these"; different filters must all match. For tags use `tag__any`, since plain repeated tags mean "all of these" in NetBox.
+- Several values in one filter mean "any of these"; different filters must all match. For tags use `tag_id__any`, since plain repeated tags mean "all of these" in NetBox.
+- Regions, site groups, locations, roles and platforms are nested in NetBox. Choosing one includes everything below it.
+- The status choices are the standard ones of NetBox. Own status values cannot be chosen, because NetBox only lists them through an `OPTIONS` request.
 - Choices are loaded from NetBox and searchable. IDs are used in the request, names are shown.
 - Devices and virtual machines are both included by default; virtual machines can be switched off per server. They come from `/api/dcim/devices/` and `/api/virtualization/virtual-machines/`.
 - Filters that do not exist for virtual machines (device type, manufacturer, location, rack) apply to devices only, and the dialog says so.
@@ -398,7 +412,7 @@ What is synced can be limited by: device type, manufacturer, role, platform, reg
 
 ### Groups
 - The tree levels are chosen for each server on its own, in any combination: only site, region and location, all of them, or none (then a flat list).
-- Available levels: region (nested), site group (nested), site, location (nested), rack, role, manufacturer, device type, platform, tenant. Default: region, site, location.
+- Available levels: region (nested), site group (nested), site, location (nested), rack, role, manufacturer, device type, platform, tenant. Default: region, site, location. Roles and platforms are shown flat, with the value of the device itself.
 - Levels always appear in this order, so only the choice is needed, not a sorting.
 - Changing the levels does not need a new sync, since the stored state holds all of them.
 - Settings on a group are stored by the NetBox object (for example site 12). They come back when its level is switched off and on again, and apply wherever that object appears.

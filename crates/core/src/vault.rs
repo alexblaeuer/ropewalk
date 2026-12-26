@@ -14,6 +14,7 @@ use thiserror::Error;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::address::{AddressError, check_user};
+use crate::inventory::{ServerError, check_token};
 use crate::sealed::{self, Cost, Key, Marker, SealError};
 use crate::storage::{StorageError, plain_reason, read, replace};
 use crate::text::is_plain;
@@ -38,6 +39,10 @@ pub enum VaultError {
     ShortPassword,
     #[error("The vault is locked.")]
     Locked,
+    #[error("The API token of this server is not in the vault. Enter it again.")]
+    NoToken,
+    #[error("{0}")]
+    Token(ServerError),
     #[error("There is no vault yet.")]
     Missing,
     #[error("There is a vault already.")]
@@ -146,12 +151,28 @@ impl Credential {
 
 type Credentials = BTreeMap<Id, Arc<Credential>>;
 
+/// Everything that is encrypted.
+#[derive(Clone, Default)]
+struct Secrets {
+    credentials: Credentials,
+    /// API tokens, by the ID of the inventory server.
+    tokens: BTreeMap<Id, SecretString>,
+}
+
 // Content of the file. Plain fields only: with tagged enums, serde would keep
 // copies of the secrets while reading.
 
 #[derive(Serialize)]
 struct ContentRef<'a> {
     credentials: Vec<EntryRef<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tokens: Vec<TokenRef<'a>>,
+}
+
+#[derive(Serialize)]
+struct TokenRef<'a> {
+    server: Id,
+    token: &'a str,
 }
 
 #[derive(Serialize)]
@@ -185,6 +206,15 @@ impl EntryRef<'_> {
 #[serde(deny_unknown_fields)]
 struct Content {
     credentials: Vec<Entry>,
+    #[serde(default)]
+    tokens: Vec<TokenEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TokenEntry {
+    server: Id,
+    token: Text,
 }
 
 #[derive(Deserialize)]
@@ -209,8 +239,9 @@ impl Drop for Text {
     }
 }
 
-fn write_content(credentials: &Credentials) -> Result<Zeroizing<Vec<u8>>, VaultError> {
-    let entries: Vec<_> = credentials
+fn write_content(secrets: &Secrets) -> Result<Zeroizing<Vec<u8>>, VaultError> {
+    let entries: Vec<_> = secrets
+        .credentials
         .iter()
         .map(|(id, credential)| {
             let (password, key_file, passphrase) = match &credential.secret {
@@ -232,12 +263,26 @@ fn write_content(credentials: &Credentials) -> Result<Zeroizing<Vec<u8>>, VaultE
         })
         .collect();
     // Enough room from the start, so that no copy is left behind by growing.
-    let size = 100 + entries.iter().map(EntryRef::max_size).sum::<usize>();
+    let tokens: Vec<_> = secrets
+        .tokens
+        .iter()
+        .map(|(server, token)| TokenRef {
+            server: *server,
+            token: token.expose_secret(),
+        })
+        .collect();
+    let size = 100
+        + entries.iter().map(EntryRef::max_size).sum::<usize>()
+        + tokens
+            .iter()
+            .map(|t| 100 + 6 * t.token.len())
+            .sum::<usize>();
     let mut content = Zeroizing::new(Vec::with_capacity(size));
     let written = serde_json::to_writer(
         &mut *content,
         &ContentRef {
             credentials: entries,
+            tokens,
         },
     );
     written.map_err(|_| VaultError::System("its content could not be written".into()))?;
@@ -245,7 +290,7 @@ fn write_content(credentials: &Credentials) -> Result<Zeroizing<Vec<u8>>, VaultE
 }
 
 /// `None` if the content is not what we write.
-fn read_content(bytes: &[u8]) -> Option<Credentials> {
+fn read_content(bytes: &[u8]) -> Option<Secrets> {
     // The error is dropped, because it could quote the content.
     let content: Content = serde_json::from_slice(bytes).ok()?;
     let mut credentials = Credentials::new();
@@ -270,7 +315,18 @@ fn read_content(bytes: &[u8]) -> Option<Credentials> {
             return None;
         }
     }
-    Some(credentials)
+    let mut tokens = BTreeMap::new();
+    for entry in content.tokens {
+        let token = SecretString::from(entry.token.0.as_str());
+        check_token(&token).ok()?;
+        if tokens.insert(entry.server, token).is_some() {
+            return None;
+        }
+    }
+    Some(Secrets {
+        credentials,
+        tokens,
+    })
 }
 
 // The vault
@@ -285,7 +341,7 @@ pub enum Status {
 
 struct Open {
     key: Key,
-    credentials: Credentials,
+    secrets: Secrets,
     /// The encrypted file as we know it, to notice changes by others.
     file: Vec<u8>,
 }
@@ -362,6 +418,7 @@ impl Vault {
     pub fn list(&self) -> Option<Vec<(Id, Arc<Credential>)>> {
         let open = self.shared.state().open.clone()?;
         let mut list: Vec<_> = open
+            .secrets
             .credentials
             .iter()
             .map(|(id, credential)| (*id, credential.clone()))
@@ -373,7 +430,7 @@ impl Vault {
     pub fn get(&self, id: Id) -> Result<Arc<Credential>, VaultError> {
         let state = self.shared.state();
         let open = state.open.as_ref().ok_or(VaultError::Locked)?;
-        let credential = open.credentials.get(&id);
+        let credential = open.secrets.credentials.get(&id);
         credential.cloned().ok_or(VaultError::NoCredential)
     }
 
@@ -397,7 +454,7 @@ impl Vault {
         self.run(move |shared| {
             let locked = shared.state().locked;
             let key = Key::new(&password, shared.cost).map_err(|e| shared.explain(e))?;
-            let written = shared.write(key, Credentials::new(), None);
+            let written = shared.write(key, Secrets::default(), None);
             let open = written.map_err(|error| match error {
                 VaultError::ChangedOnDisk => VaultError::Exists,
                 other => other,
@@ -420,14 +477,10 @@ impl Vault {
             };
             let (key, content) =
                 sealed::open(MARKER, &file, &password).map_err(|e| shared.explain(e))?;
-            let credentials = read_content(&content).ok_or_else(|| {
+            let secrets = read_content(&content).ok_or_else(|| {
                 shared.damaged("it was decrypted, but its content is not readable")
             })?;
-            let open = Open {
-                key,
-                credentials,
-                file,
-            };
+            let open = Open { key, secrets, file };
             shared.keep(open, locked);
             Ok(())
         })
@@ -449,7 +502,7 @@ impl Vault {
                 other => shared.explain(other),
             })?;
             let key = Key::new(&new, shared.cost).map_err(|e| shared.explain(e))?;
-            let changed = shared.write(key, open.credentials.clone(), Some(&open.file))?;
+            let changed = shared.write(key, open.secrets.clone(), Some(&open.file))?;
             let path = shared.path()?;
             // Before the backup goes, make sure that the new file is good.
             let file = read(path).map_err(VaultError::File)?.unwrap_or_default();
@@ -474,7 +527,7 @@ impl Vault {
     /// Adds a credential, or replaces the one with this ID.
     pub async fn save(&self, id: Option<Id>, credential: Credential) -> Result<Id, VaultError> {
         credential.check()?;
-        self.change(move |credentials| {
+        self.change(move |Secrets { credentials, .. }| {
             let id = match id {
                 Some(id) if !credentials.contains_key(&id) => {
                     return Err(VaultError::NoCredential);
@@ -489,9 +542,35 @@ impl Vault {
     }
 
     pub async fn remove(&self, id: Id) -> Result<(), VaultError> {
-        self.change(move |credentials| {
+        self.change(move |Secrets { credentials, .. }| {
             let removed = credentials.remove(&id);
             removed.map(|_| ()).ok_or(VaultError::NoCredential)
+        })
+        .await
+    }
+
+    /// The API token of an inventory server.
+    pub fn token(&self, server: Id) -> Result<SecretString, VaultError> {
+        let state = self.shared.state();
+        let open = state.open.as_ref().ok_or(VaultError::Locked)?;
+        let token = open.secrets.tokens.get(&server);
+        token.cloned().ok_or(VaultError::NoToken)
+    }
+
+    pub async fn save_token(&self, server: Id, token: SecretString) -> Result<(), VaultError> {
+        check_token(&token).map_err(VaultError::Token)?;
+        self.change(move |Secrets { tokens, .. }| {
+            tokens.insert(server, token);
+            Ok(())
+        })
+        .await
+    }
+
+    /// Also if there is none.
+    pub async fn remove_token(&self, server: Id) -> Result<(), VaultError> {
+        self.change(move |Secrets { tokens, .. }| {
+            tokens.remove(&server);
+            Ok(())
         })
         .await
     }
@@ -503,14 +582,14 @@ impl Vault {
 
     async fn change<T: Send + 'static>(
         &self,
-        change: impl FnOnce(&mut Credentials) -> Result<T, VaultError> + Send + 'static,
+        change: impl FnOnce(&mut Secrets) -> Result<T, VaultError> + Send + 'static,
     ) -> Result<T, VaultError> {
         self.run(move |shared| {
             let (open, locked) = shared.open()?;
-            let mut credentials = open.credentials.clone();
-            let result = change(&mut credentials)?;
+            let mut secrets = open.secrets.clone();
+            let result = change(&mut secrets)?;
             let key = open.key.clone();
-            let changed = shared.write(key, credentials, Some(&open.file))?;
+            let changed = shared.write(key, secrets, Some(&open.file))?;
             shared.keep(changed, locked);
             Ok(result)
         })
@@ -571,14 +650,9 @@ impl Shared {
     }
 
     /// `known` is what the file must contain now.
-    fn write(
-        &self,
-        key: Key,
-        credentials: Credentials,
-        known: Option<&[u8]>,
-    ) -> Result<Open, VaultError> {
+    fn write(&self, key: Key, secrets: Secrets, known: Option<&[u8]>) -> Result<Open, VaultError> {
         let path = self.path()?;
-        let content = write_content(&credentials)?;
+        let content = write_content(&secrets)?;
         let file = key.seal(MARKER, &content).map_err(|e| self.explain(e))?;
         replace(path, &file, |current| {
             if current == known {
@@ -591,11 +665,7 @@ impl Shared {
             StorageError::ChangedOnDisk { .. } => VaultError::ChangedOnDisk,
             other => VaultError::File(other),
         })?;
-        Ok(Open {
-            key,
-            credentials,
-            file,
-        })
+        Ok(Open { key, secrets, file })
     }
 
     fn damaged(&self, reason: &str) -> VaultError {
@@ -728,6 +798,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tokens_are_kept_beside_credentials() {
+        let fixture = Fixture::new();
+        let vault = fixture.vault();
+        vault.create(MASTER.into()).await.unwrap();
+        let credential = vault.save(None, password("a", "one")).await.unwrap();
+        let server = Id::new_v4();
+        assert_eq!(vault.token(server).unwrap_err(), VaultError::NoToken);
+        for bad in ["", "a b", "a\nb"] {
+            let refused = vault.save_token(server, bad.into()).await;
+            assert!(matches!(refused, Err(VaultError::Token(_))), "{bad:?}");
+        }
+        vault.save_token(server, "nbt_a.b".into()).await.unwrap();
+        let file = fs::read(fixture.path()).unwrap();
+        assert!(!file.windows(7).any(|part| part == b"nbt_a.b"));
+
+        let vault = fixture.vault();
+        assert_eq!(vault.token(server).unwrap_err(), VaultError::Locked);
+        vault.unlock(MASTER.into()).await.unwrap();
+        assert_eq!(vault.token(server).unwrap().expose_secret(), "nbt_a.b");
+        assert_eq!(password_of(&vault, credential), "one");
+        vault.remove(credential).await.unwrap();
+        assert!(vault.token(server).is_ok());
+        vault.remove_token(server).await.unwrap();
+        vault.remove_token(server).await.unwrap();
+        assert_eq!(vault.token(server).unwrap_err(), VaultError::NoToken);
+    }
+
+    #[tokio::test]
     async fn wrong_password_and_damage() {
         let fixture = Fixture::new();
         let vault = fixture.vault();
@@ -794,7 +892,7 @@ mod tests {
         vault.lock();
         let late = Open {
             key: open.key.clone(),
-            credentials: open.credentials.clone(),
+            secrets: open.secrets.clone(),
             file: open.file.clone(),
         };
         vault.shared.keep(late, locked);

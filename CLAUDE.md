@@ -36,9 +36,11 @@ Headless UI check: `xvfb-run -a dbus-run-session cargo run`
 
 ```
 crates/core   no GTK: model, settings inheritance, storage, vault, SSH sessions, known hosts,
-              logging, broadcast, highlighting, NetBox client, import and export
+              logging, broadcast, highlighting, inventory, NetBox client, import and export
 crates/app    GTK UI only: window, tree, tabs, panes, dialogs
 ```
+
+In `core`, `inventory` is the neutral model of remote inventories and `netbox` the first `Source` behind it (SPEC.md section 15). Only `netbox` may know how NetBox works. The UI uses `inventory` only.
 
 `core` must never depend on `gtk4`, `libadwaita` or `vte4`. Logic that can be tested without a window belongs in `core`.
 

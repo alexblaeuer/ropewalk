@@ -93,10 +93,10 @@ Done when:
 In `core` only, plus the dialog to add a server and "Test connection".
 
 Done when:
-- [ ] All tests listed in SPEC section 15 pass
-- [ ] Devices and virtual machines from a real NetBox are read completely, with the chosen filters
-- [ ] The preview count matches the number shown in NetBox for the same filters
-- [ ] A test proves that only `GET` is sent, and the token only to the configured server
+- [x] All tests listed in SPEC section 15 pass
+- [x] Devices and virtual machines from a real NetBox are read completely, with the chosen filters
+- [x] The preview count matches the number shown in NetBox for the same filters
+- [x] A test proves that only `GET` is sent, and the token only to the configured server
 
 ## M11: NetBox in the tree
 Done when:

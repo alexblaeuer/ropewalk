@@ -1,6 +1,7 @@
 //! Settings in words.
 
 use ropewalk_core::highlight::{HighlightSet, Ink};
+use ropewalk_core::inventory::Summary;
 use ropewalk_core::settings::{
     Effective, Field, Highlight, Jump, Label, LabelColor, Logging, Login, Origin, Scheme, Settings,
 };
@@ -191,4 +192,30 @@ pub fn count(count: usize, one: &str) -> String {
         1 => format!("1 {one}"),
         _ => format!("{count} {one}s"),
     }
+}
+
+// Inventories
+
+/// "a, b and c"
+pub fn list(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// "142 devices and 38 virtual machines in 12 groups"
+pub fn summary(summary: &Summary) -> String {
+    let devices = summary.devices.iter();
+    let devices: Vec<_> = devices.map(|(n, word)| format!("{n} {word}")).collect();
+    format!("{} in {}", list(&devices), count(summary.groups, "group"))
+}
+
+/// Day and time in the local time zone.
+pub fn time(seconds: u64) -> String {
+    let time = i64::try_from(seconds).ok();
+    let time = time.and_then(|time| gtk::glib::DateTime::from_unix_local(time).ok());
+    let text = time.and_then(|time| time.format("%Y-%m-%d %H:%M").ok());
+    text.map_or("at an unknown time".into(), Into::into)
 }

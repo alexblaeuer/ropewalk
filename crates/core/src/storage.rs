@@ -17,6 +17,7 @@ use thiserror::Error;
 use crate::address::DEFAULT_PORT;
 use crate::files::write_atomically;
 use crate::highlight::{HighlightSet, ReadySet, compile_sets};
+use crate::inventory::{self, Inventory, Server};
 use crate::settings::{Scheme, Settings};
 use crate::template::{Template, check_all};
 use crate::tree::{Id, Item, Kind, Tree};
@@ -53,6 +54,11 @@ pub fn config_folder() -> Option<PathBuf> {
 /// `$XDG_DATA_HOME/ropewalk`
 pub fn data_folder() -> Option<PathBuf> {
     our_folder("XDG_DATA_HOME", ".local/share")
+}
+
+/// `$XDG_CACHE_HOME/ropewalk`
+pub fn cache_folder() -> Option<PathBuf> {
+    our_folder("XDG_CACHE_HOME", ".cache")
 }
 
 fn our_folder(variable: &str, in_home: &str) -> Option<PathBuf> {
@@ -454,6 +460,111 @@ impl TemplatesFile {
     }
 }
 
+// inventories.toml
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ServersContent {
+    version: u32,
+    #[serde(default, rename = "server", skip_serializing_if = "Vec::is_empty")]
+    servers: Vec<Server>,
+}
+
+struct ServersFile(GuardedFile);
+
+impl ServersFile {
+    fn new(path: PathBuf) -> Self {
+        Self(GuardedFile {
+            path,
+            known: Known::Nothing,
+        })
+    }
+
+    fn load(&mut self) -> Result<Vec<Server>, StorageError> {
+        let servers = self.0.load(|content: ServersContent| {
+            inventory::check_all(&content.servers).map_err(|error| error.to_string())?;
+            Ok(content.servers)
+        })?;
+        Ok(servers.unwrap_or_default())
+    }
+
+    fn save(&mut self, servers: Vec<Server>) -> Result<(), StorageError> {
+        inventory::check_all(&servers).map_err(|error| StorageError::Unwritable {
+            path: self.0.path.clone(),
+            reason: error.to_string().trim_end_matches('.').to_owned(),
+        })?;
+        self.0.save(&ServersContent {
+            version: VERSION,
+            servers,
+        })
+    }
+}
+
+// The last state of each inventory server
+
+#[derive(Serialize, Deserialize)]
+struct InventoryContent<T> {
+    version: u32,
+    inventory: T,
+}
+
+fn inventory_path(folder: &Path, server: Id) -> PathBuf {
+    folder.join(format!("inventory/{server}.json"))
+}
+
+fn load_inventory(path: &Path) -> Result<Option<Inventory>, StorageError> {
+    let Some(bytes) = read(path)? else {
+        return Ok(None);
+    };
+    let damaged = |reason: &str| StorageError::Damaged {
+        path: path.to_owned(),
+        reason: reason.to_owned(),
+    };
+    let unreadable = |_| damaged("its content is not readable");
+    let header: Header = serde_json::from_slice(&bytes).map_err(unreadable)?;
+    if header.version > VERSION {
+        return Err(StorageError::Newer {
+            path: path.to_owned(),
+            version: header.version,
+        });
+    }
+    let content: InventoryContent<Inventory> =
+        serde_json::from_slice(&bytes).map_err(unreadable)?;
+    if !content.inventory.is_valid() {
+        return Err(damaged("a device is in it twice"));
+    }
+    Ok(Some(content.inventory))
+}
+
+/// Without a backup: everything in it can be read from the server again. For the
+/// same reason, a damaged file is replaced.
+fn save_inventory(path: &Path, inventory: &Inventory) -> Result<(), StorageError> {
+    if let Err(error @ StorageError::Newer { .. }) = load_inventory(path) {
+        return Err(error);
+    }
+    let unwritable = |reason: String| StorageError::Unwritable {
+        path: path.to_owned(),
+        reason,
+    };
+    let content = InventoryContent {
+        version: VERSION,
+        inventory,
+    };
+    let bytes = serde_json::to_vec(&content).map_err(|error| unwritable(error.to_string()))?;
+    if bytes.len() as u64 > MAX_FILE_SIZE {
+        return Err(unwritable("it would be too large".into()));
+    }
+    let failed = |error: io::Error| unwritable(plain_reason(&error));
+    if let Some(folder) = path.parent() {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder)
+            .map_err(failed)?;
+    }
+    write_atomically(path, &bytes).map_err(failed)
+}
+
 // settings.toml
 
 /// How the window looked last time.
@@ -583,12 +694,14 @@ fn change_settings(
 pub struct Storage {
     runtime: tokio::runtime::Handle,
     files: Option<Arc<Files>>,
+    cache: Option<PathBuf>,
 }
 
 struct Files {
     tree: Mutex<TreeFile>,
     sets: Mutex<SetsFile>,
     templates: Mutex<TemplatesFile>,
+    servers: Mutex<ServersFile>,
     folder: PathBuf,
     /// Locked while the file is read, changed and written.
     settings: Mutex<PathBuf>,
@@ -596,17 +709,26 @@ struct Files {
 
 impl Storage {
     /// Without a folder, every use returns an error.
-    pub fn new(runtime: tokio::runtime::Handle, folder: Option<PathBuf>) -> Self {
+    pub fn new(
+        runtime: tokio::runtime::Handle,
+        folder: Option<PathBuf>,
+        cache: Option<PathBuf>,
+    ) -> Self {
         let files = folder.map(|folder| {
             Arc::new(Files {
                 tree: Mutex::new(TreeFile::new(folder.join("connections.toml"))),
                 sets: Mutex::new(SetsFile::new(folder.join("highlights.toml"))),
                 templates: Mutex::new(TemplatesFile::new(folder.join("templates.toml"))),
+                servers: Mutex::new(ServersFile::new(folder.join("inventories.toml"))),
                 settings: Mutex::new(folder.join("settings.toml")),
                 folder,
             })
         });
-        Self { runtime, files }
+        Self {
+            runtime,
+            files,
+            cache,
+        }
     }
 
     async fn run<T: Send + 'static>(
@@ -680,6 +802,55 @@ impl Storage {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             file.save(templates)
+        })
+        .await
+    }
+
+    pub async fn load_servers(&self) -> Result<Vec<Server>, StorageError> {
+        self.run(|files| {
+            let mut file = files.servers.lock().unwrap_or_else(PoisonError::into_inner);
+            file.load()
+        })
+        .await
+    }
+
+    pub async fn save_servers(&self, servers: Vec<Server>) -> Result<(), StorageError> {
+        self.run(move |files| {
+            let mut file = files.servers.lock().unwrap_or_else(PoisonError::into_inner);
+            file.save(servers)
+        })
+        .await
+    }
+
+    /// The last state of a server. `None` if it was never read.
+    pub async fn load_inventory(&self, server: Id) -> Result<Option<Inventory>, StorageError> {
+        let folder = self.cache.clone().ok_or(StorageError::NoHome)?;
+        self.run(move |_| load_inventory(&inventory_path(&folder, server)))
+            .await
+    }
+
+    /// Only for a complete state.
+    pub async fn save_inventory(
+        &self,
+        server: Id,
+        inventory: Arc<Inventory>,
+    ) -> Result<(), StorageError> {
+        let folder = self.cache.clone().ok_or(StorageError::NoHome)?;
+        self.run(move |_| save_inventory(&inventory_path(&folder, server), &inventory))
+            .await
+    }
+
+    pub async fn remove_inventory(&self, server: Id) -> Result<(), StorageError> {
+        let folder = self.cache.clone().ok_or(StorageError::NoHome)?;
+        self.run(move |_| {
+            let path = inventory_path(&folder, server);
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(StorageError::Unwritable {
+                    path,
+                    reason: plain_reason(&e),
+                }),
+                _ => Ok(()),
+            }
         })
         .await
     }
@@ -960,7 +1131,11 @@ mod tests {
     async fn window_state_round_trip() {
         let fixture = Fixture::new();
         let folder = fixture.folder.path().join("ropewalk");
-        let storage = Storage::new(tokio::runtime::Handle::current(), Some(folder.clone()));
+        let storage = Storage::new(
+            tokio::runtime::Handle::current(),
+            Some(folder.clone()),
+            None,
+        );
         assert_eq!(storage.load_window().await, Ok(WindowState::default()));
         let state = WindowState {
             tree_width: Some(400),
@@ -998,7 +1173,7 @@ mod tests {
         assert_eq!(log.file_name, "{folder}/{name}_{date}_{time}.log");
         fs::write(folder.join("settings.toml"), "version = 9\n").unwrap();
         assert!(storage.save_window(state).await.is_err());
-        let none = Storage::new(tokio::runtime::Handle::current(), None);
+        let none = Storage::new(tokio::runtime::Handle::current(), None, None);
         assert_eq!(none.load_tree().await, Err(StorageError::NoHome));
     }
 

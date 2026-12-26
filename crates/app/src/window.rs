@@ -9,7 +9,6 @@ use gtk::{gio, glib};
 use ropewalk_core::layout::Side;
 use ropewalk_core::session::Sessions;
 use ropewalk_core::settings::Login;
-use ropewalk_core::storage::Storage;
 use ropewalk_core::vault::{Status, Vault};
 
 use crate::args::Start;
@@ -19,7 +18,7 @@ use crate::safe::Safe;
 use crate::side_split::SMALLEST_WINDOW;
 use crate::tree_panel::TreePanel;
 use crate::workspace::Workspace;
-use crate::{dialogs, highlights, templates};
+use crate::{dialogs, highlights, inventories, templates};
 
 /// How long closed connections may take to say goodbye.
 const GOODBYE: Duration = Duration::from_secs(3);
@@ -63,17 +62,18 @@ const TREE_ACTIONS: [(&str, Run<TreePanel>); 12] = [
     ("reload", TreePanel::reload),
 ];
 
-const VAULT_ACTIONS: [(&str, Run<Safe>); 4] = [
+const VAULT_ACTIONS: [(&str, Run<Safe>); 5] = [
     ("credentials", Safe::show_credentials),
     ("lock-vault", Safe::lock_now),
     ("unlock-vault", Safe::unlock),
     ("switch-vault", Safe::switch),
+    ("manage-servers", inventories::show),
 ];
 
 pub fn open(
     app: &adw::Application,
     sessions: &Sessions,
-    storage: &Storage,
+    library: &Rc<Library>,
     vault: &Vault,
     start: Start,
 ) {
@@ -85,7 +85,7 @@ pub fn open(
             .css_classes(["app-name"])
             .build(),
     );
-    header.pack_start(&menu_bar());
+    header.pack_start(&menu_bar(library));
     header.pack_end(
         &gtk::Button::builder()
             .label("New connection")
@@ -110,11 +110,10 @@ pub fn open(
         .width_request(SMALLEST_WINDOW)
         .height_request(400)
         .build();
-    let library = Library::new(storage.clone(), sessions.clone());
     let actions = window.downgrade();
     let tree: Rc<RefCell<Weak<TreePanel>>> = Rc::default();
     let shown = tree.clone();
-    let workspace = Workspace::new(&window, sessions, &library, vault, move |workspace| {
+    let workspace = Workspace::new(&window, sessions, library, vault, move |workspace| {
         if let Some(window) = actions.upgrade() {
             enable(&window, &PANE_ACTIONS.map(|a| a.0), workspace.has_pane());
         }
@@ -124,7 +123,7 @@ pub fn open(
         }
     });
     let actions = window.downgrade();
-    let panel = TreePanel::new(&workspace, &library, move |possible| {
+    let panel = TreePanel::new(&workspace, library, move |possible| {
         if let Some(window) = actions.upgrade() {
             for (name, _) in TREE_ACTIONS {
                 enable(&window, &[name], possible.contains(&name));
@@ -172,7 +171,7 @@ pub fn open(
 }
 
 /// Only what works so far. Each milestone adds its entries.
-fn menu_bar() -> gtk::PopoverMenuBar {
+fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
     // Keys that only work in the tree are shown here, but are no shortcuts of
     // the window: Ctrl+Z in a terminal belongs to the program inside.
     let bar = gio::Menu::new();
@@ -216,6 +215,13 @@ fn menu_bar() -> gtk::PopoverMenuBar {
     ] {
         bar.append_submenu(Some(name), &menu(entries));
     }
+    let inventory = gio::Menu::new();
+    for source in library.sources.all() {
+        let label = format!("Add {} server…", source.name());
+        inventory.append(Some(&label), Some(&format!("win.add-{}", source.key())));
+    }
+    inventory.append(Some("Manage servers…"), Some("win.manage-servers"));
+    bar.append_submenu(Some("Inventory"), &inventory);
     let vault = menu(&[("Credentials…", "win.credentials", "")]);
     // Only the one that is possible is shown.
     for (label, action) in [
@@ -250,7 +256,7 @@ fn add_action<T: 'static>(
     dialogs: &Rc<dialogs::Queue>,
     on: &Rc<T>,
     name: &str,
-    run: Run<T>,
+    run: impl Fn(&Rc<T>) + 'static,
 ) {
     let action = gio::SimpleAction::new(name, None);
     // The window owns both through its close handler.
@@ -279,6 +285,11 @@ fn add_actions(
     }
     for (name, run) in TAB_ACTIONS {
         add_action(window, dialogs, workspace, name, run);
+    }
+    for source in workspace.safe.library.sources.all() {
+        let (name, source) = (format!("add-{}", source.key()), source.clone());
+        let add = move |safe: &Rc<Safe>| inventories::add(safe, &source);
+        add_action(window, dialogs, &workspace.safe, &name, add);
     }
     for (name, run) in TREE_ACTIONS {
         add_action(window, dialogs, panel, name, run);

@@ -11,6 +11,7 @@ use gtk::glib;
 use ropewalk_core::Target;
 use ropewalk_core::book::Book;
 use ropewalk_core::highlight::{HighlightSet, Highlighter, ReadySet};
+use ropewalk_core::inventory::{Server, Sources};
 use ropewalk_core::log::{self, LocalTime};
 use ropewalk_core::session::{Hop, Sessions};
 use ropewalk_core::settings::{Label, Logging, Login, Origin, Scheme};
@@ -58,6 +59,7 @@ type Listener = Box<dyn Fn(Notice)>;
 pub struct Library {
     pub storage: Storage,
     pub sessions: Sessions,
+    pub sources: Sources,
     book: RefCell<Book>,
     /// What the file contains.
     saved: RefCell<Book>,
@@ -75,14 +77,18 @@ pub struct Library {
     templates: RefCell<Vec<Template>>,
     /// Why the templates cannot be used or changed.
     template_problem: RefCell<Option<String>>,
+    servers: RefCell<Vec<Server>>,
+    /// Why the inventory servers cannot be used or changed.
+    server_problem: RefCell<Option<String>>,
     listener: RefCell<Option<Listener>>,
 }
 
 impl Library {
-    pub fn new(storage: Storage, sessions: Sessions) -> Rc<Self> {
+    pub fn new(storage: Storage, sessions: Sessions, sources: Sources) -> Rc<Self> {
         Rc::new(Self {
             storage,
             sessions,
+            sources,
             book: RefCell::default(),
             saved: RefCell::default(),
             saving: Cell::default(),
@@ -94,6 +100,8 @@ impl Library {
             highlight_problem: RefCell::default(),
             templates: RefCell::default(),
             template_problem: RefCell::default(),
+            servers: RefCell::default(),
+            server_problem: RefCell::default(),
             listener: RefCell::default(),
         })
     }
@@ -262,6 +270,39 @@ impl Library {
         true
     }
 
+    // Inventory servers
+
+    pub fn servers(&self) -> Vec<Server> {
+        self.servers.borrow().clone()
+    }
+
+    pub fn server_problem(&self) -> Option<String> {
+        self.server_problem.borrow().clone()
+    }
+
+    pub async fn load_servers(&self) {
+        let (servers, problem) = match self.storage.load_servers().await {
+            Ok(servers) => (servers, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        self.servers.replace(servers);
+        self.server_problem.replace(problem);
+    }
+
+    /// After a problem, the servers are what the file contains now.
+    pub async fn save_servers(&self, servers: Vec<Server>) -> Result<(), StorageError> {
+        match self.storage.save_servers(servers.clone()).await {
+            Ok(()) => {
+                self.servers.replace(servers);
+                Ok(())
+            }
+            Err(error) => {
+                self.load_servers().await;
+                Err(error)
+            }
+        }
+    }
+
     /// Why it is not known where something is used.
     pub fn uses_problem(&self) -> Option<String> {
         self.problem().or_else(|| self.template_problem())
@@ -306,6 +347,7 @@ impl Library {
         }
         self.load_highlights().await;
         self.load_templates().await;
+        self.load_servers().await;
         let result = self.storage.load_tree().await;
         let (book, problem) = match result {
             Ok(tree) => (Book::new(tree), None),

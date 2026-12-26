@@ -360,6 +360,11 @@ menubar {{ background: none; box-shadow: none; }}
     font-weight: normal;
     font-size: 1em;
 }}
+.preview {{ background: {window}; border-radius: 6px; padding: 8px 12px; }}
+button.tag, menubutton.small > button {{ min-height: 0; padding: 2px 10px; font-weight: normal; }}
+button.tag {{ border-radius: 12px; background: {window}; border: 1px solid {line}; }}
+button.tag:checked {{ background: {main_button}; color: {main_button_text}; }}
+label.small {{ font-size: 0.87em; }}
 list.rules > row {{ padding: 2px 10px; }}
 list.credentials > row {{ padding: 6px 10px; }}
 list.credentials > row:selected {{ background: {selection}; color: {text}; }}

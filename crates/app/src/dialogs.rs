@@ -157,7 +157,7 @@ pub fn problem(heading: &str, body: &str) -> adw::AlertDialog {
     dialog
 }
 
-fn confirm(
+pub fn confirm(
     heading: &str,
     body: &str,
     button: &str,
