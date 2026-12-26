@@ -661,7 +661,7 @@ fn hops_come_from_the_tree() {
     assert!(matches!(&hops[0].login, JumpLogin::Agent(a) if a.socket == Some("/agent".into())));
     assert_eq!(hops[1].login, JumpLogin::Ask);
     // Each host has its own.
-    assert_eq!(hops[0].algorithms, Algorithms::Secure);
+    assert_eq!(hops[0].algorithms, Algorithms::default());
     assert_eq!(hops[1].algorithms, all);
 }
 

@@ -136,7 +136,7 @@ mod tests {
             label: Some(Label::None),
             jump: None,
             login: None,
-            algorithms: Some(Algorithms::Secure),
+            algorithms: Some(Algorithms::default()),
         };
         for field in Field::ALL {
             let (mut book, ids) = fifty();

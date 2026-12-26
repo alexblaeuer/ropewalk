@@ -169,7 +169,7 @@ fn nothing_in_common(purpose: Option<Purpose>, offered: &[String]) -> String {
     text += if can_be_allowed {
         " To connect anyway, allow one of them under “Algorithms” in the settings of the \
          connection, its folder or its group. An update of the server is the better solution if \
-         it offers nothing secure."
+         it offers only weak ones."
     } else {
         " The server needs an update or other settings."
     };

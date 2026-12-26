@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gtk::glib;
 use gtk::prelude::*;
-use ropewalk_core::algorithms::Algorithms;
+use ropewalk_core::algorithms::{Algorithms, Strength};
 use ropewalk_core::settings::{
     Commands, Field, Highlight, Jump, Label, LabelColor, Logging, Login, MAX_LABEL_CHARS, Origin,
     Scheme, Settings,
@@ -31,8 +31,8 @@ const AGENT: u32 = 2;
 const CREDENTIAL: u32 = 3;
 const NO_COMMANDS: u32 = 1;
 const COMMANDS: u32 = 2;
-const SECURE_ONLY: u32 = 1;
-const OWN_METHODS: u32 = 2;
+/// After one entry for each strength.
+const OWN_METHODS: u32 = Strength::ALL.len() as u32 + 1;
 const NO_LABEL: u32 = 1;
 const OWN_LABEL: u32 = 2;
 
@@ -154,7 +154,11 @@ impl SettingsFields {
             agent_key: AgentPicker::new(None),
             jump: refs(&jump_names),
             jumps: RefCell::new(jumps),
-            algorithms: list(&["Secure only", "Own selection"]),
+            algorithms: {
+                let mut names = Strength::ALL.map(words::weakest_allowed).to_vec();
+                names.push("Own selection");
+                list(&names)
+            },
             methods: MethodPicker::new({
                 let weak = weak.clone();
                 move || {
@@ -310,7 +314,10 @@ impl SettingsFields {
             &self.algorithms,
             match settings.algorithms {
                 None => FROM_FOLDER,
-                Some(Algorithms::Secure) => SECURE_ONLY,
+                Some(Algorithms::From(weakest)) => {
+                    let at = Strength::ALL.iter().position(|other| *other == weakest);
+                    at.map_or(FROM_FOLDER, |at| at as u32 + 1)
+                }
                 Some(Algorithms::Own(_)) => OWN_METHODS,
             },
         );
@@ -456,9 +463,11 @@ impl SettingsFields {
 
     fn algorithms(&self) -> Option<Algorithms> {
         match self.place(&self.algorithms) {
-            SECURE_ONLY => Some(Algorithms::Secure),
             OWN_METHODS => Some(Algorithms::Own(self.methods.chosen())),
-            _ => None,
+            place => {
+                let weakest = Strength::ALL.get((place as usize).checked_sub(1)?)?;
+                Some(Algorithms::From(*weakest))
+            }
         }
     }
 
@@ -528,6 +537,10 @@ impl SettingsFields {
         let own_methods = self.algorithms();
         let has_picker = matches!(own_methods, Some(Algorithms::Own(_)));
         self.methods.root.set_visible(has_picker);
+        // An own selection starts with what was chosen before.
+        if let Some(level @ Algorithms::From(_)) = &own_methods {
+            self.methods.choose(&level.selection());
+        }
         let is_risky = own_methods.is_some_and(|algorithms| !algorithms.is_secure());
         self.methods_note.set_visible(is_risky);
         let own_lines = self.place(&self.commands) == COMMANDS;

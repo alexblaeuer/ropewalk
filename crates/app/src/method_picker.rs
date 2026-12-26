@@ -19,7 +19,7 @@ pub struct MethodPicker {
 }
 
 impl MethodPicker {
-    /// Starts with what is secure. `changed` is called after each change by the
+    /// Starts with what is usual. `changed` is called after each change by the
     /// user.
     pub fn new(changed: impl Fn() + 'static) -> Rc<Self> {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -54,7 +54,7 @@ impl MethodPicker {
                 changed: Box::new(changed),
             }
         });
-        picker.choose(&Selection::secure());
+        picker.choose(&Selection::from_strength(Strength::default()));
         picker
     }
 
@@ -98,7 +98,7 @@ fn check_button(method: &Method) -> gtk::CheckButton {
     line.append(&name);
     let strength = label(method.strength.name());
     strength.add_css_class(match method.strength {
-        Strength::Secure => "secondary",
+        Strength::Strong | Strength::Acceptable => "secondary",
         Strength::Weak | Strength::Insecure => "error",
     });
     line.append(&strength);

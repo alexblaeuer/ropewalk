@@ -85,7 +85,7 @@ Every file has a `version` number. If the version is newer than the app knows, r
 | Login | a vault credential; SSH agent with user name and optional key fingerprint; ask at each connect, with an optional user name | ask, without a user name |
 | Logging | off, plain, raw | off |
 | Jump host | none, or a local connection | none |
-| Algorithms | secure only, or an own selection of SSH methods (section 12) | secure only |
+| Algorithms | strong only; strong and acceptable; also weak; all, also insecure; or an own selection of SSH methods (section 12) | strong and acceptable |
 | Commands after login | none, or a list of lines. Lines from an import can be switched off (section 16) | none |
 | Label | none, or text and colour | none |
 | Terminal colours | name of a colour scheme | the scheme from the settings |
@@ -333,11 +333,15 @@ Test: several levels, override, "none" below a value, after a move, top-level it
 
 ### Algorithms
 - Key exchange, host key types, encryption and integrity checks. Ropewalk lists every method that its build of `russh` supports, except "none", and each can be allowed on its own.
-- Each is marked as secure, weak (outdated, such as SHA-1 and CBC mode) or insecure (`diffie-hellman-group1-sha1`), as text and not only by colour, with a short reason.
-- "Secure only" is the default and allows exactly those marked as secure, also ones that later versions add. An own selection is a fixed list and replaces an inherited one as a whole, like every setting. It needs at least one method of each kind.
+- Each has one of four levels, shown as text and not only by colour, with a short reason where needed:
+  - **strong**: state of the art
+  - **acceptable**: no practical attack is known, but it is older or has less margin: 2048-bit group 14 and group exchange with SHA-256, RSA host keys with SHA-2, HMAC-SHA2 without `etm`
+  - **weak**: outdated, such as SHA-1 and CBC mode
+  - **insecure**: within reach of a strong attacker: `diffie-hellman-group1-sha1`
+- There is a ready-made choice for each level, which allows that level and all better ones, also methods that later versions add. "Strong and acceptable" is the default. An own selection starts with the choice made before it. It is a fixed list and replaces an inherited one as a whole, like every setting. It needs at least one method of each kind.
 - Stronger methods are offered first, so a weak one is used only if the server supports nothing better.
 - `ssh-rsa` also decides whether an RSA key may sign a login with SHA-1.
-- Each jump host uses its own setting. Quick connect uses "secure only".
+- Each jump host uses its own setting. Quick connect uses "strong and acceptable".
 - If there is nothing in common, the message names what the server offers, how secure each is, and where to allow it. The names come from the server, so they are cleaned and limited.
 - The dialog warns when weak or insecure methods are selected, and the import names the entries that allow them.
 

@@ -32,10 +32,15 @@ impl Purpose {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// From the best to the worst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum Strength {
-    /// Allowed unless something else is set.
-    Secure,
+    /// State of the art.
+    Strong,
+    /// No practical attack is known, but it is older or has less margin. Up to
+    /// here, methods are allowed unless something else is set.
+    #[default]
+    Acceptable,
     /// Outdated, but no practical attack on a session is known.
     Weak,
     /// Within reach of a strong attacker.
@@ -43,9 +48,12 @@ pub enum Strength {
 }
 
 impl Strength {
+    pub const ALL: [Self; 4] = [Self::Strong, Self::Acceptable, Self::Weak, Self::Insecure];
+
     pub fn name(self) -> &'static str {
         match self {
-            Self::Secure => "secure",
+            Self::Strong => "strong",
+            Self::Acceptable => "acceptable",
             Self::Weak => "weak",
             Self::Insecure => "insecure",
         }
@@ -85,50 +93,50 @@ pub(crate) const GROUP_EXCHANGE_SHA1: &str = "diffie-hellman-group-exchange-sha1
 #[rustfmt::skip]
 pub static METHODS: &[Method] = {
     use Purpose::{Encryption, HostKey, Integrity, KeyExchange};
-    use Strength::{Insecure, Secure, Weak};
+    use Strength::{Acceptable, Insecure, Strong, Weak};
     &[
-        method(KeyExchange, "mlkem768x25519-sha256", Secure, "post-quantum"),
-        method(KeyExchange, "mlkem768nistp256-sha256", Secure, "post-quantum"),
-        method(KeyExchange, "mlkem1024nistp384-sha384", Secure, "post-quantum"),
-        method(KeyExchange, "curve25519-sha256", Secure, ""),
-        method(KeyExchange, "curve25519-sha256@libssh.org", Secure, ""),
-        method(KeyExchange, "ecdh-sha2-nistp256", Secure, ""),
-        method(KeyExchange, "ecdh-sha2-nistp384", Secure, ""),
-        method(KeyExchange, "ecdh-sha2-nistp521", Secure, ""),
-        method(KeyExchange, "diffie-hellman-group-exchange-sha256", Secure, ""),
-        method(KeyExchange, "diffie-hellman-group16-sha512", Secure, ""),
-        method(KeyExchange, "diffie-hellman-group18-sha512", Secure, "slow"),
-        method(KeyExchange, "diffie-hellman-group17-sha512", Secure, "slow"),
-        method(KeyExchange, "diffie-hellman-group15-sha512", Secure, ""),
-        method(KeyExchange, "diffie-hellman-group14-sha256", Secure, ""),
+        method(KeyExchange, "mlkem768x25519-sha256", Strong, "post-quantum"),
+        method(KeyExchange, "mlkem768nistp256-sha256", Strong, "post-quantum"),
+        method(KeyExchange, "mlkem1024nistp384-sha384", Strong, "post-quantum"),
+        method(KeyExchange, "curve25519-sha256", Strong, ""),
+        method(KeyExchange, "curve25519-sha256@libssh.org", Strong, ""),
+        method(KeyExchange, "ecdh-sha2-nistp256", Strong, ""),
+        method(KeyExchange, "ecdh-sha2-nistp384", Strong, ""),
+        method(KeyExchange, "ecdh-sha2-nistp521", Strong, ""),
+        method(KeyExchange, "diffie-hellman-group16-sha512", Strong, ""),
+        method(KeyExchange, "diffie-hellman-group18-sha512", Strong, "slow"),
+        method(KeyExchange, "diffie-hellman-group17-sha512", Strong, "slow"),
+        method(KeyExchange, "diffie-hellman-group15-sha512", Strong, ""),
+        method(KeyExchange, "diffie-hellman-group-exchange-sha256", Acceptable, "the server chooses the group"),
+        method(KeyExchange, "diffie-hellman-group14-sha256", Acceptable, "2048 bits only"),
         method(KeyExchange, GROUP_EXCHANGE_SHA1, Weak, "uses SHA-1"),
         method(KeyExchange, "diffie-hellman-group14-sha1", Weak, "uses SHA-1"),
         method(KeyExchange, "diffie-hellman-group1-sha1", Insecure, "1024 bits only, uses SHA-1"),
 
-        method(HostKey, "ssh-ed25519", Secure, ""),
-        method(HostKey, "ecdsa-sha2-nistp256", Secure, ""),
-        method(HostKey, "ecdsa-sha2-nistp384", Secure, ""),
-        method(HostKey, "ecdsa-sha2-nistp521", Secure, ""),
-        method(HostKey, "rsa-sha2-512", Secure, ""),
-        method(HostKey, "rsa-sha2-256", Secure, ""),
-        method(HostKey, "ssh-mldsa44-ed25519", Secure, "post-quantum"),
-        method(HostKey, "ssh-mldsa87-p384", Secure, "post-quantum"),
+        method(HostKey, "ssh-ed25519", Strong, ""),
+        method(HostKey, "ecdsa-sha2-nistp256", Strong, ""),
+        method(HostKey, "ecdsa-sha2-nistp384", Strong, ""),
+        method(HostKey, "ecdsa-sha2-nistp521", Strong, ""),
+        method(HostKey, "ssh-mldsa44-ed25519", Strong, "post-quantum"),
+        method(HostKey, "ssh-mldsa87-p384", Strong, "post-quantum"),
+        method(HostKey, "rsa-sha2-512", Acceptable, "as strong as the size of the key"),
+        method(HostKey, "rsa-sha2-256", Acceptable, "as strong as the size of the key"),
         method(HostKey, SSH_RSA, Weak, "uses SHA-1, also for login with an RSA key"),
 
-        method(Encryption, "chacha20-poly1305@openssh.com", Secure, ""),
-        method(Encryption, "aes256-gcm@openssh.com", Secure, ""),
-        method(Encryption, "aes128-gcm@openssh.com", Secure, ""),
-        method(Encryption, "aes256-ctr", Secure, ""),
-        method(Encryption, "aes192-ctr", Secure, ""),
-        method(Encryption, "aes128-ctr", Secure, ""),
+        method(Encryption, "chacha20-poly1305@openssh.com", Strong, ""),
+        method(Encryption, "aes256-gcm@openssh.com", Strong, ""),
+        method(Encryption, "aes128-gcm@openssh.com", Strong, ""),
+        method(Encryption, "aes256-ctr", Strong, ""),
+        method(Encryption, "aes192-ctr", Strong, ""),
+        method(Encryption, "aes128-ctr", Strong, ""),
         method(Encryption, "aes256-cbc", Weak, "outdated CBC mode"),
         method(Encryption, "aes192-cbc", Weak, "outdated CBC mode"),
         method(Encryption, "aes128-cbc", Weak, "outdated CBC mode"),
 
-        method(Integrity, "hmac-sha2-512-etm@openssh.com", Secure, ""),
-        method(Integrity, "hmac-sha2-256-etm@openssh.com", Secure, ""),
-        method(Integrity, "hmac-sha2-512", Secure, ""),
-        method(Integrity, "hmac-sha2-256", Secure, ""),
+        method(Integrity, "hmac-sha2-512-etm@openssh.com", Strong, ""),
+        method(Integrity, "hmac-sha2-256-etm@openssh.com", Strong, ""),
+        method(Integrity, "hmac-sha2-512", Acceptable, "older construction"),
+        method(Integrity, "hmac-sha2-256", Acceptable, "older construction"),
         method(Integrity, "hmac-sha1-etm@openssh.com", Weak, "uses SHA-1"),
         method(Integrity, "hmac-sha1", Weak, "uses SHA-1"),
     ]
@@ -153,8 +161,9 @@ impl Selection {
         self.0.contains(&method)
     }
 
-    pub fn secure() -> Self {
-        Self::new(|method| method.strength == Strength::Secure)
+    /// This strong or stronger.
+    pub fn from_strength(weakest: Strength) -> Self {
+        Self::new(|method| method.strength <= weakest)
     }
 
     /// The first purpose for which nothing is allowed. Then no session is
@@ -166,20 +175,25 @@ impl Selection {
 }
 
 /// Which methods sessions may use.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "Stored", into = "Stored")]
 pub enum Algorithms {
-    /// All that count as secure, also those that later versions add.
-    #[default]
-    Secure,
+    /// All that are this strong or stronger, also those that later versions add.
+    From(Strength),
     /// Exactly these.
     Own(Selection),
+}
+
+impl Default for Algorithms {
+    fn default() -> Self {
+        Self::From(Strength::default())
+    }
 }
 
 impl Algorithms {
     pub fn selection(&self) -> Selection {
         match self {
-            Self::Secure => Selection::secure(),
+            Self::From(weakest) => Selection::from_strength(*weakest),
             Self::Own(selection) => selection.clone(),
         }
     }
@@ -198,8 +212,10 @@ impl Algorithms {
         allowed.iter().filter(|m| m.strength == strength).count()
     }
 
+    /// Whether nothing weak or insecure is allowed.
     pub fn is_secure(&self) -> bool {
-        self.count(Strength::Secure) == self.allowed().len()
+        let allowed = self.allowed();
+        allowed.iter().all(|m| m.strength <= Strength::Acceptable)
     }
 }
 
@@ -207,7 +223,12 @@ impl Algorithms {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum Stored {
-    Secure,
+    Strong,
+    /// The other name was only used before the first release with this setting.
+    #[serde(alias = "secure")]
+    Acceptable,
+    Weak,
+    Insecure,
     Own(Vec<String>),
 }
 
@@ -220,7 +241,10 @@ impl TryFrom<Stored> for Algorithms {
 
     fn try_from(stored: Stored) -> Result<Self, UnknownMethod> {
         let names = match stored {
-            Stored::Secure => return Ok(Self::Secure),
+            Stored::Strong => return Ok(Self::From(Strength::Strong)),
+            Stored::Acceptable => return Ok(Self::From(Strength::Acceptable)),
+            Stored::Weak => return Ok(Self::From(Strength::Weak)),
+            Stored::Insecure => return Ok(Self::From(Strength::Insecure)),
             Stored::Own(names) => names,
         };
         let is_known = |name: &String| METHODS.iter().any(|method| method.name == name);
@@ -236,7 +260,10 @@ impl TryFrom<Stored> for Algorithms {
 impl From<Algorithms> for Stored {
     fn from(algorithms: Algorithms) -> Self {
         match algorithms {
-            Algorithms::Secure => Self::Secure,
+            Algorithms::From(Strength::Strong) => Self::Strong,
+            Algorithms::From(Strength::Acceptable) => Self::Acceptable,
+            Algorithms::From(Strength::Weak) => Self::Weak,
+            Algorithms::From(Strength::Insecure) => Self::Insecure,
             Algorithms::Own(Selection(methods)) => {
                 Self::Own(methods.iter().map(|m| m.name.to_owned()).collect())
             }
@@ -261,7 +288,7 @@ mod tests {
         assert_eq!(names.len(), METHODS.len());
         for purpose in Purpose::ALL {
             let of = METHODS.iter().filter(|m| m.purpose == purpose);
-            let strengths: Vec<_> = of.map(|m| m.strength as u8).collect();
+            let strengths: Vec<_> = of.map(|m| m.strength).collect();
             assert!(strengths.is_sorted(), "{purpose:?}");
         }
     }
@@ -281,7 +308,8 @@ mod tests {
     #[test]
     fn survives_a_file_in_any_order() {
         let own = Algorithms::Own(Selection::new(|m| m.strength != Strength::Insecure));
-        for algorithms in [Algorithms::Secure, own] {
+        let levels = Strength::ALL.map(Algorithms::From);
+        for algorithms in levels.into_iter().chain([own]) {
             let file = File { algorithms };
             let text = toml::to_string(&file).unwrap();
             assert_eq!(toml::from_str::<File>(&text).unwrap(), file, "{text}");
@@ -294,6 +322,20 @@ mod tests {
             let text = format!("algorithms = {wrong}");
             assert!(toml::from_str::<File>(&text).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn each_level_works_and_adds_to_the_one_before() {
+        let levels = Strength::ALL.map(Selection::from_strength);
+        for (level, strength) in levels.iter().zip(Strength::ALL) {
+            assert_eq!(level.gap(), None, "{strength:?}");
+            let weakest = level.0.iter().map(|m| m.strength).max();
+            assert_eq!(weakest, Some(strength));
+        }
+        assert!(levels.is_sorted_by_key(|level| level.0.len()));
+        assert_eq!(levels[3].0.len(), METHODS.len());
+        let is_secure = Strength::ALL.map(|strength| Algorithms::From(strength).is_secure());
+        assert_eq!(is_secure, [true, true, false, false]);
     }
 
     #[test]

@@ -63,11 +63,21 @@ pub fn outdated(weak: usize, insecure: usize) -> String {
         .collect()
 }
 
+/// All methods down to this strength, as a choice.
+pub fn weakest_allowed(strength: Strength) -> &'static str {
+    match strength {
+        Strength::Strong => "Strong only",
+        Strength::Acceptable => "Strong and acceptable",
+        Strength::Weak => "Also weak",
+        Strength::Insecure => "All, also insecure",
+    }
+}
+
 pub fn algorithms(algorithms: &Algorithms) -> String {
     let count = |strength| algorithms.count(strength);
     match algorithms {
-        Algorithms::Secure => "secure only".into(),
-        Algorithms::Own(_) if algorithms.is_secure() => "own selection, all secure".into(),
+        Algorithms::From(weakest) => weakest_allowed(*weakest).to_lowercase(),
+        Algorithms::Own(_) if algorithms.is_secure() => "own selection, nothing weak".into(),
         Algorithms::Own(_) => {
             let outdated = outdated(count(Strength::Weak), count(Strength::Insecure));
             format!("own selection{outdated}")
@@ -331,8 +341,13 @@ mod tests {
         let own = |is_allowed: fn(Strength) -> bool| {
             algorithms(&Algorithms::Own(Selection::new(|m| is_allowed(m.strength))))
         };
-        assert_eq!(algorithms(&Algorithms::Secure), "secure only");
-        assert_eq!(own(|s| s == Strength::Secure), "own selection, all secure");
+        let from = |strength| algorithms(&Algorithms::From(strength));
+        assert_eq!(from(Strength::Acceptable), "strong and acceptable");
+        assert_eq!(from(Strength::Insecure), "all, also insecure");
+        assert_eq!(
+            own(|s| s == Strength::Strong),
+            "own selection, nothing weak"
+        );
         assert!(own(|_| true).ends_with(" weak, 1 insecure"));
     }
 

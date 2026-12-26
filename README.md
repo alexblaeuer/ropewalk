@@ -79,7 +79,7 @@ For a backup, copy the first two, or use **File > Export**.
 
 - The vault uses Argon2id and XChaCha20-Poly1305. It locks after 15 minutes without activity, unless you choose another time.
 - Every host key is checked before any login data is sent, also on jump hosts. A changed key stops the connection until you decide.
-- Only SSH methods that count as secure are used. For old devices, you can allow others one by one under **Algorithms** in the settings of a connection, folder or NetBox group. Each is marked as secure, weak or insecure.
+- SSH methods are rated as strong, acceptable, weak or insecure, and only strong and acceptable ones are used. Under **Algorithms** in the settings of a connection, folder or NetBox group, you can choose another level, for example for old devices, or allow methods one by one.
 - Files with a password, passphrase or token are always encrypted.
 - Logs contain what servers send. That can be sensitive.
 - Commands after login are stored unencrypted. Do not put passwords there.

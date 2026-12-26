@@ -99,7 +99,7 @@ async fn check_all(purpose: Purpose) {
                 offered: vec![name.to_owned()],
             };
             assert_eq!(connect(&server, others).await, Err(refused.clone()));
-            if method.strength != Strength::Secure {
+            if method.strength > Strength::Acceptable {
                 let default = connect(&server, Algorithms::default()).await;
                 assert_eq!(default, Err(refused), "{name}");
             }
