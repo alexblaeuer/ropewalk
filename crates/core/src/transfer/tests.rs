@@ -120,7 +120,7 @@ fn full() -> (Contents, BTreeMap<&'static str, Id>) {
     tree.edit(ids["x-a"], x).unwrap();
     let mut inventory = Server {
         id: server,
-        name: "HQ".into(),
+        name: "Headquarters".into(),
         address: "https://n.example".into(),
         ..Server::empty("netbox")
     };
@@ -242,7 +242,15 @@ async fn an_encrypted_export_works_on_another_computer() {
     let mode = fs::metadata(&path).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
     let bytes = fs::read(&path).unwrap();
-    for text in ["MARKER", "deploy", "Shared", "example", "cd /srv", "HQ"] {
+    // Long enough not to appear in random bytes by chance.
+    for text in [
+        "MARKER",
+        "deploy",
+        "Shared",
+        "example",
+        "cd /srv",
+        "Headquarters",
+    ] {
         assert!(!contains(&bytes, text), "{text}");
     }
 
@@ -478,7 +486,7 @@ fn each_choice_for_conflicts() {
     assert_eq!(names(&merged.package.templates), expected);
     assert_eq!(merged.package.sets.unwrap().len(), 2);
     let servers = merged.package.servers.unwrap();
-    assert_eq!(servers[1].name, "HQ (imported)");
+    assert_eq!(servers[1].name, "Headquarters (imported)");
     let secrets = merged.secrets.unwrap();
     assert_eq!(secrets.credentials(), 3);
     assert_eq!(password_of(&secrets, ids["login"]), "mine");
