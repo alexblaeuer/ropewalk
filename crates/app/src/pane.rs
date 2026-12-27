@@ -69,6 +69,8 @@ impl State {
 /// What a pane wants from the window around it.
 pub enum Request {
     StateChanged,
+    /// There is output that was not marked as unseen yet.
+    Output,
     /// Something to show in the status bar.
     Message(String),
     /// The pane was clicked or got the keyboard in another way.
@@ -163,6 +165,10 @@ pub struct Pane {
     size: Cell<Option<TerminalSize>>,
     /// When something was last typed in this session or sent to it.
     last_input: Cell<Option<Instant>>,
+    /// The output that comes with every login is over.
+    started: Cell<bool>,
+    /// Output arrived while the tab was in the background.
+    unseen: Cell<bool>,
     dialogs: Rc<dialogs::Queue>,
     dialog: RefCell<Option<adw::AlertDialog>>,
     callback: Callback,
@@ -295,6 +301,8 @@ impl Pane {
             dragged: Cell::default(),
             size: Cell::default(),
             last_input: Cell::default(),
+            started: Cell::default(),
+            unseen: Cell::default(),
             dialogs: dialogs.clone(),
             dialog: RefCell::default(),
             callback: Box::new(callback),
@@ -424,6 +432,14 @@ impl Pane {
 
     pub fn is_logging(&self) -> bool {
         self.logging.get()
+    }
+
+    pub fn has_unseen_output(&self) -> bool {
+        self.unseen.get()
+    }
+
+    pub fn set_unseen_output(&self, unseen: bool) {
+        self.unseen.set(unseen);
     }
 
     /// Marks the pane that shortcuts and menus act on.
@@ -776,6 +792,7 @@ impl Pane {
         options.highlighter = self.look.borrow().highlighter.clone();
         self.log_problem.take();
         self.last_input.take();
+        self.started.set(false);
         let (session, events) = Session::start(&self.sessions, options);
         self.session.replace(Some(session));
         glib::spawn_future_local(follow(Rc::downgrade(self), events));
@@ -792,7 +809,16 @@ impl Pane {
                 self.set_state(State::Connected);
                 self.request(Request::Message(format!("{}: connected.", self.name())));
             }
-            Event::Output(bytes) => self.view.vte().feed(&bytes),
+            Event::Started => self.started.set(true),
+            Event::Output(bytes) => {
+                self.view.vte().feed(&bytes);
+                // An answer to some input is news, however early it comes.
+                let is_news = self.started.get() || self.last_input.get().is_some();
+                // Only once, because output can arrive very often.
+                if is_news && self.is_connected() && !self.unseen.get() {
+                    self.request(Request::Output);
+                }
+            }
             Event::Prompt(Prompt::Credential { id, reply }) => {
                 let safe = self.safe.clone();
                 glib::spawn_future_local(async move {

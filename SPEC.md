@@ -228,6 +228,7 @@ SSH output goes in through `feed()`. Input comes out through `connect_commit`, w
 - Host key check and vault unlock apply to dropped connections in the same way.
 - Each pane is its own SSH connection. Splitting opens the same connection again.
 - The active pane is clearly marked.
+- A tab in the background is marked when one of its panes has new output, until the tab is selected. The selected tab is never marked. What comes with every login does not count: everything until the shell has been silent for 500 ms, at the latest after 5 seconds, and the same again after the commands after login. The answer to something typed or sent from the command bar always counts. There is no setting for this.
 - Closing a tab or the window with live sessions asks first.
 - Pasting text with a line break asks first and shows the text. The dialog can be switched off in the settings.
 
@@ -323,6 +324,7 @@ Status bar at the bottom, one line of small text: last message on the left; on t
 - The terminal is dark in both themes: background #0E1B1E, text #D7E2E1.
 - Pane headers are light: 28 px high, same background as the terminal, small text, muted icons. The active pane has a brighter name.
 - A pane that receives commands has a 2 px yellow line on top and a yellow dot before its name (tooltip "Receives commands"). Never fill the header with yellow.
+- A tab with new output that was not seen yet has a small round dot (#2A8A85 in both themes) before its name, and its tooltip says "new output" after the name of the pane. A tab that waits for an answer looks different: a line at its lower edge and "waiting for you" in its title.
 - The command bar uses the window background with a thin top line, one slim row of controls and the text box. The same yellow dot stands before "Send to".
 - Yellow has one meaning: this pane receives what the command bar sends. Do not use it for anything else except the logo and focus outline, and do not offer it as a label colour.
 - Fonts: the system interface font, and the system monospace font unless the user sets another.

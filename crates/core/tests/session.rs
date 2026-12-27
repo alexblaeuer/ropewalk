@@ -154,7 +154,7 @@ impl User {
                     .collect();
                 reply.send(answers);
             }
-            Event::Connecting | Event::WaitingForUser => {}
+            Event::Connecting | Event::WaitingForUser | Event::Started => {}
         }
         None
     }
