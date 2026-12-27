@@ -4,8 +4,6 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 use ropewalk_core::layout::Axis;
 
-use crate::style;
-
 /// Size and place shared by all icons drawn here.
 pub fn prepare(area: &gtk::DrawingArea) {
     area.set_content_width(16);
@@ -119,35 +117,30 @@ pub fn bars(colors: &[gdk::RGBA]) -> gdk::MemoryTexture {
     )
 }
 
-/// Small filled circles with a dark edge side by side, at most two. For places
-/// that take only an icon and no widget.
+/// Small filled circles side by side, at most two. For places that take only an
+/// icon and no widget.
 pub fn dots(colors: &[gdk::RGBA]) -> gdk::MemoryTexture {
     // Twice the size it is shown in, for sharp screens.
     const SIZE: usize = 32;
-    const RADIUS: f32 = 7.5;
-    /// Of the edge, which is part of the radius.
-    const EDGE: f32 = 2.0;
+    const RADIUS: f32 = 6.0;
     /// Between the middles of two dots.
-    const STEP: f32 = 17.0;
-    let edge = style::color(style::DOT_EDGE);
+    const STEP: f32 = 18.0;
     let shown = &colors[..colors.len().min(2)];
     let first = (SIZE as f32 - STEP * shown.len().saturating_sub(1) as f32) / 2.0;
     let byte = |part: f32| (part * 255.0).round() as u8;
-    let mix = |from: f32, to: f32, share: f32| byte(from + (to - from) * share);
     let mut pixels = vec![0; SIZE * SIZE * 4];
     for (at, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = ((at % SIZE) as f32 + 0.5, (at / SIZE) as f32 + 0.5);
         for (number, color) in shown.iter().enumerate() {
             let middle = first + number as f32 * STEP;
             let distance = (x - middle).hypot(y - SIZE as f32 / 2.0);
-            // Both circles fade out over one pixel, to look smooth.
+            // Fades out over one pixel, for a smooth edge.
             let alpha = (RADIUS + 0.5 - distance).clamp(0.0, 1.0);
-            let inside = (RADIUS - EDGE + 0.5 - distance).clamp(0.0, 1.0);
             if alpha > 0.0 {
                 pixel.copy_from_slice(&[
-                    mix(edge.red(), color.red(), inside),
-                    mix(edge.green(), color.green(), inside),
-                    mix(edge.blue(), color.blue(), inside),
+                    byte(color.red()),
+                    byte(color.green()),
+                    byte(color.blue()),
                     byte(alpha),
                 ]);
             }
