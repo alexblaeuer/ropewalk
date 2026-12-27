@@ -241,6 +241,7 @@ impl Workspace {
         let menu = gio::Menu::new();
         menu.append(Some("Rename…"), Some("win.rename-tab"));
         menu.append(Some("Open again in new tab"), Some("win.repeat-tab"));
+        menu.append(Some("Save as connection…"), Some("win.save-tab"));
         menu.append(Some("Close tab"), Some("win.close-tab"));
         view.set_menu_model(Some(&menu));
 
@@ -367,6 +368,7 @@ impl Workspace {
             // Not cleared when the menu closes, as its action runs after that.
             if let (Some(workspace), Some(page)) = (weak.upgrade(), page) {
                 workspace.menu_page.replace(Some(page.clone()));
+                (workspace.changed)(&workspace);
             }
         });
     }
@@ -1049,13 +1051,7 @@ impl Workspace {
             }
             Request::Split(side) => self.split(pane, side),
             Request::Close => self.close_pane(pane),
-            Request::Save => {
-                if let Some(save) = &*self.save_pane.borrow()
-                    && !self.dialogs.is_busy()
-                {
-                    save(pane);
-                }
-            }
+            Request::Save => self.save_pane(pane),
             Request::GoTo(side) => {
                 let next = self
                     .tab_with(pane.id)
@@ -1066,6 +1062,42 @@ impl Workspace {
             }
             Request::Open(ids, side) => self.open_later(ids, Some((pane.id, side))),
             Request::Drop(id, side) => self.move_later(id, Some((pane.id, side))),
+        }
+    }
+
+    // Saving a session as a connection
+
+    fn save_pane(&self, pane: &Rc<Pane>) {
+        if let Some(save) = &*self.save_pane.borrow()
+            && !self.dialogs.is_busy()
+        {
+            save(pane);
+        }
+    }
+
+    /// Whether the active session belongs to no connection yet.
+    pub fn can_save(&self) -> bool {
+        self.active_pane()
+            .is_some_and(|pane| pane.saved().is_none())
+    }
+
+    pub fn save(self: &Rc<Self>) {
+        if let Some(pane) = self.active_pane() {
+            self.save_pane(&pane);
+        }
+    }
+
+    /// The same for the tab whose menu was opened last.
+    pub fn can_save_tab(&self) -> bool {
+        let pane = self.menu_tab().and_then(|tab| tab.active_pane());
+        pane.is_some_and(|pane| pane.saved().is_none())
+    }
+
+    pub fn save_tab(self: &Rc<Self>) {
+        if let Some(pane) = self.menu_tab().and_then(|tab| tab.active_pane()) {
+            // So that the session can be seen behind the dialog.
+            self.select(pane.id);
+            self.save_pane(&pane);
         }
     }
 

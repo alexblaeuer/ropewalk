@@ -66,6 +66,16 @@ impl Login {
         }
     }
 
+    /// Adds the name that was typed when logging in, if it asks for one.
+    pub fn with_user(self, typed: Option<String>) -> Self {
+        match self {
+            Self::Ask { user } => Self::Ask {
+                user: user.or(typed),
+            },
+            other => other,
+        }
+    }
+
     /// What it needs from the vault.
     pub fn credential(&self) -> Option<Id> {
         match self {
@@ -410,4 +420,22 @@ pub fn nearest<T: Clone + Default>(
             value: T::default(),
             origin: Origin::Default,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_name_is_added_only_where_one_is_missing() {
+        let ask = |user: Option<&str>| Login::Ask {
+            user: user.map(Into::into),
+        };
+        let typed = || Some("typed".to_owned());
+        assert_eq!(ask(None).with_user(typed()), ask(Some("typed")));
+        assert_eq!(ask(None).with_user(None), ask(None));
+        assert_eq!(ask(Some("known")).with_user(typed()), ask(Some("known")));
+        let saved = Login::Credential { id: Id::new_v4() };
+        assert_eq!(saved.clone().with_user(typed()), saved);
+    }
 }

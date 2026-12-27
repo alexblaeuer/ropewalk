@@ -277,6 +277,7 @@ headerbar {{ border-bottom: 1px solid {line}; }}
     min-height: 22px;
     padding: 0;
 }}
+.pane-header button.save {{ padding: 0 5px; }}
 .pane-label {{
     padding: 0 5px;
     border: 1px solid;

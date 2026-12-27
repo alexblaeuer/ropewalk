@@ -42,6 +42,10 @@ const PANE_ACTIONS: [(&str, Run<Workspace>); 6] = [
     ("previous-tab", |workspace| workspace.previous_tab()),
 ];
 
+/// Actions that need a session which belongs to no connection yet.
+const SAVE_ACTION: &str = "save-session";
+const SAVE_TAB_ACTION: &str = "save-tab";
+
 const TAB_ACTIONS: [(&str, Run<Workspace>); 3] = [
     ("rename-tab", Workspace::rename_tab),
     ("repeat-tab", Workspace::repeat_tab),
@@ -134,6 +138,8 @@ pub fn open(
     let workspace = Workspace::new(&window, sessions, library, vault, move |workspace| {
         if let Some(window) = actions.upgrade() {
             enable(&window, &PANE_ACTIONS.map(|a| a.0), workspace.has_pane());
+            enable(&window, &[SAVE_ACTION], workspace.can_save());
+            enable(&window, &[SAVE_TAB_ACTION], workspace.can_save_tab());
         }
         let panel = shown.borrow().upgrade();
         if let Some(panel) = panel {
@@ -232,6 +238,7 @@ fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
                 ("Split right", "win.split-right"),
                 ("Split down", "win.split-down"),
                 ("Find in scrollback", "win.find"),
+                ("Save as connection…", "win.save-session"),
             ],
         ),
     ] {
@@ -313,6 +320,15 @@ fn add_actions(
     for (name, run) in PANE_ACTIONS {
         add_action(window, dialogs, workspace, name, run);
     }
+    add_action(window, dialogs, workspace, SAVE_ACTION, Workspace::save);
+    add_action(
+        window,
+        dialogs,
+        workspace,
+        SAVE_TAB_ACTION,
+        Workspace::save_tab,
+    );
+    enable(window, &[SAVE_ACTION, SAVE_TAB_ACTION], false);
     for (name, run) in TAB_ACTIONS {
         add_action(window, dialogs, workspace, name, run);
     }

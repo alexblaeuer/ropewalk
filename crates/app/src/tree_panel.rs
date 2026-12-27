@@ -1107,7 +1107,8 @@ impl TreePanel {
             parent: self.selected_folder(),
             settings: Settings {
                 // "Ask" without a user name is what applies anyway.
-                login: Some(login).filter(|login| *login != Login::default()),
+                login: Some(login.with_user(pane.user()))
+                    .filter(|login| *login != Login::default()),
                 ..Settings::default()
             },
             kind: Kind::Connection {

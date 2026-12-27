@@ -200,6 +200,7 @@ struct Login<'a> {
     context: &'a Context,
 }
 
+/// Returns the name of the user, who is asked for it if it is not known.
 pub(super) async fn login(
     handle: &mut Handle<Client>,
     target: Target,
@@ -207,7 +208,7 @@ pub(super) async fn login(
     algorithms: &Algorithms,
     ended: &EndReason,
     context: &Context,
-) -> Result<(), SessionError> {
+) -> Result<String, SessionError> {
     match log_in(handle, target, auth, algorithms, context).await {
         // The reason sent by the server says more than "connection closed".
         Err(SessionError::ConnectionLost) => Err(ended
@@ -224,7 +225,7 @@ async fn log_in(
     auth: Auth,
     algorithms: &Algorithms,
     context: &Context,
-) -> Result<(), SessionError> {
+) -> Result<String, SessionError> {
     let Auth { key, saved, agent } = auth;
     let (mut given, passphrase) = match saved {
         Some(Saved::Password(password)) => (Some(password), None),
@@ -248,7 +249,8 @@ async fn log_in(
         allows_sha1: algorithms.allows(SSH_RSA),
         context,
     };
-    login.run(key, passphrase, agent).await
+    login.run(key, passphrase, agent).await?;
+    Ok(user)
 }
 
 /// The password is asked for at once as well, to save a second dialog.
