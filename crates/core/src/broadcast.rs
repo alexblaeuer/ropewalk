@@ -154,6 +154,10 @@ impl Message {
 
 /// What the Send button will do.
 pub fn button_text(lines: &Lines, sessions: usize) -> String {
+    let sessions = match sessions {
+        1 => "1 session".to_owned(),
+        count => format!("{count} sessions"),
+    };
     match lines.count() {
         1 if lines.only_enter() => format!("Send Enter to {sessions}"),
         1 => format!("Send 1 line to {sessions}"),
@@ -350,11 +354,12 @@ mod tests {
     #[test]
     fn says_what_happens() {
         let button = |text, sessions| button_text(&Lines::new(text), sessions);
-        assert_eq!(button("a\nb\nc", 4), "Send 3 lines to 4");
-        assert_eq!(button("a\n", 4), "Send 2 lines to 4");
-        assert_eq!(button("a", 1), "Send 1 line to 1");
-        assert_eq!(button("", 2), "Send Enter to 2");
-        assert_eq!(button("\n", 2), "Send 2 lines to 2");
+        assert_eq!(button("a\nb\nc", 4), "Send 3 lines to 4 sessions");
+        assert_eq!(button("a\n", 4), "Send 2 lines to 4 sessions");
+        assert_eq!(button("a", 1), "Send 1 line to 1 session");
+        assert_eq!(button("a", 0), "Send 1 line to 0 sessions");
+        assert_eq!(button("", 2), "Send Enter to 2 sessions");
+        assert_eq!(button("\n", 2), "Send 2 lines to 2 sessions");
         assert_eq!(report(3, &[]), "Sent to 3 of 3.");
         assert_eq!(
             report(7, &["db-02".into()]),

@@ -223,6 +223,7 @@ SSH output goes in through `feed()`. Input comes out through `connect_commit`, w
 
 ### Tabs and panes
 - `adw::TabView` for tabs: reorder, close, rename. Nested `gtk::Paned` for splits: right or down, any depth.
+- The title of a tab is the name of its active session. With several panes, the number of the others stands at the right side of the tab, before the close button, like "+2" for "web-01". A tab renamed by the user shows that name and the number of all its panes, like "(3)" for "Web servers". Disconnected panes count too. With one pane there is no number, and the number is never part of the name when renaming. The state, if there is one to show, comes before the title. If the space is too small, the text is cut off, but never the number.
 - Every split is resizable by dragging the divider. A pane cannot be made smaller than 170 x 85 px; in a window too small for that, the panes share the space. Double-click on a divider makes both halves equal. With the divider focused, the arrow keys move it.
 - When the window changes size, panes keep their share of the space.
 - While dragging a divider, limit size messages to the server to about 10 per second and always send the final size.
@@ -278,7 +279,7 @@ Settings: font, light/dark/system colours, scrollback lines (default 10,000), au
 - Lines are sent in order, each followed by Enter, without waiting for the previous command to finish. The text is sent exactly as it is in the box, with blank lines at the start, in the middle and at the end: "show clock" and one line break send the command and one more Enter.
 - An empty box is one blank line and sends one Enter, one line break sends two, and so on. Blank lines alone are not kept in the history.
 - While the bar is open, Ctrl+Space sends a single space without Enter, wherever the keyboard is, for example for the next page at `--More--`. With the bar hidden, or a dialog open, the key works as usual. It goes to the same targets with the same confirmation, and the text in the box stays.
-- The Send button states what will happen, for example "Send 3 lines to 4", or "Send Enter to 4" with an empty box.
+- The Send button states what will happen, for example "Send 3 lines to 4 sessions", or "Send Enter to 4 sessions" with an empty box.
 - Targets, in the "Send to" menu: "Active session", "Sessions in active tab" and "All sessions". The active session is the active pane of the selected tab. It changes at once with the pane or the tab, and stays the same while the keyboard is in the command bar.
 - The bar always shows the exact count. Target panes are marked, and so are the tabs that contain one, including the selected tab.
 - Default is "Active session". The choice resets when the app restarts.

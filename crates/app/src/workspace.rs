@@ -22,6 +22,7 @@ use crate::pane::{DraggedPane, Pane, Request, Source, State};
 use crate::safe::Safe;
 use crate::split::{Change, DIVIDER, SplitView};
 use crate::status_bar::StatusBar;
+use crate::tab_numbers::{self, TabNumbers};
 use crate::tree_view::DraggedItems;
 use crate::{dialogs, icons, quick_connect, shortcuts, style};
 
@@ -49,6 +50,8 @@ pub struct Workspace {
     pub dialogs: Rc<dialogs::Queue>,
     pub safe: Rc<Safe>,
     view: adw::TabView,
+    /// How many panes the tabs have, above the tab bar.
+    numbers: TabNumbers,
     sessions: Sessions,
     library: Rc<Library>,
     /// Gives the keyboard back to the tree.
@@ -78,6 +81,9 @@ struct Tab {
     marks: RefCell<Vec<LabelColor>>,
     /// Which dots the tab shows: receives commands, new output.
     dots: Cell<(bool, bool)>,
+    /// The number of panes, if there are several.
+    number: RefCell<String>,
+    parts: tab_numbers::Parts,
 }
 
 impl Tab {
@@ -89,10 +95,14 @@ impl Tab {
         self.pane(self.active.get())
     }
 
-    /// The name given by the user, or that of the active pane.
-    fn title(&self) -> Option<String> {
-        let given = self.name.borrow().clone();
-        given.or_else(|| Some(self.active_pane()?.name()))
+    /// The name given by the user, or that of the active pane, and the number
+    /// of panes.
+    fn title(&self) -> Option<(String, String)> {
+        let count = self.panes.borrow().len();
+        if let Some(given) = &*self.name.borrow() {
+            return Some((given.clone(), count_of_all(count)));
+        }
+        Some((self.active_pane()?.name(), count_of_others(count)))
     }
 
     fn connected(&self) -> Vec<String> {
@@ -167,12 +177,24 @@ impl Tab {
             }
         }
         let states: Vec<_> = panes.iter().map(|pane| pane.state()).collect();
-        let Some(name) = self.title() else { return };
+        let Some((name, number)) = self.title() else {
+            return;
+        };
         // The state comes first, because long titles are cut off at the end.
-        self.page.set_title(&match summary(&states) {
+        let text = match summary(&states) {
             Some(state) => format!("{state}: {name}"),
             None => name,
-        });
+        };
+        // Should the number have no place of its own, it follows the title.
+        let title = if self.parts.are_known() || number.is_empty() {
+            text
+        } else {
+            format!("{text} {number}")
+        };
+        if self.page.title() != title {
+            self.page.set_title(&title);
+        }
+        self.number.replace(number);
         self.page.set_loading(states.contains(&State::Connecting));
         self.page
             .set_needs_attention(!selected && states.contains(&State::Waiting));
@@ -239,6 +261,22 @@ impl Tab {
     }
 }
 
+/// Beside a name given by the user, which stands for all panes.
+fn count_of_all(panes: usize) -> String {
+    match panes {
+        0 | 1 => String::new(),
+        _ => format!("({panes})"),
+    }
+}
+
+/// Beside the name of the active pane.
+fn count_of_others(panes: usize) -> String {
+    match panes {
+        0 | 1 => String::new(),
+        _ => format!("+{}", panes - 1),
+    }
+}
+
 /// The state of a tab in words, if there is anything to say.
 fn summary(states: &[State]) -> Option<String> {
     for state in [State::Waiting, State::Connecting, State::Disconnected] {
@@ -298,7 +336,10 @@ impl Workspace {
             .expand_tabs(false)
             .build();
         let tabs = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        tabs.append(&bar);
+        let numbers = TabNumbers::new();
+        let above = gtk::Overlay::builder().child(&bar).build();
+        above.add_overlay(&numbers);
+        tabs.append(&above);
         tabs.append(&view);
         let hint = adw::StatusPage::builder()
             .title("No session")
@@ -343,6 +384,7 @@ impl Workspace {
                 dialogs,
                 safe,
                 view,
+                numbers,
                 sessions: sessions.clone(),
                 library: library.clone(),
                 focus_tree: RefCell::default(),
@@ -357,6 +399,7 @@ impl Workspace {
         });
         workspace.connect_view();
         workspace.connect_bar(&bar);
+        workspace.connect_numbers(&bar);
         workspace.connect_hint(&hint);
         workspace
     }
@@ -488,6 +531,39 @@ impl Workspace {
         bar.add_controller(free);
     }
 
+    /// Tabs move and change their size only with a new frame, and this does not
+    /// ask for any.
+    fn connect_numbers(self: &Rc<Self>, bar: &adw::TabBar) {
+        let weak = Rc::downgrade(self);
+        bar.connect_realize(move |bar| {
+            let Some(clock) = bar.frame_clock() else {
+                return;
+            };
+            let (weak, bar) = (weak.clone(), bar.downgrade());
+            clock.connect_after_paint(move |_| {
+                if let (Some(workspace), Some(bar)) = (weak.upgrade(), bar.upgrade()) {
+                    workspace.show_numbers(&bar);
+                }
+            });
+        });
+    }
+
+    fn show_numbers(&self, bar: &adw::TabBar) {
+        let tabs = self.tabs.borrow().clone();
+        if tabs.iter().any(|tab| !tab.parts.are_known()) {
+            tab_numbers::find(bar, |page| {
+                let tab = tabs.iter().find(|tab| tab.page == *page)?;
+                Some(&tab.parts)
+            });
+            // Titles may still contain the number.
+            if tabs.iter().all(|tab| tab.parts.are_known()) {
+                self.refresh();
+            }
+        }
+        let place = |tab: &Rc<Tab>| self.numbers.fit(&tab.parts, &tab.number.borrow());
+        self.numbers.show(tabs.iter().filter_map(place).collect());
+    }
+
     fn tab_of(&self, page: &adw::TabPage) -> Option<Rc<Tab>> {
         self.tabs.borrow().iter().find(|t| t.page == *page).cloned()
     }
@@ -577,6 +653,8 @@ impl Workspace {
     }
 
     fn refresh(&self) {
+        // The numbers follow with the next frame.
+        self.numbers.queue_draw();
         let selected = self.view.selected_page();
         let (mut connected, mut all, mut logging) = (0, 0, 0);
         for tab in &*self.tabs.borrow() {
@@ -830,6 +908,8 @@ impl Workspace {
             name: RefCell::default(),
             marks: RefCell::default(),
             dots: Cell::default(),
+            number: RefCell::default(),
+            parts: tab_numbers::Parts::default(),
         });
         tab.rebuild();
         self.tabs.borrow_mut().push(tab);
@@ -1344,6 +1424,15 @@ async fn start_in_background(workspace: Weak<Workspace>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_title_counts_panes() {
+        assert_eq!(count_of_others(1), "");
+        assert_eq!(count_of_others(2), "+1");
+        assert_eq!(count_of_others(3), "+2");
+        assert_eq!(count_of_all(1), "");
+        assert_eq!(count_of_all(3), "(3)");
+    }
 
     #[test]
     fn tab_state_in_words() {
