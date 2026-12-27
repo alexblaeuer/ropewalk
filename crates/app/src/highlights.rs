@@ -15,10 +15,10 @@ use crate::style::{self, Terminal};
 use crate::words;
 
 const SAMPLE: &str = "\
-Dec 26 10:15:02 core-01: interface 0/1 is down, 3 errors
-Dec 26 10:15:09 core-01: interface 0/1 is up
-warning: disk usage at 91 %, backup failed
-CRITICAL: login refused for user admin";
+GigabitEthernet1/0/1 is up, line protocol is up (connected)
+GigabitEthernet1/0/2 is down, line protocol is down (err-disabled)
+     12 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored
+%LINK-3-UPDOWN: Interface GigabitEthernet1/0/2, changed state to down";
 
 // List
 

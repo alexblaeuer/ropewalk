@@ -179,41 +179,114 @@ pub enum SetError {
 }
 
 impl HighlightSet {
-    /// The set that is there from the start.
-    pub fn common() -> Self {
+    /// The set that is there from the start: for the output of Cisco IOS XE.
+    ///
+    /// Many words mean a problem in one place and nothing in another, for
+    /// example "0 input errors" or "directly connected". So the rules look at
+    /// what is around a word, and the first one keeps others from matching.
+    pub fn cisco_ios_xe() -> Self {
         let rule = |pattern: &str, text, bold| Rule {
             pattern: pattern.into(),
             regex: true,
             whole_word: true,
-            text: Some(text),
+            text,
             bold,
             ..Rule::default()
         };
+        let plain = |parts: &[&str]| rule(&parts.join("|"), None, false);
+        let severe = |parts: &[&str]| rule(&parts.join("|"), Some(Ink::BrightRed), true);
+        let bad = |parts: &[&str]| rule(&parts.join("|"), Some(Ink::Red), false);
+        let notice = |parts: &[&str]| rule(&parts.join("|"), Some(Ink::Yellow), false);
+        let good = |parts: &[&str]| rule(&parts.join("|"), Some(Ink::Green), false);
         Self {
             // Always the same, so that it is recognised on another computer.
-            id: Id::from_u128(0x8f0c_52d1_6b1e_4c37_9a44_1d5e_70c3_b2a6),
-            name: "Common".into(),
+            id: Id::from_u128(0x3b7e_94c6_0d25_4f18_a6c1_72e9_5f0b_d843),
+            name: "Cisco IOS XE".into(),
             rules: vec![
-                rule(
-                    "critical|crit|fatal|panic|emergency|emerg|alert",
-                    Ink::BrightRed,
-                    true,
-                ),
-                rule(
-                    "errors?|err|fail(?:s|ed|ure|ures)?|denied|refused|unreachable|down",
-                    Ink::Red,
-                    false,
-                ),
-                rule(
-                    "warnings?|warn|timeout|timed out|degraded",
-                    Ink::Yellow,
-                    false,
-                ),
-                rule(
-                    "ok|up|success(?:ful|fully)?|succeeded|passed|running|online",
-                    Ink::Green,
-                    false,
-                ),
+                // No colour: legends, headings and other harmless uses.
+                plain(&[
+                    r"[A-Z]{1,2}(?:/[a-z]+)? +- +(?:down|suspended|connected)",
+                    r"hold down",
+                    r"OK\?",
+                    r"(?:directly|by|redistribute) connected",
+                    r"connected (?:to|checks?|routes?|subnets)",
+                    r"disable-connected-check",
+                ]),
+                // Log messages by their level: 0 to 2, 3 and 4.
+                severe(&[
+                    r"%(?-i:[A-Z][A-Z0-9_]*(?:-[A-Z0-9_]+)*-[0-2]-[A-Z0-9_]+)",
+                    r"Traceback",
+                ]),
+                bad(&[r"%(?-i:[A-Z][A-Z0-9_]*(?:-[A-Z0-9_]+)*-3-[A-Z0-9_]+)"]),
+                notice(&[r"%(?-i:[A-Z][A-Z0-9_]*(?:-[A-Z0-9_]+)*-4-[A-Z0-9_]+)"]),
+                // Answers to a wrong command.
+                bad(&[
+                    r"% ?(?:Invalid|Incomplete|Ambiguous|Unrecognized|Unknown|Bad|Error)\b[^.]*",
+                    r"% ?(?:Authorization failed|Access denied|Login invalid)",
+                    r"(?:login|authentication|authorization) failed",
+                ]),
+                // Ports that are switched off or not plugged in.
+                notice(&[
+                    r"administratively down(?:, line protocol is down(?: \(disabled\))?|/down| +down)?",
+                    r"admin down(?: +down)?",
+                    r"(?:down, line protocol is )?down \((?:notconnect|disabled)\)",
+                    r"notconnect",
+                    r"^ +shutdown *$",
+                ]),
+                // Ports, channels and hardware with a problem.
+                bad(&[
+                    r"down",
+                    r"err-?disabled?",
+                    r"suspended",
+                    r"(?:hw-)?faulty",
+                    r"V-Mismatch",
+                    r"No Input Power",
+                    r"(?-i:Bad|BKN)",
+                    r"State: RED",
+                    r"(?-i:Po\d+\((?:SD|RD)\))",
+                    r"(?-i:[A-Z][A-Za-z]+[\d/]+\((?:D|s|I|f|down|susp)\))",
+                ]),
+                // Counters that are not 0.
+                notice(&[
+                    r"[1-9]\d* (?:(?:input|output) errors|CRC|frame|overrun|ignored)",
+                    r"[1-9]\d* (?:runts|giants|throttles|underruns|collisions|late collision)",
+                    r"[1-9]\d* (?:lost carrier|no carrier|output buffer failures)",
+                    r"Total output drops: [1-9]\d*",
+                ]),
+                // Neighbours that are not up, the BGP ones only with their time.
+                notice(&[
+                    r"Idle \(Admin\)",
+                    r"(?:INIT|ATTEMPT|EXSTART|EXCHANGE|LOADING)/ *(?:DR|BDR|DROTHER|-)",
+                    r"Init +unknown",
+                ]),
+                bad(&[
+                    r"(?:never|\d+:\d\d:\d\d|\d+[ywdh]\d+[wdh]) +(?:Idle|Active|Connect|OpenSent|OpenConfirm) *$",
+                    r"BGP state = (?:Idle|Active|Connect|OpenSent|OpenConfirm)",
+                    r"Success rate is 0 percent",
+                    r"Auth[cz] Failed",
+                ]),
+                good(&[
+                    r"up|ok|good|(?-i:connected)",
+                    r"FULL/ *(?:DR|BDR|DROTHER|-)",
+                    r"2WAY/ *DROTHER",
+                    r"LOADING to FULL",
+                    r"Established, up",
+                    r"Success rate is 100 percent",
+                    r"Auth[cz] Success",
+                    r"STANDBY HOT",
+                    r"State: GREEN",
+                    r"Clock is synchronized",
+                    r"(?-i:Ready|FWD)",
+                    r"(?-i:Po\d+\((?:SU|RU)\))",
+                    r"(?-i:[A-Z][A-Za-z]+[\d/]+\((?:P|bndl)\))",
+                ]),
+                notice(&[
+                    r"Success rate is \d+ percent",
+                    r"State: YELLOW",
+                    r"Clock is unsynchronized",
+                    r"Unprovisioned",
+                    r"(?-i:BLK|LRN)",
+                ]),
             ],
         }
     }
@@ -324,6 +397,8 @@ impl Highlighter {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use super::*;
 
     fn rule(pattern: &str) -> Rule {
@@ -402,19 +477,172 @@ mod tests {
         assert_eq!(error, "This expression is not valid: unclosed group.");
     }
 
+    /// The matches in a line with the first letter of their colour, "-" for none.
+    fn cisco(line: &str) -> Vec<String> {
+        static SET: LazyLock<Highlighter> =
+            LazyLock::new(|| HighlightSet::cisco_ios_xe().compile().unwrap());
+        let matches = SET.find(line).into_iter();
+        let shown = matches.filter_map(|m| {
+            let color = match SET.look(m.rule).text? {
+                Ink::BrightRed => "R",
+                Ink::Red => "r",
+                Ink::Yellow => "y",
+                Ink::Green => "g",
+                other => panic!("{other:?}"),
+            };
+            Some(format!("{color}:{}", &line[m.range]))
+        });
+        shown.collect()
+    }
+
     #[test]
-    fn the_included_set_is_valid() {
-        let set = HighlightSet::common();
-        set.compile().unwrap();
-        let line = "link is DOWN, 3 errors, service up, upper download";
-        let found = found(&set.rules, line);
-        let words: Vec<_> = found.iter().map(|(word, _)| word.as_str()).collect();
-        assert_eq!(words, ["DOWN", "errors", "up"]);
+    fn the_included_set_colours_cisco_output() {
+        for (line, expected) in [
+            // Interfaces
+            (
+                "Ethernet0/1            10.1.0.1        YES manual up                    up      ",
+                &["g:up", "g:up"][..],
+            ),
+            (
+                "Ethernet0/3            unassigned      YES unset  administratively down down    ",
+                &["y:administratively down down"],
+            ),
+            (
+                "Ethernet0/3 is administratively down, line protocol is down ",
+                &["y:administratively down, line protocol is down"],
+            ),
+            (
+                "Et0/3                          admin down     down     ",
+                &["y:admin down     down"],
+            ),
+            (
+                "Gi1/0/1 is up, line protocol is up (connected) ",
+                &["g:up", "g:up", "g:connected"],
+            ),
+            (
+                "Gi1/0/2 is down, line protocol is down (notconnect) ",
+                &["y:down, line protocol is down (notconnect)"],
+            ),
+            (
+                "Gi1/0/3 is down, line protocol is down (err-disabled) ",
+                &["r:down", "r:down", "r:err-disabled"],
+            ),
+            (
+                "Gi1/0/4   printer            notconnect   20           auto   auto",
+                &["y:notconnect"],
+            ),
+            (" shutdown", &["y: shutdown"]),
+            (
+                "     12 input errors, 7 CRC, 0 frame, 0 overrun, 0 ignored",
+                &["y:12 input errors", "y:7 CRC"],
+            ),
+            (
+                "  Input queue: 0/75/0/0 (size/max/drops/flushes); Total output drops: 105",
+                &["y:Total output drops: 105"],
+            ),
+            (
+                "10     Po10(SU)        LACP      Gi1/0/1(P)  Gi1/0/2(s)",
+                &["g:Po10(SU)", "g:Gi1/0/1(P)", "r:Gi1/0/2(s)"],
+            ),
+            // Log
+            (
+                "*Dec 27 11:05:40.987: %LINK-3-UPDOWN: Interface Ethernet0/2, changed state to down",
+                &["r:%LINK-3-UPDOWN", "r:down"],
+            ),
+            (
+                "*Dec 27 11:05:41: %LINEPROTO-5-UPDOWN: Interface Ethernet0/1, changed state to up",
+                &["g:up"],
+            ),
+            (
+                "%SYS-SP-2-MALLOCFAIL: Memory allocation of 9 bytes",
+                &["R:%SYS-SP-2-MALLOCFAIL"],
+            ),
+            (
+                "%CDP-4-NATIVE_VLAN_MISMATCH: Native VLAN mismatch",
+                &["y:%CDP-4-NATIVE_VLAN_MISMATCH"],
+            ),
+            // Neighbours
+            (
+                "10.0.0.3          0   FULL/  -        00:00:32    10.1.0.6        Ethernet0/2",
+                &["g:FULL/  -"],
+            ),
+            (
+                "10.0.0.4          1   EXSTART/DR      00:00:32    10.1.0.9        Ethernet0/3",
+                &["y:EXSTART/DR"],
+            ),
+            (
+                "10.10.14.4      4        65001       0       0        1    0    0 never    Idle",
+                &["r:never    Idle"],
+            ),
+            (
+                "10.0.0.10       4        65009 269305  942614 512185    0    0 1y10w     Idle (Admin) ",
+                &["y:Idle (Admin)"],
+            ),
+            (
+                "  BGP state = Established, up for 38w4d",
+                &["g:Established, up"],
+            ),
+            // Hardware
+            (
+                "1A  PWR-C1-715WAC       LIT11111111  OK              Good     Good     715",
+                &["g:OK", "g:Good", "g:Good"],
+            ),
+            (
+                "2B  PWR-C1-715WAC       DCB22222222  No Input Power  Bad      Bad      715",
+                &["r:No Input Power", "r:Bad", "r:Bad"],
+            ),
+            ("Temperature State: GREEN", &["g:State: GREEN"]),
+            // Commands
+            (
+                "% Invalid input detected at '^' marker.",
+                &["r:% Invalid input detected at '^' marker"],
+            ),
+            (
+                "Success rate is 100 percent (5/5), round-trip min/avg/max = 1/1/2 ms",
+                &["g:Success rate is 100 percent"],
+            ),
+            (
+                "Success rate is 80 percent (4/5), round-trip min/avg/max = 1/1/2 ms",
+                &["y:Success rate is 80 percent"],
+            ),
+            (
+                "Success rate is 0 percent (0/5)",
+                &["r:Success rate is 0 percent"],
+            ),
+        ] {
+            assert_eq!(cisco(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_included_set_leaves_harmless_words_alone() {
+        for line in [
+            "Interface              IP-Address      OK? Method Status                Protocol",
+            "     0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored",
+            "     0 output errors, 0 collisions, 2 interface resets",
+            "     0 lost carrier, 0 no carrier",
+            "  Input queue: 0/75/0/0 (size/max/drops/flushes); Total output drops: 0",
+            "  ARP type: ARPA, ARP Timeout 04:00:00",
+            "  Invalid after 0 seconds, hold down 0, flushed after 0",
+            "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP",
+            "C        10.1.0.0/30 is directly connected, Ethernet0/1",
+            "Flags:  D - down        P/bndl - bundled in port-channel",
+            "        I - stand-alone s/susp - suspended",
+            "CPU utilization for five seconds: 2%/0%; one minute: 1%; five minutes: 0%",
+            "*Dec 27 11:05:39.814: %SYS-5-CONFIG_I: Configured from console by admin on vty0",
+            " no shutdown",
+            "  OSPF Connected prefix suppression: Enabled",
+            " permit tcp any any established",
+            "    Console logging: level debugging, 181 messages logged, xml disabled,",
+            "show running-config",
+        ] {
+            assert_eq!(cisco(line), [""; 0], "{line}");
+        }
     }
 
     #[test]
     fn sets_need_different_names() {
-        let (mut a, b) = (HighlightSet::common(), HighlightSet::common());
+        let (mut a, b) = (HighlightSet::cisco_ios_xe(), HighlightSet::cisco_ios_xe());
         let error = |a: &HighlightSet| compile_sets(vec![a.clone(), b.clone()]).err();
         assert_eq!(error(&a), Some(SetError::SameId));
         a.id = Id::new_v4();
