@@ -219,6 +219,11 @@ impl HighlightSet {
                 ]),
                 bad(&[r"%(?-i:[A-Z][A-Z0-9_]*(?:-[A-Z0-9_]+)*-3-[A-Z0-9_]+)"]),
                 notice(&[r"%(?-i:[A-Z][A-Z0-9_]*(?:-[A-Z0-9_]+)*-4-[A-Z0-9_]+)"]),
+                // Important, although their level is only 5.
+                bad(&[
+                    r"%(?-i:(?:AUTHMGR|DOT1X|MAB)-5-FAIL)",
+                    r"%(?-i:ILPOWER-5-[A-Z_]*DENY[A-Z_]*)",
+                ]),
                 // Answers to a wrong command.
                 bad(&[
                     r"% ?(?:Invalid|Incomplete|Ambiguous|Unrecognized|Unknown|Bad|Error)\b[^.]*",
@@ -231,15 +236,23 @@ impl HighlightSet {
                     r"admin down(?: +down)?",
                     r"(?:down, line protocol is )?down \((?:notconnect|disabled)\)",
                     r"notconnect",
+                    r"Secure-down",
+                    r"(?:act|sus)/[li]shut",
                     r"^ +shutdown *$",
                 ]),
                 // Ports, channels and hardware with a problem.
                 bad(&[
                     r"down",
-                    r"err-?disabled?",
+                    r"err-disabled?",
                     r"suspended",
                     r"(?:hw-)?faulty",
-                    r"V-Mismatch",
+                    r"(?:V-|Version )Mismatch",
+                    r"Secure-shutdown",
+                    r"Security Violation Count +: [1-9]\d*",
+                    r"power-deny",
+                    r"state: Unidirectional",
+                    r"(?-i:\*[A-Z]+_Inc)",
+                    r"inconsistent ports \(segments\) in the system : [1-9]\d*",
                     r"No Input Power",
                     r"(?-i:Bad|BKN)",
                     r"State: RED",
@@ -255,6 +268,7 @@ impl HighlightSet {
                 ]),
                 // Neighbours that are not up, the BGP ones only with their time.
                 notice(&[
+                    r"not-trunking",
                     r"Idle \(Admin\)",
                     r"(?:INIT|ATTEMPT|EXSTART|EXCHANGE|LOADING)/ *(?:DR|BDR|DROTHER|-)",
                     r"Init +unknown",
@@ -273,6 +287,10 @@ impl HighlightSet {
                     r"Established, up",
                     r"Success rate is 100 percent",
                     r"Auth[cz] Success",
+                    r"(?-i:(?:DATA|VOICE) +Auth)",
+                    r"(?-i:trunking)",
+                    r"Secure-up",
+                    r"state: Bidirectional",
                     r"STANDBY HOT",
                     r"State: GREEN",
                     r"Clock is synchronized",
@@ -284,8 +302,10 @@ impl HighlightSet {
                     r"Success rate is \d+ percent",
                     r"State: YELLOW",
                     r"Clock is unsynchronized",
-                    r"Unprovisioned",
-                    r"(?-i:BLK|LRN)",
+                    r"(?-i:Unprovisioned|Provisioned|Initializing)",
+                    r"HA sync in progress",
+                    r"(?-i:Unauth)",
+                    r"(?-i:BLK|LRN|LIS)",
                 ]),
             ],
         }
@@ -592,6 +612,72 @@ mod tests {
                 &["r:No Input Power", "r:Bad", "r:Bad"],
             ),
             ("Temperature State: GREEN", &["g:State: GREEN"]),
+            // Switches
+            (
+                "Gi1/0/1             Root BKN*20000     128.1    P2p Bound(PVST) *PVST_Inc ",
+                &["r:BKN", "r:*PVST_Inc"],
+            ),
+            (
+                "Gi1/0/2             Altn BLK 4         128.2    P2p ",
+                &["y:BLK"],
+            ),
+            (
+                "Number of inconsistent ports (segments) in the system : 2",
+                &["r:inconsistent ports (segments) in the system : 2"],
+            ),
+            (
+                "Port Status                : Secure-down",
+                &["y:Secure-down"],
+            ),
+            ("Port Status                : Secure-up", &["g:Secure-up"]),
+            (
+                "Port Status                : Secure-shutdown",
+                &["r:Secure-shutdown"],
+            ),
+            (
+                "Security Violation Count   : 3",
+                &["r:Security Violation Count   : 3"],
+            ),
+            (
+                "Gi1/0/1     on               802.1q         trunking      1",
+                &["g:trunking"],
+            ),
+            (
+                "Gi1/0/2     auto             802.1q         not-trunking  1",
+                &["y:not-trunking"],
+            ),
+            (
+                "Gi1/0/3   auto   power-deny 0.0     n/a                 n/a   30.0",
+                &["r:power-deny"],
+            ),
+            (
+                "Gi1/0/26     005a.12cd.3567 N/A     UNKNOWN Unauth    0A0A1DFE00001F8D160101FF",
+                &["y:Unauth"],
+            ),
+            (
+                "Gi1/0/27     005a.12cd.3568 mab     VOICE   Auth      0A0A1DFE00001F8D160101FE",
+                &["g:VOICE   Auth"],
+            ),
+            (
+                "%AUTHMGR-5-FAIL: Authorization failed for client",
+                &["r:%AUTHMGR-5-FAIL", "r:Authorization failed"],
+            ),
+            (
+                "Current bidirectional state: Bidirectional",
+                &["g:state: Bidirectional"],
+            ),
+            (
+                " 2       Member   0000.0000.0000     0      V03     V-Mismatch",
+                &["r:V-Mismatch"],
+            ),
+            (
+                " 2       Member   0000.0000.0000     0      V03     Initializing",
+                &["y:Initializing"],
+            ),
+            (
+                "20   guests                           act/lshut",
+                &["y:act/lshut"],
+            ),
             // Commands
             (
                 "% Invalid input detected at '^' marker.",
@@ -631,6 +717,14 @@ mod tests {
             "CPU utilization for five seconds: 2%/0%; one minute: 1%; five minutes: 0%",
             "*Dec 27 11:05:39.814: %SYS-5-CONFIG_I: Configured from console by admin on vty0",
             " no shutdown",
+            "Number of inconsistent ports (segments) in the system : 0",
+            "Security Violation Count   : 0",
+            "Current bidirectional state: Unknown",
+            "Negotiation of Trunking: On",
+            "Administrative Trunking Encapsulation: negotiate",
+            "ErrDisable Reason            Timer Status",
+            "bpduguard                    Disabled",
+            "1002 fddi-default                     act/unsup ",
             "  OSPF Connected prefix suppression: Enabled",
             " permit tcp any any established",
             "    Console logging: level debugging, 181 messages logged, xml disabled,",
