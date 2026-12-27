@@ -399,7 +399,7 @@ Test: every algorithm on its own against the test server, allowed and not allowe
 ### Labels and colours
 - A label is a short text with a colour, for example "PRODUCTION" in red. It appears in the pane header and as a thin mark on the tab and in the tree. The text is required, so the meaning never depends on colour alone.
 - Label colours: red, orange, green, teal, blue, purple, grey.
-- Terminal colour schemes: Ropewalk dark (default), Ropewalk light, and a high-contrast one. Own schemes are not in v1.
+- Terminal colour schemes: Ropewalk dark (default), Ropewalk light, black and white, black and green, and black and yellow. The last three are named after the background and the text; the other terminal colours stay distinct, so red is still red. The former high-contrast scheme is read as black and white. Own schemes are not in v1.
 
 ### Keyword highlighting
 - A highlight set is a named list of rules: text or regular expression, whole word, match case, text colour, background colour, bold. The first matching rule wins.

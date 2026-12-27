@@ -46,24 +46,55 @@ const ROPEWALK_LIGHT: Terminal = Terminal {
     entry: "#EDF1F1",
 };
 
-const HIGH_CONTRAST: Terminal = Terminal {
+const BLACK_AND_WHITE: Terminal = Terminal {
     background: "#000000",
-    text: "#FFFFFF",
+    text: "#E5E5E5",
     palette: [
-        "#3A3A3A", "#FF7A7A", "#5CFF7A", "#FFE95C", "#7DB4FF", "#FF8CFF", "#5CFFFF", "#E6E6E6",
-        "#A8A8A8", "#FFA3A3", "#A3FFB4", "#FFF3A3", "#B0D2FF", "#FFBDFF", "#B0FFFF", "#FFFFFF",
+        "#2E2E2E", "#F0605A", "#4EC95A", "#D9C04A", "#6A9DF5", "#D57BDD", "#4CC8CE", "#CCCCCC",
+        "#7F7F7F", "#FF8A84", "#7FE58A", "#F2DE7E", "#94BAFF", "#EBA3F0", "#84E3E8", "#FFFFFF",
     ],
-    muted: "#E6E6E6",
+    muted: "#B8B8B8",
     bright: "#FFFFFF",
-    raised: "#4A4A4A",
+    raised: "#333333",
     entry: "#1A1A1A",
+};
+
+/// Only the text and the greys are green. The other colours keep their meaning,
+/// so that errors stay red.
+const BLACK_AND_GREEN: Terminal = Terminal {
+    background: "#000000",
+    text: "#33E65C",
+    palette: [
+        "#0F3319", "#F0605A", "#4EC95A", "#D9C04A", "#6A9DF5", "#D57BDD", "#4CC8CE", "#A6DDB2",
+        "#4F8A5E", "#FF8A84", "#7DFF9A", "#F2DE7E", "#94BAFF", "#EBA3F0", "#84E3E8", "#DDFFE5",
+    ],
+    muted: "#2DB84D",
+    bright: "#9DFFB3",
+    raised: "#12381D",
+    entry: "#0A1F10",
+};
+
+/// Only the text and the greys are yellow, as in the green scheme.
+const BLACK_AND_YELLOW: Terminal = Terminal {
+    background: "#000000",
+    text: "#FFD633",
+    palette: [
+        "#332B0A", "#F0605A", "#4EC95A", "#D9C04A", "#6A9DF5", "#D57BDD", "#4CC8CE", "#E0D3A0",
+        "#8C7D45", "#FF8A84", "#7FE58A", "#FFEC80", "#94BAFF", "#EBA3F0", "#84E3E8", "#FFF8DC",
+    ],
+    muted: "#CCAB29",
+    bright: "#FFEB99",
+    raised: "#3D330C",
+    entry: "#211C07",
 };
 
 pub fn terminal(scheme: Scheme) -> &'static Terminal {
     match scheme {
         Scheme::RopewalkDark => &ROPEWALK_DARK,
         Scheme::RopewalkLight => &ROPEWALK_LIGHT,
-        Scheme::HighContrast => &HIGH_CONTRAST,
+        Scheme::BlackAndWhite => &BLACK_AND_WHITE,
+        Scheme::BlackAndGreen => &BLACK_AND_GREEN,
+        Scheme::BlackAndYellow => &BLACK_AND_YELLOW,
     }
 }
 
@@ -72,7 +103,9 @@ pub fn scheme_class(scheme: Scheme) -> &'static str {
     match scheme {
         Scheme::RopewalkDark => "ropewalk-dark",
         Scheme::RopewalkLight => "ropewalk-light",
-        Scheme::HighContrast => "high-contrast",
+        Scheme::BlackAndWhite => "black-and-white",
+        Scheme::BlackAndGreen => "black-and-green",
+        Scheme::BlackAndYellow => "black-and-yellow",
     }
 }
 
@@ -93,6 +126,19 @@ struct LabelColors {
     on_light: &'static str,
     /// Marks in the tree and on tabs. Visible on light and dark.
     mark: &'static str,
+}
+
+impl LabelColors {
+    /// Text in the header of a terminal with this scheme.
+    fn on(&self, scheme: Scheme) -> &'static str {
+        match scheme {
+            Scheme::RopewalkLight => self.on_light,
+            Scheme::RopewalkDark
+            | Scheme::BlackAndWhite
+            | Scheme::BlackAndGreen
+            | Scheme::BlackAndYellow => self.on_dark,
+        }
+    }
 }
 
 fn label_colors(color: LabelColor) -> LabelColors {
@@ -244,10 +290,7 @@ list.sample.{class} > row:selected {{ background: {raised}; color: {text}; }}
         );
         for color in LabelColor::ALL {
             let label = label_colors(color);
-            let color = match scheme {
-                Scheme::RopewalkLight => label.on_light,
-                Scheme::RopewalkDark | Scheme::HighContrast => label.on_dark,
-            };
+            let color = label.on(scheme);
             css += &format!(
                 ".{class} .pane-label.{} {{ color: {color}; border-color: {color}; }}\n",
                 label.class
@@ -476,9 +519,10 @@ mod tests {
     fn labels_are_readable() {
         for color in LabelColor::ALL {
             let label = label_colors(color);
-            assert!(contrast(label.on_dark, ROPEWALK_DARK.background) >= 4.5);
-            assert!(contrast(label.on_dark, HIGH_CONTRAST.background) >= 4.5);
-            assert!(contrast(label.on_light, ROPEWALK_LIGHT.background) >= 4.5);
+            for scheme in Scheme::ALL {
+                let contrast = contrast(label.on(scheme), terminal(scheme).background);
+                assert!(contrast >= 4.5, "{color:?} on {scheme:?}: {contrast}");
+            }
             for behind in [LIGHT.window, LIGHT.selection, DARK.window, DARK.selection] {
                 let contrast = contrast(label.mark, behind);
                 assert!(contrast >= 2.0, "{color:?} on {behind}: {contrast}");

@@ -93,7 +93,7 @@ mod tests {
         Settings {
             commands: Some(vec![format!("cd /srv/{number}")].into()),
             logging: Some(Logging::Raw),
-            colors: Some(Scheme::HighContrast),
+            colors: Some(Scheme::BlackAndWhite),
             highlight: Some(Highlight::Set(Id::from_u128(number as u128))),
             label: Some(Label::Shown {
                 text: format!("L{number}"),
