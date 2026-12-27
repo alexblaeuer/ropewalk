@@ -24,7 +24,7 @@ The same window in dark:
 Ropewalk needs Ubuntu 24.04 or newer, or another distribution with GTK 4.12, libadwaita 1.5 and VTE 0.76 (GTK 4 version).
 
 ```
-sudo apt install ./ropewalk_0.1.0_amd64.deb
+sudo apt install ./ropewalk_0.2.0_amd64.deb
 ```
 
 **Updates:** at the first start, Ropewalk asks whether it may look for new versions. If you agree, it asks GitHub once a day and notifies you. GitHub sees your IP address, but not your version. You can change this under **Edit > Settings**, or look yourself with **Help > Check for updates**. It never installs anything: download the new package from the [latest release](https://github.com/alexblaeuer/ropewalk/releases/latest) and install it in the same way.
