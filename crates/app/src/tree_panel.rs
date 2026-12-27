@@ -545,6 +545,10 @@ impl TreePanel {
                 "open-selected" | "open-in-split" if nothing_to_open => {
                     "There is no connection with an address to open".to_owned()
                 }
+                // The group itself belongs to the server and cannot be changed.
+                "edit-selected" if *label == "Settings" => {
+                    shortcuts::with_keys("Change the settings for all devices inside", name)
+                }
                 "open-selected" if *label == "Open all" => {
                     shortcuts::with_keys("Open each connection in its own tab", name)
                 }
@@ -1347,7 +1351,7 @@ fn text_label(text: &str) -> gtk::Label {
 fn help_for(action: &str) -> &'static str {
     match action {
         "open-selected" => "Open in a new tab",
-        "edit-selected" => "Change name, address or settings",
+        "edit-selected" => "Change the settings",
         "copy-to-local" => "Copy to the local inventory, where it can be changed",
         _ => "",
     }
