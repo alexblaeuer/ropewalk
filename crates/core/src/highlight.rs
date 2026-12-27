@@ -348,6 +348,73 @@ impl HighlightSet {
     }
 }
 
+/// What became of the included set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Included {
+    Unchanged,
+    /// Its name or its rules are different, maybe because of a new version.
+    Changed,
+    Missing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restore {
+    /// In place of the changed one, so that everything using it keeps it.
+    Replace,
+    /// Next to the changed one.
+    Copy,
+}
+
+/// The included set with a name that no other set has.
+fn included_for(sets: &[HighlightSet]) -> HighlightSet {
+    let mut included = HighlightSet::cisco_ios_xe();
+    let others = sets.iter().filter(|set| set.id != included.id);
+    included.name = free_name(&included.name, others);
+    included
+}
+
+fn free_name<'a>(name: &str, sets: impl Iterator<Item = &'a HighlightSet>) -> String {
+    let taken: Vec<_> = sets.map(|set| set.name.trim().to_lowercase()).collect();
+    let mut free = name.to_owned();
+    let mut number = 2;
+    while taken.contains(&free.to_lowercase()) {
+        free = format!("{name} ({number})");
+        number += 1;
+    }
+    free
+}
+
+pub fn included_state(sets: &[HighlightSet]) -> Included {
+    let included = included_for(sets);
+    match sets.iter().find(|set| set.id == included.id) {
+        None => Included::Missing,
+        Some(set) if *set == included => Included::Unchanged,
+        Some(_) => Included::Changed,
+    }
+}
+
+/// Brings back the included set as it is in this version. Other sets stay as
+/// they are. Returns the ID of the restored set.
+pub fn restore_included(sets: &mut Vec<HighlightSet>, how: Restore) -> Id {
+    let mut included = included_for(sets);
+    let at = sets.iter().position(|set| set.id == included.id);
+    match (at, how) {
+        (Some(at), Restore::Replace) => {
+            let id = included.id;
+            sets[at] = included;
+            return id;
+        }
+        (Some(_), Restore::Copy) => {
+            included.id = Id::new_v4();
+            included.name = free_name(&HighlightSet::cisco_ios_xe().name, sets.iter());
+        }
+        (None, _) => {}
+    }
+    let id = included.id;
+    sets.push(included);
+    id
+}
+
 /// A set together with its compiled rules.
 #[derive(Debug, Clone)]
 pub struct ReadySet {
@@ -786,6 +853,67 @@ mod tests {
         ] {
             assert_eq!(cisco(line), [""; 0], "{line}");
         }
+    }
+
+    fn own(name: &str) -> HighlightSet {
+        HighlightSet {
+            id: Id::new_v4(),
+            name: name.into(),
+            rules: vec![rule("mine")],
+        }
+    }
+
+    #[test]
+    fn a_deleted_included_set_comes_back() {
+        let mine = own("Mine");
+        let mut sets = vec![mine.clone()];
+        assert_eq!(included_state(&sets), Included::Missing);
+        for how in [Restore::Replace, Restore::Copy] {
+            let mut sets = sets.clone();
+            restore_included(&mut sets, how);
+            assert_eq!(sets, [mine.clone(), HighlightSet::cisco_ios_xe()]);
+            assert_eq!(included_state(&sets), Included::Unchanged);
+        }
+        sets.clear();
+        restore_included(&mut sets, Restore::Replace);
+        assert_eq!(sets, [HighlightSet::cisco_ios_xe()]);
+    }
+
+    #[test]
+    fn a_changed_or_renamed_included_set_is_replaced_or_kept() {
+        let original = HighlightSet::cisco_ios_xe();
+        let mut other_rules = original.clone();
+        other_rules.rules.remove(0);
+        let mut renamed = original.clone();
+        renamed.name = "Switches".into();
+        for changed in [other_rules, renamed] {
+            let before = vec![changed.clone(), own("Mine")];
+            assert_eq!(included_state(&before), Included::Changed);
+
+            let mut sets = before.clone();
+            assert_eq!(restore_included(&mut sets, Restore::Replace), original.id);
+            assert_eq!(sets, [original.clone(), before[1].clone()]);
+
+            let mut sets = before.clone();
+            let id = restore_included(&mut sets, Restore::Copy);
+            assert_eq!(sets[..2], before);
+            assert_eq!((sets[2].id, sets.len()), (id, 3));
+            assert_ne!(id, original.id);
+            assert_eq!(sets[2].rules, original.rules);
+            compile_sets(sets).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_restored_set_gets_a_free_name() {
+        let before = vec![own(" cisco ios xe "), own("Cisco IOS XE (2)")];
+        let mut sets = before.clone();
+        restore_included(&mut sets, Restore::Replace);
+        assert_eq!(sets[..2], before);
+        assert_eq!(sets[2].name, "Cisco IOS XE (3)");
+        // The other name is no change that could be restored.
+        assert_eq!(included_state(&sets), Included::Unchanged);
+        compile_sets(sets).unwrap();
     }
 
     #[test]
