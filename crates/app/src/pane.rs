@@ -65,6 +65,11 @@ impl State {
             Self::Disconnected => Some("disconnected"),
         }
     }
+
+    /// The others are about to connect anyway, or ask the user something.
+    pub fn can_reconnect(self) -> bool {
+        matches!(self, Self::Connected | Self::Disconnected)
+    }
 }
 
 /// What a pane wants from the window around it.
@@ -156,6 +161,8 @@ pub struct Pane {
     safe: Rc<Safe>,
     sessions: Sessions,
     session: RefCell<Option<Session>>,
+    /// Counts the reconnects. What an older session still reports is ignored.
+    attempt: Cell<u64>,
     state: Cell<State>,
     /// A log is being written.
     logging: Cell<bool>,
@@ -297,6 +304,7 @@ impl Pane {
             safe: safe.clone(),
             sessions: sessions.clone(),
             session: RefCell::default(),
+            attempt: Cell::default(),
             state: Cell::new(State::New),
             logging: Cell::default(),
             log_problem: RefCell::default(),
@@ -688,11 +696,42 @@ impl Pane {
         });
     }
 
-    fn reconnect(self: &Rc<Self>) {
+    /// Connects again in the same terminal, with its current size. A session
+    /// that is still connected is closed, without asking.
+    pub fn reconnect(self: &Rc<Self>) {
+        if !self.state.get().can_reconnect() {
+            return;
+        }
+        self.hide_message();
         let Some(size) = self.size.get() else { return };
+        self.attempt.set(self.attempt.get() + 1);
+        let old = self.session.take();
+        if old.is_some() {
+            // Its end is not handled any more, so this is done here.
+            drop(old);
+            self.view.vte().feed(AFTER_DISCONNECT);
+            self.close_dialog();
+            self.set_logging(false);
+        }
         self.view.vte().feed(BEFORE_RECONNECT);
-        self.message.set_visible(false);
         self.start(size);
+    }
+
+    /// Gives the space of the message to the terminal at once and not with the
+    /// next frame. Otherwise a new session would start with the old size, and
+    /// some devices ignore later changes.
+    fn hide_message(&self) {
+        if !self.message.is_visible() {
+            return;
+        }
+        self.message.set_visible(false);
+        let (width, height) = (self.root.width(), self.root.height());
+        if width > 0 && height > 0 {
+            // GTK wants to be asked for the size first.
+            self.content.measure(gtk::Orientation::Horizontal, -1);
+            self.content.measure(gtk::Orientation::Vertical, width);
+            self.content.allocate(width, height, -1, None);
+        }
     }
 
     fn start(self: &Rc<Self>, size: TerminalSize) {
@@ -815,7 +854,7 @@ impl Pane {
         self.started.set(false);
         let (session, events) = Session::start(&self.sessions, options);
         self.session.replace(Some(session));
-        glib::spawn_future_local(follow(Rc::downgrade(self), events));
+        glib::spawn_future_local(follow(Rc::downgrade(self), self.attempt.get(), events));
     }
 
     fn handle(self: &Rc<Self>, event: Event) {
@@ -1062,11 +1101,13 @@ impl Pane {
     }
 }
 
-/// Shows what the session reports, until it ends or the pane is gone.
-async fn follow(pane: Weak<Pane>, events: async_channel::Receiver<Event>) {
+/// Shows what the session reports, until it ends, the pane is gone or it has
+/// connected again.
+async fn follow(pane: Weak<Pane>, attempt: u64, events: async_channel::Receiver<Event>) {
     let mut fed = 0;
     while let Ok(event) = events.recv().await {
-        let Some(pane) = pane.upgrade() else { return };
+        let pane = pane.upgrade().filter(|p| p.attempt.get() == attempt);
+        let Some(pane) = pane else { return };
         if let Event::Output(bytes) = &event {
             fed += bytes.len();
         }
@@ -1076,5 +1117,19 @@ async fn follow(pane: Weak<Pane>, events: async_channel::Receiver<Event>) {
             drop(pane);
             glib::timeout_future(Duration::from_millis(1)).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::State;
+
+    #[test]
+    fn only_settled_sessions_reconnect() {
+        assert!(State::Connected.can_reconnect());
+        assert!(State::Disconnected.can_reconnect());
+        assert!(!State::New.can_reconnect());
+        assert!(!State::Connecting.can_reconnect());
+        assert!(!State::Waiting.can_reconnect());
     }
 }

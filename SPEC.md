@@ -176,6 +176,7 @@ Offer the key types already stored for a host first. Do not offer host certifica
 - Request `xterm-256color` and a shell. Pass the terminal size at start and after each change.
 - When the user leaves the session, for example with `exit`, its pane closes, and the tab with its last pane. The exit status does not matter, because a shell returns that of its last command. The window stays open, and the keyboard stays where it is, unless it was in that pane.
 - The pane stays open after everything else: a connection error, a shell stopped by a signal, a log that is not complete, and an end without any input in the last 30 seconds (typed, pasted or sent from the command bar). The last one is for devices that log out idle users, and for servers that refuse a user with a message right after the login. The text stays readable, the reason is shown, and Enter reconnects in the same pane.
+- "Reconnect" in the Session menu closes the session in the active pane and connects again in the same pane, with its current size. "Reconnect all in tab" does this for every pane of the tab. Layout and scrollback stay. If a connected session is affected, one question comes first, and Enter confirms it. Disconnected panes connect again too, and those that are connecting or waiting for the user are left alone. This is never done without the user, for example after a split.
 - Key login needs the exact path of the key file (on the command line: `-i <file>`). Ropewalk never looks for keys in the usual places and does not read `~/.ssh/config`.
 - Failed login: up to 3 attempts with a prompt, then stop. A stored password is tried only once and counts as an attempt, so accounts do not get locked. A password typed after that is not saved.
 - Fast output (`cat` on a large file) must not freeze the window or grow memory without limit. Use bounded channels so the SSH window slows the server down.
@@ -303,7 +304,7 @@ Above the tree, in one row: the search field, then New connection and New folder
 | File | New connection, New folder, Quick connect, Open selected, Close pane, Import, Export, Undo import |
 | Edit | Undo, Redo, Edit selected, Templates, Highlight sets, Settings |
 | View | Light or dark theme, command bar, expand all folders, collapse all folders |
-| Session | Split right, Split down, Find in scrollback, Save as connection |
+| Session | Split right, Split down, Reconnect, Reconnect all in tab, Find in scrollback, Save as connection |
 | Inventory | Add NetBox server, Sync now, Manage servers |
 | Vault | Credentials, Lock now or Unlock |
 | Help | Keyboard shortcuts, Check for updates, About Ropewalk |

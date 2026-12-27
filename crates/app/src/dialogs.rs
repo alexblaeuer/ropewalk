@@ -129,24 +129,42 @@ impl Queue {
     }
 }
 
-/// Asks before connected sessions are closed. `answered` always gets called.
-pub fn close_sessions(names: &[String], answered: impl FnOnce(bool) + 'static) -> adw::AlertDialog {
+/// The sessions that would end, and what that means.
+fn what_ends(names: &[String]) -> String {
     const SHOWN: usize = 8;
-    let heading = match names.len() {
-        1 => "Close this session?".to_owned(),
-        count => format!("Close {count} sessions?"),
-    };
-    let mut body = names
+    let mut text = names
         .iter()
         .take(SHOWN)
         .cloned()
         .collect::<Vec<_>>()
         .join("\n");
     if names.len() > SHOWN {
-        body += &format!("\nand {} more", names.len() - SHOWN);
+        text += &format!("\nand {} more", names.len() - SHOWN);
     }
-    body += "\n\nPrograms that are running there may be stopped.";
-    let dialog = adw::AlertDialog::new(Some(&heading), Some(&body));
+    text + "\n\nPrograms that are running there may be stopped."
+}
+
+/// Asks before connected sessions are closed and opened again.
+pub fn reconnect_sessions(
+    names: &[String],
+    confirmed: impl FnOnce() + 'static,
+) -> adw::AlertDialog {
+    let heading = match names.len() {
+        1 => "Reconnect this session?".to_owned(),
+        count => format!("Reconnect {count} connected sessions?"),
+    };
+    let dialog = confirm(&heading, &what_ends(names), "Reconnect", confirmed);
+    dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Destructive);
+    dialog
+}
+
+/// Asks before connected sessions are closed. `answered` always gets called.
+pub fn close_sessions(names: &[String], answered: impl FnOnce(bool) + 'static) -> adw::AlertDialog {
+    let heading = match names.len() {
+        1 => "Close this session?".to_owned(),
+        count => format!("Close {count} sessions?"),
+    };
+    let dialog = adw::AlertDialog::new(Some(&heading), Some(&what_ends(names)));
     dialog.add_responses(&[(CANCEL, "Cancel"), (CONTINUE, "Close")]);
     dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some(CONTINUE));
