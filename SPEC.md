@@ -242,6 +242,7 @@ Default shortcuts **[assumed]**:
 | New tab from selected entry | Ctrl+Shift+T |
 | Close pane | Ctrl+Shift+W |
 | Split right / down | Ctrl+Shift+E / Ctrl+Shift+O |
+| Reconnect all in tab | Ctrl+Shift+R |
 | Move between panes (terminal focused) | Alt+arrow keys |
 | Next / previous tab, going round at both ends | Ctrl+Tab / Ctrl+Shift+Tab |
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V |

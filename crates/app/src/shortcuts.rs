@@ -10,7 +10,7 @@ use crate::safe::Safe;
 
 /// Action of the window, key, and what it does. The window takes its shortcuts
 /// from here.
-pub const OF_THE_WINDOW: [(&str, &str, &str); 9] = [
+pub const OF_THE_WINDOW: [(&str, &str, &str); 10] = [
     (
         "open-selected",
         "<Control><Shift>t",
@@ -22,6 +22,7 @@ pub const OF_THE_WINDOW: [(&str, &str, &str); 9] = [
     ("close-pane", "<Control><Shift>w", "Close pane"),
     ("split-right", "<Control><Shift>e", "Split right"),
     ("split-down", "<Control><Shift>o", "Split down"),
+    ("reconnect-tab", "<Control><Shift>r", "Reconnect all in tab"),
     ("find", "<Control><Shift>f", "Find in scrollback"),
     (
         "command-bar",
