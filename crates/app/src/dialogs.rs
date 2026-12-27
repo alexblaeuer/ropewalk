@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{glib, pango};
-use ropewalk_core::broadcast::{Lines, button_text};
+use ropewalk_core::broadcast::{Message, button_text};
 use ropewalk_core::session::{HostKeyChoice, HostKeyProblem, HostKeyPrompt, Prompt, SecretKind};
 use secrecy::SecretString;
 
@@ -357,15 +357,29 @@ pub fn paste(text: &str, confirmed: impl FnOnce() + 'static) -> adw::AlertDialog
     dialog
 }
 
-/// Asks before lines are sent to many sessions, and shows both.
-pub fn send(names: &[&str], lines: &Lines, confirmed: impl FnOnce() + 'static) -> adw::AlertDialog {
-    let heading = format!("{}?", button_text(lines.count(), names.len()));
-    let body = format!(
-        "These sessions run each line at once:\n{}",
-        names.join(", ")
-    );
-    let dialog = confirm(&heading, &body, "Send", confirmed);
-    dialog.set_extra_child(Some(&show_text(lines.text())));
+/// Asks before something is sent to many sessions, and shows both.
+pub fn send(
+    names: &[&str],
+    message: &Message,
+    confirmed: impl FnOnce() + 'static,
+) -> adw::AlertDialog {
+    let (heading, what) = match message {
+        Message::Lines(lines) => (
+            button_text(lines, names.len()),
+            "These sessions run each line at once",
+        ),
+        Message::Space => (
+            format!("Send a space to {}", names.len()),
+            "These sessions get a space without Enter",
+        ),
+    };
+    let body = format!("{what}:\n{}", names.join(", "));
+    let dialog = confirm(&format!("{heading}?"), &body, "Send", confirmed);
+    if let Message::Lines(lines) = message
+        && !lines.text().is_empty()
+    {
+        dialog.set_extra_child(Some(&show_text(lines.text())));
+    }
     // Holding Ctrl+Enter a little too long must not answer this.
     dialog.set_default_response(Some(CANCEL));
     dialog

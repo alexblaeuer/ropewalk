@@ -5,7 +5,7 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
 use ropewalk_core::layout::Side;
 use ropewalk_core::session::Sessions;
 use ropewalk_core::settings::Login;
@@ -359,6 +359,22 @@ fn add_actions(
         app.set_accels_for_action(&format!("win.{action}"), &[key]);
     }
     enable(window, &PANE_ACTIONS.map(|a| a.0), false);
+    // Not an action, because with the bar closed the key belongs to the
+    // program in the terminal.
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let weak = Rc::downgrade(workspace);
+    keys.connect_key_pressed(move |_, key, _, modifiers| {
+        use gdk::ModifierType as M;
+        let held = modifiers & (M::SHIFT_MASK | M::CONTROL_MASK | M::ALT_MASK);
+        let space = matches!(key, gdk::Key::space | gdk::Key::KP_Space);
+        if space && held == M::CONTROL_MASK && weak.upgrade().is_some_and(|w| w.send_space()) {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    window.add_controller(keys);
 }
 
 /// Menu, status bar and tree follow the state of the vault.

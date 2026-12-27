@@ -897,7 +897,7 @@ async fn lines_reach_exactly_the_chosen_sessions_in_order() {
         })
         .collect();
     let targets = Choice::Chosen([0, 1, 3].into()).pick(&candidates);
-    let lines = Lines::new("first\n\nsecond\nthird\n\n").unwrap();
+    let lines = Lines::new("first\n\nsecond\nthird\n\n");
     for target in &targets.receiving {
         let user = &users[target.pane as usize];
         user.session.as_ref().unwrap().send(lines.bytes()).unwrap();
@@ -910,7 +910,7 @@ async fn lines_reach_exactly_the_chosen_sessions_in_order() {
         user.until_output("<end>").await;
     }
     let received = server.received.lock().unwrap().clone();
-    let expected = "first\r\rsecond\rthird\r<end>";
+    let expected = "first\r\rsecond\rthird\r\r\r<end>";
     let mut received: Vec<_> = received
         .into_values()
         .map(|bytes| String::from_utf8(bytes).unwrap())
