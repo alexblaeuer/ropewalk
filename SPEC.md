@@ -273,9 +273,9 @@ Settings: font, light/dark/system colours, scrollback lines (default 10,000).
 - An empty box is one blank line and sends one Enter, one line break sends two, and so on. Blank lines alone are not kept in the history.
 - While the bar is open, Ctrl+Space sends a single space without Enter, wherever the keyboard is, for example for the next page at `--More--`. With the bar hidden, or a dialog open, the key works as usual. It goes to the same targets with the same confirmation, and the text in the box stays.
 - The Send button states what will happen, for example "Send 3 lines to 4", or "Send Enter to 4" with an empty box.
-- Targets: panes in this tab, all sessions, or a chosen set. The set is chosen in the "Send to" menu from a list of the open sessions, grouped by tab. It starts with the current targets, and sessions opened later are not added.
+- Targets, in the "Send to" menu: "Active session", "Sessions in active tab" and "All sessions". The active session is the active pane of the selected tab. It changes at once with the pane or the tab, and stays the same while the keyboard is in the command bar.
 - The bar always shows the exact count. Target panes are marked, and so are the tabs that contain one, including the selected tab.
-- Default is "panes in this tab". The choice resets when the app restarts.
+- Default is "Active session". The choice resets when the app restarts.
 - Sending to more than 5 sessions asks first, and shows the targets and the full text. Only connected sessions count.
 - Only connected sessions receive the text. Afterwards the status bar reports "Sent to 7 of 8" and names those skipped.
 - History is kept in memory only, because commands may contain secrets.

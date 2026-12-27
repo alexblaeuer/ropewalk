@@ -4,8 +4,6 @@
 //! The text may contain secrets. It is never logged, is wiped when dropped,
 //! and the types that hold it have no `Debug`.
 
-use std::collections::BTreeSet;
-
 use zeroize::Zeroizing;
 
 use crate::layout::PaneId;
@@ -15,14 +13,14 @@ const SEND_WITHOUT_ASKING: usize = 5;
 const HISTORY_LENGTH: usize = 100;
 
 /// Which panes the user wants to reach.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Choice {
-    /// The panes in the tab that is shown.
+    /// The active pane of the tab that is shown.
     #[default]
+    Active,
+    /// All panes in the tab that is shown.
     Tab,
     All,
-    /// Panes that no longer exist are ignored.
-    Chosen(BTreeSet<PaneId>),
 }
 
 /// A pane as far as sending is concerned.
@@ -32,6 +30,8 @@ pub struct Candidate {
     pub name: String,
     /// It is in the tab that is shown.
     pub in_tab: bool,
+    /// It is the active one of its tab. Each tab has one.
+    pub active: bool,
     pub connected: bool,
 }
 
@@ -50,13 +50,13 @@ pub struct Targets {
 }
 
 impl Choice {
-    pub fn pick(&self, panes: &[Candidate]) -> Targets {
+    pub fn pick(self, panes: &[Candidate]) -> Targets {
         let mut targets = Targets::default();
         for candidate in panes {
             let wanted = match self {
+                Self::Active => candidate.in_tab && candidate.active,
                 Self::Tab => candidate.in_tab,
                 Self::All => true,
-                Self::Chosen(chosen) => chosen.contains(&candidate.pane),
             };
             if !wanted {
                 continue;
@@ -78,12 +78,6 @@ impl Choice {
 impl Targets {
     pub fn receives(&self, pane: PaneId) -> bool {
         self.receiving.iter().any(|target| target.pane == pane)
-    }
-
-    /// All of them, connected or not.
-    pub fn panes(&self) -> BTreeSet<PaneId> {
-        let all = self.receiving.iter().chain(&self.skipped);
-        all.map(|target| target.pane).collect()
     }
 
     pub fn needs_confirmation(&self) -> bool {
@@ -232,6 +226,7 @@ impl History {
 mod tests {
     use super::*;
 
+    /// Two tabs, whose first panes are the active ones.
     fn candidates() -> Vec<Candidate> {
         [
             (1, "web-01", true, true),
@@ -243,12 +238,13 @@ mod tests {
             pane,
             name: name.into(),
             in_tab,
+            active: pane % 2 == 1,
             connected,
         })
         .into()
     }
 
-    fn picked(choice: &Choice) -> (Vec<PaneId>, Vec<PaneId>) {
+    fn picked(choice: Choice) -> (Vec<PaneId>, Vec<PaneId>) {
         let targets = choice.pick(&candidates());
         let ids = |targets: &[Target]| targets.iter().map(|t| t.pane).collect();
         (ids(&targets.receiving), ids(&targets.skipped))
@@ -256,15 +252,26 @@ mod tests {
 
     #[test]
     fn picks_the_targets() {
-        assert_eq!(picked(&Choice::default()), (vec![1], vec![2]));
-        assert_eq!(picked(&Choice::All), (vec![1, 3], vec![2, 4]));
-        assert_eq!(picked(&Choice::Chosen([3, 4].into())), (vec![3], vec![4]));
-        // A pane that was closed.
-        assert_eq!(picked(&Choice::Chosen([1, 9].into())), (vec![1], vec![]));
-        assert_eq!(picked(&Choice::Chosen([].into())), (vec![], vec![]));
+        assert_eq!(picked(Choice::Tab), (vec![1], vec![2]));
+        assert_eq!(picked(Choice::All), (vec![1, 3], vec![2, 4]));
         let targets = Choice::All.pick(&candidates());
-        assert_eq!(targets.panes(), [1, 2, 3, 4].into());
         assert!(targets.receives(3) && !targets.receives(4));
+    }
+
+    #[test]
+    fn by_default_only_the_active_session_is_a_target() {
+        assert_eq!(picked(Choice::default()), (vec![1], vec![]));
+        let mut panes = candidates();
+        let mut pick = |change: fn(&mut Candidate)| {
+            panes.iter_mut().for_each(change);
+            let targets = Choice::Active.pick(&panes);
+            let ids = |targets: Vec<Target>| targets.iter().map(|t| t.pane).collect::<Vec<_>>();
+            (ids(targets.receiving), ids(targets.skipped))
+        };
+        // Another tab, then another pane, which is not connected.
+        assert_eq!(pick(|pane| pane.in_tab = !pane.in_tab), (vec![3], vec![]));
+        assert_eq!(pick(|pane| pane.active = !pane.active), (vec![], vec![4]));
+        assert_eq!(pick(|pane| pane.in_tab = false), (vec![], vec![]));
     }
 
     #[test]
@@ -275,6 +282,7 @@ mod tests {
                     pane,
                     name: String::new(),
                     in_tab: true,
+                    active: pane == 0,
                     connected: pane < connected,
                 })
                 .collect();

@@ -16,7 +16,7 @@ use ropewalk_core::storage::CommandBarSettings;
 use ropewalk_core::vault::Vault;
 
 use crate::bar_split::BarSplit;
-use crate::command_bar::{self, CommandBar, TabChoice};
+use crate::command_bar::{self, CommandBar};
 use crate::library::Library;
 use crate::pane::{DraggedPane, Pane, Request, Source, State};
 use crate::safe::Safe;
@@ -39,7 +39,7 @@ pub struct Workspace {
     root: gtk::Stack,
     pub command_bar: Rc<CommandBar>,
     /// Who gets what the command bar sends.
-    choice: RefCell<Choice>,
+    choice: Cell<Choice>,
     saving_height: RefCell<Option<glib::SourceId>>,
     bar_height: Cell<Option<u32>>,
     pub status: StatusBar,
@@ -318,7 +318,7 @@ impl Workspace {
                 area: command_bar.below(&root),
                 root,
                 command_bar,
-                choice: RefCell::default(),
+                choice: Cell::default(),
                 saving_height: RefCell::default(),
                 bar_height: Cell::default(),
                 status,
@@ -622,27 +622,24 @@ impl Workspace {
         let selected = self.view.selected_page();
         let tabs = self.tabs.borrow();
         // In the order in which the tabs are shown.
-        let choices: Vec<_> = (0..self.view.n_pages())
-            .filter_map(|n| {
-                let page = self.view.nth_page(n);
-                let tab = tabs.iter().find(|tab| tab.page == page)?;
-                let order = tab.layout.borrow().panes();
-                let panes = order.into_iter().filter_map(|id| tab.pane(id));
-                Some(TabChoice {
-                    title: tab.title()?,
-                    panes: panes
-                        .map(|pane| Candidate {
-                            pane: pane.id,
-                            name: pane.name(),
-                            in_tab: selected.as_ref() == Some(&page),
-                            connected: pane.is_connected(),
-                        })
-                        .collect(),
-                })
-            })
-            .collect();
-        let candidates: Vec<_> = choices.iter().flat_map(|tab| tab.panes.clone()).collect();
-        let targets = self.choice.borrow().pick(&candidates);
+        let mut candidates = Vec::new();
+        for n in 0..self.view.n_pages() {
+            let page = self.view.nth_page(n);
+            let Some(tab) = tabs.iter().find(|tab| tab.page == page) else {
+                continue;
+            };
+            let order = tab.layout.borrow().panes();
+            let panes = order.into_iter().filter_map(|id| tab.pane(id));
+            candidates.extend(panes.map(|pane| Candidate {
+                pane: pane.id,
+                name: pane.name(),
+                in_tab: selected.as_ref() == Some(&page),
+                active: pane.id == tab.active.get(),
+                connected: pane.is_connected(),
+            }));
+        }
+        let choice = self.choice.get();
+        let targets = choice.pick(&candidates);
         let visible = self.command_bar.root.is_visible();
         for tab in &*tabs {
             let panes = tab.panes.borrow();
@@ -651,8 +648,7 @@ impl Workspace {
             }
             tab.show_details(&panes);
         }
-        let choice = self.choice.borrow().clone();
-        self.command_bar.show_targets(&choice, choices, targets);
+        self.command_bar.show_targets(choice, targets);
     }
 
     fn handle_bar(self: &Rc<Self>, request: command_bar::Request) {
@@ -660,7 +656,7 @@ impl Workspace {
         match request {
             Request::Send => self.send(Message::Lines(self.command_bar.lines())),
             Request::Choose(choice) => {
-                self.choice.replace(choice);
+                self.choice.set(choice);
                 self.show_targets();
             }
             Request::Resized(height) => self.save_height_soon(height),

@@ -895,7 +895,7 @@ async fn large_output_is_logged_completely() {
 }
 
 #[tokio::test]
-async fn lines_reach_exactly_the_chosen_sessions_in_order() {
+async fn lines_reach_exactly_the_targets_in_order() {
     let server = TestServer::start(Setup::password("right")).await;
     let fixture = Fixture::new();
     let mut users = Vec::new();
@@ -904,18 +904,19 @@ async fn lines_reach_exactly_the_chosen_sessions_in_order() {
         user.connected().await.unwrap();
         users.push(user);
     }
-    // The last one is disconnected, the one before was not chosen.
+    // The last one is disconnected, the one before is in another tab.
     users[3].type_text("exit\r");
     users[3].end().await;
     let candidates: Vec<_> = (0..4)
         .map(|pane| Candidate {
             pane,
             name: format!("host-{pane}"),
-            in_tab: true,
+            in_tab: pane != 2,
+            active: pane == 0,
             connected: pane != 3,
         })
         .collect();
-    let targets = Choice::Chosen([0, 1, 3].into()).pick(&candidates);
+    let targets = Choice::Tab.pick(&candidates);
     let lines = Lines::new("first\n\nsecond\nthird\n\n");
     for target in &targets.receiving {
         let user = &users[target.pane as usize];
