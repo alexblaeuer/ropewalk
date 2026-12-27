@@ -52,23 +52,31 @@ impl Template {
     }
 
     /// Everything but the host and the folder. What the connection inherits
-    /// stays "from folder". `None` for a folder.
+    /// stays "from folder", and so does a login that belongs to the connection
+    /// only. `None` for a folder.
     pub fn from_connection(item: &Item) -> Option<Self> {
         let Kind::Connection { port, notes, .. } = &item.kind else {
             return None;
         };
+        let mut settings = item.settings.clone();
+        settings
+            .login
+            .take_if(|login| matches!(login, Login::Own { .. }));
         Some(Self {
             id: Id::new_v4(),
             name: item.name.clone(),
             port: *port,
             notes: notes.clone(),
-            settings: item.settings.clone(),
+            settings,
         })
     }
 
     pub fn check(&self) -> Result<(), TreeError> {
         check_name(&self.name)?;
         self.settings.check()?;
+        if matches!(self.settings.login, Some(Login::Own { .. })) {
+            return Err(TreeError::OwnLoginInTemplate);
+        }
         if self.port == 0 {
             return Err(AddressError::BadPort.into());
         }
@@ -122,6 +130,24 @@ mod tests {
     use crate::settings::Jump;
     use crate::settings::Logging;
     use crate::tree::tests::{connection, folder};
+
+    #[test]
+    fn has_no_login_of_its_own() {
+        let mut item = connection("web", None);
+        let login = Login::Own { id: Id::new_v4() };
+        item.settings.login = Some(login.clone());
+        item.settings.logging = Some(Logging::Raw);
+        let mut template = Template::from_connection(&item).unwrap();
+        assert_eq!(template.settings.login, None);
+        assert_eq!(template.settings.logging, Some(Logging::Raw));
+        assert_eq!(template.check(), Ok(()));
+        template.settings.login = Some(login);
+        assert_eq!(template.check(), Err(TreeError::OwnLoginInTemplate));
+        // Others stay.
+        item.settings.login = Some(Login::Credential { id: Id::new_v4() });
+        let template = Template::from_connection(&item).unwrap();
+        assert_eq!(template.settings, item.settings);
+    }
 
     fn named(name: &str) -> Template {
         Template {

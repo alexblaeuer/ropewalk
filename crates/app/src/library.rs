@@ -2,7 +2,7 @@
 //! are written in the background. One that cannot be saved is taken back.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -769,6 +769,24 @@ impl Library {
         self.tree().uses_of_credential(id).is_empty()
             && self.forget_in_templates(|t| t.forget_credential(id)).await
             && self.forget_in_servers(|s| s.forget_credential(id)).await
+    }
+
+    /// Removes logins from the vault that belonged to an entry which is gone.
+    /// Nothing that can still come back with "Undo" is touched, nor `entered`.
+    /// Returns `false` if it could not be found out what is in use.
+    pub async fn forget_unused_logins(&self, entered: &BTreeSet<Id>) -> bool {
+        if self.uses_problem().is_some() {
+            return false;
+        }
+        let mut in_use = entered.clone();
+        in_use.extend(self.book.borrow().credentials());
+        in_use.extend(self.saved.borrow().credentials());
+        let servers = Package {
+            servers: Some(self.servers()),
+            ..Package::default()
+        };
+        in_use.extend(servers.used_credentials());
+        self.transfer.forget_unused_logins(in_use).await.is_ok()
     }
 
     /// If it cannot be saved, the change is taken back.

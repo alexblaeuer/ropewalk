@@ -1231,9 +1231,14 @@ impl TreePanel {
     pub fn save_as_template(self: &Rc<Self>) {
         let tree = self.library.tree();
         if let [id] = self.selected_local()[..]
-            && let Some(template) = tree.get(id).and_then(Template::from_connection)
+            && let Some(item) = tree.get(id)
+            && let Some(template) = Template::from_connection(item)
         {
-            templates::save_as(&self.workspace.safe, template);
+            let has_own = matches!(item.settings.login, Some(Login::Own { .. }));
+            let remark = has_own.then_some(
+                "The login belongs to this connection only, so it is not part of the template.",
+            );
+            templates::save_as(&self.workspace.safe, template, remark);
         }
     }
 

@@ -16,7 +16,7 @@ use ropewalk_core::tree::{Id, Tree, TreeError};
 
 use crate::edit_dialog::{drop_down, entry, note, scrolled, text_of, text_view};
 use crate::method_picker::MethodPicker;
-use crate::pickers::{AgentPicker, CredentialPicker};
+use crate::pickers::{AgentPicker, CredentialPicker, OwnLogin};
 use crate::safe::Safe;
 use crate::words;
 
@@ -30,6 +30,8 @@ const FROM_FOLDER: u32 = 0;
 const ASK: u32 = 1;
 const AGENT: u32 = 2;
 const CREDENTIAL: u32 = 3;
+/// Not offered for templates and for several entries at once.
+const OWN_LOGIN: u32 = 4;
 const NO_COMMANDS: u32 = 1;
 const COMMANDS: u32 = 2;
 /// After one entry for each strength.
@@ -105,6 +107,7 @@ pub struct SettingsFields {
     login: gtk::DropDown,
     user: gtk::Entry,
     credential: Rc<CredentialPicker>,
+    own_login: Rc<OwnLogin>,
     agent_key: Rc<AgentPicker>,
     /// What the list of jump hosts contains after "From folder".
     jumps: RefCell<Vec<Jump>>,
@@ -169,11 +172,20 @@ impl SettingsFields {
             before: several.into(),
             tree: tree.clone(),
             safe: safe.clone(),
-            login: list(&["Ask at each connect", "SSH agent", "Saved credential"]),
+            login: {
+                let mut names = vec!["Ask at each connect", "SSH agent", "Saved credential"];
+                if matches!(purpose, Purpose::Item(_) | Purpose::Inventory) {
+                    names.push("Own login");
+                }
+                list(&names)
+            },
             user: entry(""),
             credential: CredentialPicker::new(
                 safe,
-                settings.login.as_ref().and_then(Login::credential),
+                match &settings.login {
+                    Some(Login::Credential { id }) => Some(*id),
+                    _ => None,
+                },
                 {
                     let weak = weak.clone();
                     move || {
@@ -183,6 +195,14 @@ impl SettingsFields {
                     }
                 },
             ),
+            own_login: OwnLogin::new(safe, {
+                let weak = weak.clone();
+                move || {
+                    if let Some(fields) = weak.upgrade() {
+                        (fields.changed)();
+                    }
+                }
+            }),
             agent_key: AgentPicker::new(None),
             jump: refs(&jump_names),
             jumps: RefCell::new(jumps),
@@ -248,6 +268,7 @@ impl SettingsFields {
             ("User name", self.user.clone().upcast()),
             ("Key", self.agent_key.root.clone().upcast()),
             ("Credential", self.credential.root.clone().upcast()),
+            ("Own login", self.own_login.root.clone().upcast()),
             ("Jump host", self.jump.clone().upcast()),
             ("Algorithms", self.algorithms.clone().upcast()),
             ("", self.methods.root.clone().upcast()),
@@ -330,6 +351,10 @@ impl SettingsFields {
                 Some(Login::Credential { id }) => {
                     self.credential.choose(*id);
                     CREDENTIAL
+                }
+                Some(Login::Own { id }) => {
+                    self.own_login.choose(*id);
+                    OWN_LOGIN
                 }
             },
         );
@@ -435,6 +460,9 @@ impl SettingsFields {
         if self.place(&self.login) == CREDENTIAL && settings.login.is_none() {
             return Err(TreeError::NoCredential);
         }
+        if self.place(&self.login) == OWN_LOGIN && settings.login.is_none() {
+            return Err(TreeError::NoOwnLogin);
+        }
         // Not the same as "none", so it is not taken for that.
         if self.place(&self.commands) == COMMANDS
             && settings
@@ -489,6 +517,7 @@ impl SettingsFields {
                 key: self.agent_key.chosen(),
             }),
             CREDENTIAL => self.credential.chosen().map(|id| Login::Credential { id }),
+            OWN_LOGIN => self.own_login.chosen().map(|id| Login::Own { id }),
             _ => None,
         }
     }
@@ -565,6 +594,7 @@ impl SettingsFields {
             self.agent_key.load(&self.safe);
         }
         self.credential.root.set_visible(method == CREDENTIAL);
+        self.own_login.root.set_visible(method == OWN_LOGIN);
         let own_methods = self.algorithms();
         let has_picker = matches!(own_methods, Some(Algorithms::Own(_)));
         self.methods.root.set_visible(has_picker);

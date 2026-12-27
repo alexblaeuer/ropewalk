@@ -96,9 +96,12 @@ pub enum Secret {
 
 #[derive(Clone)]
 pub struct Credential {
+    /// Empty if it belongs to one entry.
     pub name: String,
     pub user: String,
     pub secret: Secret,
+    /// It was entered for one entry and is not offered to others.
+    pub is_own: bool,
 }
 
 impl fmt::Debug for Credential {
@@ -119,7 +122,10 @@ impl Drop for Credential {
 
 impl Credential {
     pub fn check(&self) -> Result<(), VaultError> {
-        if self.name.trim().is_empty() {
+        if self.is_own && !self.name.is_empty() {
+            return Err(VaultError::BadName);
+        }
+        if !self.is_own && self.name.trim().is_empty() {
             return Err(VaultError::NoName);
         }
         if self.name.chars().count() > MAX_NAME || !is_plain(&self.name) {
@@ -191,7 +197,10 @@ impl Secrets {
 
 /// Whether both are the same, with all their secrets.
 pub(crate) fn is_same_credential(a: &Credential, b: &Credential) -> bool {
-    a.name == b.name && a.user == b.user && is_same_secret(&a.secret, &b.secret)
+    a.name == b.name
+        && a.user == b.user
+        && a.is_own == b.is_own
+        && is_same_secret(&a.secret, &b.secret)
 }
 
 pub(crate) fn is_same_secret(a: &Secret, b: &Secret) -> bool {
@@ -239,6 +248,8 @@ struct EntryRef<'a> {
     key_file: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     passphrase: Option<&'a str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    own: bool,
 }
 
 impl EntryRef<'_> {
@@ -279,6 +290,8 @@ struct Entry {
     password: Option<Text>,
     key_file: Option<String>,
     passphrase: Option<Text>,
+    #[serde(default)]
+    own: bool,
 }
 
 /// Wiped also when reading stops half-way.
@@ -312,6 +325,7 @@ pub(crate) fn write_content(secrets: &Secrets) -> Result<Zeroizing<Vec<u8>>, Vau
                 password,
                 key_file,
                 passphrase,
+                own: credential.is_own,
             }
         })
         .collect();
@@ -362,6 +376,7 @@ pub(crate) fn read_content(bytes: &[u8]) -> Option<Secrets> {
                 },
                 _ => return None,
             },
+            is_own: entry.own,
         };
         credential.check().ok()?;
         if credentials.insert(entry.id, Arc::new(credential)).is_some() {
@@ -471,17 +486,26 @@ impl Vault {
         drop(open);
     }
 
-    /// All credentials, sorted by name. `None` if the vault is not open.
+    /// The credentials that can be used by every entry, sorted by name. `None` if the vault is not open.
     pub fn list(&self) -> Option<Vec<(Id, Arc<Credential>)>> {
         let open = self.shared.state().open.clone()?;
         let mut list: Vec<_> = open
             .secrets
             .credentials
             .iter()
+            .filter(|(_, credential)| !credential.is_own)
             .map(|(id, credential)| (*id, credential.clone()))
             .collect();
         list.sort_by_cached_key(|(_, c)| (c.name.to_lowercase(), c.user.clone()));
         Some(list)
+    }
+
+    /// Those that belong to one entry each. `None` if the vault is not open.
+    pub fn own_logins(&self) -> Option<BTreeSet<Id>> {
+        let open = self.shared.state().open.clone()?;
+        let all = open.secrets.credentials.iter();
+        let own = all.filter(|(_, credential)| credential.is_own);
+        Some(own.map(|(id, _)| *id).collect())
     }
 
     pub fn get(&self, id: Id) -> Result<Arc<Credential>, VaultError> {
@@ -587,11 +611,19 @@ impl Vault {
         .await
     }
 
-    /// Adds a credential, or replaces the one with this ID.
+    /// Adds a credential, or replaces the one with this ID. One that belongs to
+    /// an entry is never replaced: if it is different, it gets a new ID.
     pub async fn save(&self, id: Option<Id>, credential: Credential) -> Result<Id, VaultError> {
         credential.check()?;
         self.change(move |Secrets { credentials, .. }| {
             let id = match id {
+                Some(id) if credential.is_own => {
+                    let old = credentials.get(&id);
+                    if old.is_some_and(|old| is_same_credential(old, &credential)) {
+                        return Ok(id);
+                    }
+                    Id::new_v4()
+                }
                 Some(id) if !credentials.contains_key(&id) => {
                     return Err(VaultError::NoCredential);
                 }
@@ -608,6 +640,15 @@ impl Vault {
         self.change(move |Secrets { credentials, .. }| {
             let removed = credentials.remove(&id);
             removed.map(|_| ()).ok_or(VaultError::NoCredential)
+        })
+        .await
+    }
+
+    /// Removes these, as far as they belong to one entry.
+    pub(crate) async fn remove_own(&self, ids: BTreeSet<Id>) -> Result<(), VaultError> {
+        self.change(move |Secrets { credentials, .. }| {
+            credentials.retain(|id, credential| !(credential.is_own && ids.contains(id)));
+            Ok(())
         })
         .await
     }
@@ -874,7 +915,14 @@ pub(crate) mod tests {
             name: name.into(),
             user: "deploy".into(),
             secret: Secret::Password(password.into()),
+            is_own: false,
         }
+    }
+
+    fn own_login(name: &str, text: &str) -> Credential {
+        let mut credential = password(name, text);
+        credential.is_own = true;
+        credential
     }
 
     fn password_of(vault: &Vault, id: Id) -> String {
@@ -902,6 +950,7 @@ pub(crate) mod tests {
                 path: "/home/me/.ssh/id".into(),
                 passphrase: Some("sesame".into()),
             },
+            is_own: false,
         };
         let second = vault.save(None, key).await.unwrap();
 
@@ -938,6 +987,35 @@ pub(crate) mod tests {
         assert_eq!(vault.remove(id).await, Err(VaultError::NoCredential));
         let again = vault.save(Some(id), password("a", "x")).await;
         assert_eq!(again, Err(VaultError::NoCredential));
+    }
+
+    #[tokio::test]
+    async fn logins_of_one_entry_are_kept_apart() {
+        let fixture = Fixture::new();
+        let vault = fixture.vault();
+        vault.create(MASTER.into()).await.unwrap();
+        let own = |text: &str| own_login("", text);
+        let shared = vault.save(None, password("a", "one")).await.unwrap();
+        let first = vault.save(None, own("two")).await.unwrap();
+        // The same again changes nothing. Another one does not replace it.
+        assert_eq!(vault.save(Some(first), own("two")).await, Ok(first));
+        let second = vault.save(Some(first), own("three")).await.unwrap();
+        assert_ne!(first, second);
+        // Also if the old one is gone, for example after an import.
+        vault.save(Some(Id::new_v4()), own("four")).await.unwrap();
+
+        let vault = fixture.vault();
+        assert_eq!(vault.own_logins(), None);
+        vault.unlock(MASTER.into()).await.unwrap();
+        let listed: Vec<_> = vault.list().unwrap().iter().map(|(id, _)| *id).collect();
+        assert_eq!(listed, [shared]);
+        assert_eq!(vault.own_logins().unwrap().len(), 3);
+        assert_eq!(password_of(&vault, first), "two");
+        assert_eq!(password_of(&vault, second), "three");
+        // Never a shared one
+        vault.remove_own([first, shared].into()).await.unwrap();
+        assert!(vault.get(first).is_err());
+        assert!(vault.get(shared).is_ok() && vault.get(second).is_ok());
     }
 
     #[tokio::test]
@@ -1103,6 +1181,7 @@ pub(crate) mod tests {
                 path: path.into(),
                 passphrase: None,
             },
+            is_own: false,
         };
         assert_eq!(password("a", "x").check(), Ok(()));
         assert_eq!(password(" ", "x").check(), Err(VaultError::NoName));
@@ -1110,6 +1189,9 @@ pub(crate) mod tests {
         assert_eq!(password("a", "").check(), Err(VaultError::NoPassword));
         assert_eq!(key("/k").check(), Ok(()));
         assert_eq!(key("k").check(), Err(VaultError::BadKeyFile));
+        let own = |name: &str| own_login(name, "x");
+        assert_eq!(own("").check(), Ok(()));
+        assert_eq!(own("a").check(), Err(VaultError::BadName));
         let mut no_user = password("a", "x");
         no_user.user.clear();
         assert_eq!(no_user.check(), Err(VaultError::NoUser));

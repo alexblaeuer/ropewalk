@@ -673,9 +673,14 @@ impl Pane {
                 self.connect(size, Some(&credential));
             }
             None => {
+                let is_own = matches!(self.route.borrow().login, Login::Own { .. });
                 self.connect(size, None);
                 self.show_message(
                     match self.saved() {
+                        Some(_) if is_own => {
+                            "The own login for this connection is not in the vault. Enter it again \
+                             in the settings where it is set."
+                        }
                         Some(ConnectionId::Device(_)) => {
                             "The credential for this device no longer exists. Choose another one \
                              for its group or its inventory server."

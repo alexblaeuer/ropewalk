@@ -94,6 +94,7 @@ fn credential(name: &str, password: &str) -> Credential {
         name: name.into(),
         user: "deploy".into(),
         secret: Secret::Password(password.into()),
+        is_own: false,
     }
 }
 
@@ -162,6 +163,7 @@ fn full() -> (Contents, BTreeMap<&'static str, Id>) {
             path: "/nowhere/id_ed25519".into(),
             passphrase: Some("MARKER-key".into()),
         },
+        is_own: false,
     };
     let secrets = Secrets {
         credentials: [
@@ -913,4 +915,142 @@ fn settings_outside_the_limits_are_refused() {
     let bad = write_package(&package(&settings)).unwrap();
     let result = read_package(&bad);
     assert!(matches!(result, Err(TransferError::Damaged(_))));
+}
+
+fn own_login(password: &str) -> Credential {
+    let mut credential = credential("", password);
+    credential.is_own = true;
+    credential
+}
+
+/// A connection, and a device of an inventory server, each with its own login.
+async fn with_own_logins(computer: &Computer) -> (Package, Id, [Id; 2]) {
+    computer.vault.create(MASTER.into()).await.unwrap();
+    let vault = &computer.vault;
+    let first = vault.save(None, own_login(PASSWORD)).await.unwrap();
+    let second = vault.save(None, own_login("MARKER-two")).await.unwrap();
+    let mut tree = Tree::default();
+    let mut item = connection("web", None);
+    item.settings.login = Some(Login::Own { id: first });
+    let web = tree.add(item).unwrap();
+    let mut server = Server {
+        name: "HQ".into(),
+        address: "https://n.example".into(),
+        ..Server::empty("netbox")
+    };
+    let settings = Settings {
+        login: Some(Login::Own { id: second }),
+        ..Settings::default()
+    };
+    server.set_device("device", "7", "sw-07", settings);
+    let package = Package {
+        tree: Some(tree),
+        servers: Some(vec![server]),
+        ..Package::default()
+    };
+    // The files have to be read before they can be written.
+    computer.current().await;
+    let storage = &computer.storage;
+    let tree = package.tree.clone().unwrap();
+    storage.save_tree(tree.into()).await.unwrap();
+    let servers = package.servers.clone().unwrap();
+    storage.save_servers(servers).await.unwrap();
+    (package, web, [first, second])
+}
+
+#[tokio::test]
+async fn own_logins_go_with_an_encrypted_export_only() {
+    let (first, second) = (Computer::new(), Computer::new());
+    let (package, web, [login, of_device]) = with_own_logins(&first).await;
+    assert_eq!(package.used_credentials(), [login, of_device].into());
+    for name in ["config/connections.toml", "config/inventories.toml"] {
+        let file = first.file(name).unwrap();
+        assert!(!contains(&file, "MARKER") && !contains(&file, "deploy"));
+    }
+    let path = first.path("export.toml");
+    let plain = first.transfer.export_plain(package.clone(), path.clone());
+    plain.await.unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert!(!contains(&bytes, "MARKER") && !contains(&bytes, "deploy"));
+
+    let used = package.used_credentials();
+    let secrets = first.vault.take_out(used, [].into(), MASTER.into());
+    let secrets = secrets.await.unwrap();
+    let contents = Contents { package, secrets };
+    let path = first.path("export.ropewalk");
+    let export = first
+        .transfer
+        .export_encrypted(contents.clone(), PASSPHRASE.into(), path.clone());
+    export.await.unwrap();
+    assert!(!contains(&fs::read(&path).unwrap(), "MARKER"));
+
+    second.vault.create(MASTER.into()).await.unwrap();
+    let received = second.transfer.receive(path).await.unwrap();
+    let opened = second.transfer.open(received, Some(PASSPHRASE.into()));
+    let opened = opened.await.unwrap();
+    let plan = Plan::new(opened.clone(), &second.current().await);
+    let names: Vec<_> = plan.entries.iter().map(|entry| &*entry.name).collect();
+    assert!(names.contains(&"Own login of web"), "{names:?}");
+    assert!(names.contains(&"Own login of HQ / sw-07"), "{names:?}");
+    second.import(opened, &Decisions::default()).await;
+    let tree = second.storage.load_tree().await.unwrap();
+    let found = tree.get(web).unwrap().settings.login.clone();
+    assert_eq!(found, Some(Login::Own { id: login }));
+    let secrets = second.vault.secrets().unwrap();
+    assert_eq!(password_of(&secrets, login), PASSWORD);
+    // Still offered to nobody else.
+    assert!(second.vault.list().unwrap().is_empty());
+    // Everything in the file is replaced, but not logins of other entries.
+    let mine = second.vault.save(None, own_login("mine")).await.unwrap();
+    let replace = Decisions {
+        replace: true,
+        ..Decisions::default()
+    };
+    second.import(contents, &replace).await;
+    assert!(second.vault.get(mine).is_ok());
+}
+
+#[tokio::test]
+async fn unused_own_logins_are_removed() {
+    let computer = Computer::new();
+    let (_, web, [login, of_device]) = with_own_logins(&computer).await;
+    let (vault, transfer) = (&computer.vault, &computer.transfer);
+    let shared = vault.save(None, credential("a", "a")).await.unwrap();
+    let kept = vault.save(None, own_login("kept")).await.unwrap();
+    // Both are named in the files, and one by the window.
+    let forget = || transfer.forget_unused_logins([kept].into());
+    assert_eq!(forget().await, Ok(0));
+    // An import makes a copy of the file, which can be brought back.
+    let mut tree = Tree::default();
+    tree.add(folder("imported", None)).unwrap();
+    computer
+        .import(only_tree(tree), &Decisions::default())
+        .await;
+    let mut tree = computer.storage.load_tree().await.unwrap();
+    tree.remove(&[web]);
+    computer
+        .storage
+        .save_tree(tree.clone().into())
+        .await
+        .unwrap();
+    assert_eq!(forget().await, Ok(0));
+    // With the next import, that copy is gone.
+    let mut more = Tree::default();
+    more.add(folder("more", None)).unwrap();
+    computer
+        .import(only_tree(more), &Decisions::default())
+        .await;
+    vault.lock();
+    assert_eq!(forget().await, Ok(0));
+    vault.unlock(MASTER.into()).await.unwrap();
+    assert_eq!(forget().await, Ok(1));
+    assert!(vault.get(login).is_err());
+    for id in [of_device, kept, shared] {
+        assert!(vault.get(id).is_ok());
+    }
+    // A file that cannot be read may name them, so nothing is removed.
+    fs::remove_file(computer.path("config/inventories.toml")).unwrap();
+    fs::create_dir(computer.path("config/inventories.toml")).unwrap();
+    assert!(forget().await.is_err());
+    assert!(vault.get(of_device).is_ok());
 }

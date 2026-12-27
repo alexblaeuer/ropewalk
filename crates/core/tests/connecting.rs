@@ -618,6 +618,7 @@ async fn a_jump_host_with_a_credential() {
         name: "Jump".into(),
         user: "from-vault".into(),
         secret: Secret::Password("first".into()),
+        is_own: false,
     };
     let mut user = fixture.start(options, &[("Behind", "third")]);
     user.credentials.insert(id, Arc::new(credential));

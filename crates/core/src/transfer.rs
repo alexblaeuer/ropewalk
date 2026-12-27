@@ -127,10 +127,22 @@ impl Package {
         tree.chain(templates).chain(servers)
     }
 
-    /// The credentials that something in here uses.
+    /// The credentials that something in here uses, also those that belong to
+    /// one entry.
     pub fn used_credentials(&self) -> BTreeSet<Id> {
         let logins = self.all_settings().filter_map(|s| s.login.as_ref());
         logins.filter_map(Login::credential).collect()
+    }
+
+    /// Names of the entries that use this credential themselves.
+    fn users_of(&self, credential: Id) -> Vec<String> {
+        let tree = self.tree.iter().flat_map(|tree| {
+            let ids = tree.uses_of_credential(credential).into_iter();
+            ids.filter_map(|id| Some(tree.get(id)?.name.clone()))
+        });
+        let servers = self.servers.iter().flatten();
+        let servers = servers.flat_map(|server| server.uses(|s| s.uses_credential(credential)));
+        tree.chain(servers).collect()
     }
 
     /// The jump hosts that something in here uses, but that are not included.

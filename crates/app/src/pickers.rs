@@ -1,4 +1,5 @@
-//! Fields to choose a credential from the vault or a key from the SSH agent.
+//! Fields to choose a credential from the vault or a key from the SSH agent, and
+//! to enter a login for one entry.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -6,6 +7,7 @@ use std::sync::Arc;
 
 use gtk::glib;
 use gtk::prelude::*;
+use ropewalk_core::settings::Login;
 use ropewalk_core::tree::Id;
 use ropewalk_core::vault::{Credential, Status};
 
@@ -149,6 +151,91 @@ impl CredentialPicker {
                 picker.chosen.set(Some(id));
                 picker.show();
                 (picker.changed)();
+            }
+        });
+    }
+}
+
+/// The login that belongs to one entry, in words, and a button to enter it.
+pub struct OwnLogin {
+    pub root: gtk::Box,
+    safe: Rc<Safe>,
+    chosen: Cell<Option<Id>>,
+    text: gtk::Label,
+    /// "Enter…", "Change…" or "Unlock…"
+    button: gtk::Button,
+    changed: Changed,
+}
+
+impl OwnLogin {
+    pub fn new(safe: &Rc<Safe>, changed: impl Fn() + 'static) -> Rc<Self> {
+        let own = Rc::new(Self {
+            root: gtk::Box::builder().spacing(6).build(),
+            safe: safe.clone(),
+            chosen: Cell::default(),
+            text: note(""),
+            button: gtk::Button::new(),
+            changed: Box::new(changed),
+        });
+        own.text.set_hexpand(true);
+        own.root.append(&own.text);
+        own.root.append(&own.button);
+        own.show();
+        let weak = Rc::downgrade(&own);
+        own.button.connect_clicked(move |_| {
+            if let Some(own) = weak.upgrade() {
+                own.enter_or_unlock();
+            }
+        });
+        let weak = Rc::downgrade(&own);
+        safe.on_change(move || {
+            let own = weak.upgrade();
+            if let Some(own) = &own {
+                own.show();
+            }
+            own.is_some()
+        });
+        own
+    }
+
+    pub fn chosen(&self) -> Option<Id> {
+        self.chosen.get()
+    }
+
+    pub fn choose(&self, id: Id) {
+        self.chosen.set(Some(id));
+        self.show();
+    }
+
+    fn is_locked(&self) -> bool {
+        self.chosen.get().is_some() && self.safe.vault.status() == Status::Locked
+    }
+
+    fn show(&self) {
+        let text = match self.chosen.get() {
+            Some(id) => words::login(&Login::Own { id }, &self.safe.vault),
+            None => "Not entered yet.".into(),
+        };
+        self.text.set_label(&text);
+        self.button.set_label(match self.chosen.get() {
+            _ if self.is_locked() => "Unlock…",
+            Some(_) => "Change…",
+            None => "Enter…",
+        });
+    }
+
+    fn enter_or_unlock(self: &Rc<Self>) {
+        let (weak, safe) = (Rc::downgrade(self), self.safe.clone());
+        let (is_locked, id) = (self.is_locked(), self.chosen.get());
+        glib::spawn_future_local(async move {
+            if is_locked {
+                safe.open(true).await;
+                return;
+            }
+            let entered = credentials::edit_own(&safe, id).await;
+            if let (Some(id), Some(own)) = (entered, weak.upgrade()) {
+                own.choose(id);
+                (own.changed)();
             }
         });
     }

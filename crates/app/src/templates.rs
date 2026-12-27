@@ -43,12 +43,13 @@ pub fn show(safe: &Rc<Safe>) {
     });
 }
 
-/// Offers to save a new template that was made from a connection.
-pub fn save_as(safe: &Rc<Safe>, template: Template) {
+/// Offers to save a new template that was made from a connection. `remark` is
+/// shown at the top.
+pub fn save_as(safe: &Rc<Safe>, template: Template, remark: Option<&'static str>) {
     let safe = safe.clone();
     glib::spawn_future_local(async move {
         if is_usable(&safe).await {
-            let name = edit(&safe, "Save as template", template, false).await;
+            let name = edit(&safe, "Save as template", remark, template, false).await;
             if let Some((_, name)) = name {
                 safe.say(&format!(
                     "Saved the template “{name}”. “New connection” offers it."
@@ -63,11 +64,12 @@ pub fn save_as(safe: &Rc<Safe>, template: Template) {
 async fn edit(
     safe: &Rc<Safe>,
     heading: &str,
+    remark: Option<&str>,
     mut template: Template,
     over: bool,
 ) -> Option<(Id, String)> {
     loop {
-        let editor = Editor::new(heading, template, safe);
+        let editor = Editor::new(heading, remark, template, safe);
         if safe.ask(editor.dialog.clone(), over).await != CONTINUE {
             return None;
         }
@@ -259,7 +261,7 @@ impl Manager {
         let manager = self.clone();
         glib::spawn_future_local(async move {
             let before = manager.selected().map(|template| template.id);
-            let saved = edit(&manager.safe, heading, template, true).await;
+            let saved = edit(&manager.safe, heading, None, template, true).await;
             manager.refresh_and_focus(saved.map(|(id, _)| id).or(before));
         });
     }
@@ -303,10 +305,10 @@ struct Editor {
 }
 
 impl Editor {
-    fn new(heading: &str, template: Template, safe: &Rc<Safe>) -> Rc<Self> {
+    fn new(heading: &str, remark: Option<&str>, template: Template, safe: &Rc<Safe>) -> Rc<Self> {
         let tree = safe.library.tree();
         let editor = Rc::new_cyclic(|weak: &Weak<Self>| Self {
-            dialog: save_dialog(heading, None),
+            dialog: save_dialog(heading, remark),
             id: template.id,
             safe: safe.clone(),
             name: entry(&template.name),
