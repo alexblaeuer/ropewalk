@@ -161,6 +161,20 @@ pub fn button_text(lines: &Lines, sessions: usize) -> String {
     }
 }
 
+/// What is asked before a text is pasted. Line breaks at the end do not count
+/// as lines, but they matter: the server may run what is before them.
+pub fn paste_question(text: &str) -> String {
+    let is_break = ['\n', '\r'];
+    let content = text.trim_end_matches(is_break);
+    let breaks = content.matches(is_break).count() - content.matches("\r\n").count();
+    match breaks {
+        _ if text.is_empty() => "No text to paste".to_owned(),
+        0 if text.contains(is_break) => "Paste text with a line break?".to_owned(),
+        0 => "Paste 1 line?".to_owned(),
+        breaks => format!("Paste {} lines?", breaks + 1),
+    }
+}
+
 /// What the Send button has done.
 pub fn report(sent: usize, skipped: &[String]) -> String {
     let all = sent + skipped.len();
@@ -346,6 +360,16 @@ mod tests {
             report(7, &["db-02".into()]),
             "Sent to 7 of 8. Skipped: db-02."
         );
+    }
+
+    #[test]
+    fn asks_before_pasting() {
+        assert_eq!(paste_question("a\nb\nc"), "Paste 3 lines?");
+        assert_eq!(paste_question("a\r\n\r\nb\rc\r\n"), "Paste 4 lines?");
+        assert_eq!(paste_question("a\n"), "Paste text with a line break?");
+        assert_eq!(paste_question("\n\n"), "Paste text with a line break?");
+        assert_eq!(paste_question("a"), "Paste 1 line?");
+        assert_eq!(paste_question(""), "No text to paste");
     }
 
     #[test]

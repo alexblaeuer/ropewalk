@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{glib, pango};
-use ropewalk_core::broadcast::{Message, button_text};
+use ropewalk_core::broadcast::{Lines, Message, button_text, paste_question};
 use ropewalk_core::session::{HostKeyChoice, HostKeyProblem, HostKeyPrompt, Prompt, SecretKind};
 use secrecy::SecretString;
 
@@ -350,78 +350,118 @@ fn question(prompt: Prompt) -> adw::AlertDialog {
     }
 }
 
-/// Asks before several lines are pasted, and shows them.
-pub fn paste(text: &str, confirmed: impl FnOnce() + 'static) -> adw::AlertDialog {
-    let lines = text.trim_end_matches(['\n', '\r']).lines().count();
-    let heading = if lines == 1 {
-        "Paste text with a line break?".to_owned()
-    } else {
-        format!("Paste {lines} lines?")
-    };
-    let dialog = adw::AlertDialog::new(
-        Some(&heading),
-        Some("The server may run each line at once."),
-    );
-    dialog.set_extra_child(Some(&show_text(text)));
+/// Asks before several lines are pasted. `confirmed` gets the text as it was
+/// shown last.
+pub fn paste(text: &str, confirmed: impl FnOnce(&str) + 'static) -> adw::AlertDialog {
+    let dialog = adw::AlertDialog::new(None, Some("The server may run each line at once."));
     dialog.add_responses(&[(CANCEL, "Cancel"), (CONTINUE, "Paste")]);
     dialog.set_default_response(Some(CONTINUE));
     dialog.set_close_response(CANCEL);
     dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Suggested);
+    let buffer = edit_text(&dialog, "Text to paste", text, |dialog, text| {
+        dialog.set_heading(Some(&paste_question(text)));
+        dialog.set_response_enabled(CONTINUE, !text.is_empty());
+    });
     answer(&dialog, move |response| {
         if response == CONTINUE {
-            confirmed();
+            confirmed(&all_text(&buffer));
         }
     });
     dialog
 }
 
-/// Asks before something is sent to many sessions, and shows both.
+/// Asks before something is sent to many sessions, and shows both. `confirmed`
+/// gets what was shown last.
 pub fn send(
     names: &[&str],
-    message: &Message,
-    confirmed: impl FnOnce() + 'static,
+    message: Message,
+    confirmed: impl FnOnce(Message) + 'static,
 ) -> adw::AlertDialog {
-    let (heading, what) = match message {
-        Message::Lines(lines) => (
-            button_text(lines, names.len()),
-            "These sessions run each line at once",
-        ),
-        Message::Space => (
-            format!("Send a space to {}", names.len()),
-            "These sessions get a space without Enter",
-        ),
+    let count = names.len();
+    let what = match message {
+        Message::Lines(_) => "These sessions run each line at once",
+        Message::Space => "These sessions get a space without Enter",
     };
-    let body = format!("{what}:\n{}", names.join(", "));
-    let dialog = confirm(&format!("{heading}?"), &body, "Send", confirmed);
-    if let Message::Lines(lines) = message
-        && !lines.text().is_empty()
-    {
-        dialog.set_extra_child(Some(&show_text(lines.text())));
-    }
-    // Holding Ctrl+Enter a little too long must not answer this.
+    let dialog = adw::AlertDialog::new(None, Some(&format!("{what}:\n{}", names.join(", "))));
+    dialog.add_responses(&[(CANCEL, "Cancel"), (CONTINUE, "Send")]);
+    dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Suggested);
+    // Holding Ctrl+Enter a little too long must not send.
     dialog.set_default_response(Some(CANCEL));
+    dialog.set_close_response(CANCEL);
+    let heading = move |lines: &Lines| format!("{}?", button_text(lines, count));
+    let buffer = match &message {
+        Message::Lines(lines) if !lines.text().is_empty() => Some(edit_text(
+            &dialog,
+            "Lines to send",
+            lines.text(),
+            move |dialog, text| dialog.set_heading(Some(&heading(&Lines::new(text)))),
+        )),
+        Message::Lines(lines) => {
+            dialog.set_heading(Some(&heading(lines)));
+            None
+        }
+        Message::Space => {
+            dialog.set_heading(Some(&format!("Send a space to {count}?")));
+            None
+        }
+    };
+    answer(&dialog, move |response| {
+        if response == CONTINUE {
+            confirmed(match buffer {
+                Some(buffer) => Message::Lines(Lines::new(&all_text(&buffer))),
+                None => message,
+            });
+        }
+    });
     dialog
 }
 
-fn show_text(text: &str) -> gtk::ScrolledWindow {
+fn all_text(buffer: &gtk::TextBuffer) -> glib::GString {
+    let (start, end) = buffer.bounds();
+    buffer.text(&start, &end, false)
+}
+
+/// Adds a box with text that can be changed. `changed` is called at once and
+/// after each change. The text can contain secrets.
+fn edit_text(
+    dialog: &adw::AlertDialog,
+    label: &str,
+    text: &str,
+    changed: impl Fn(&adw::AlertDialog, &str) + 'static,
+) -> gtk::TextBuffer {
     let view = gtk::TextView::builder()
-        .editable(false)
-        .cursor_visible(false)
         .monospace(true)
+        .accepts_tab(false)
+        .input_hints(gtk::InputHints::NO_SPELLCHECK | gtk::InputHints::PRIVATE)
         .top_margin(8)
         .bottom_margin(8)
         .left_margin(8)
         .right_margin(8)
         .build();
-    view.buffer().set_text(text);
-    gtk::ScrolledWindow::builder()
+    view.update_property(&[gtk::accessible::Property::Label(label)]);
+    let buffer = view.buffer();
+    buffer.set_enable_undo(false);
+    buffer.set_text(text);
+    buffer.place_cursor(&buffer.start_iter());
+    changed(dialog, text);
+    let weak = dialog.downgrade();
+    buffer.connect_changed(move |buffer| {
+        if let Some(dialog) = weak.upgrade() {
+            changed(&dialog, &all_text(buffer));
+        }
+    });
+    let scrolled = gtk::ScrolledWindow::builder()
         .child(&view)
         .min_content_height(120)
         .max_content_height(320)
         .propagate_natural_height(true)
         .width_request(480)
         .has_frame(true)
-        .build()
+        .build();
+    dialog.set_extra_child(Some(&scrolled));
+    // Enter answers the question, unless the user goes to the text.
+    dialog.set_focus(dialog.default_widget().as_ref());
+    buffer
 }
 
 fn host_key(prompt: &HostKeyPrompt) -> adw::AlertDialog {

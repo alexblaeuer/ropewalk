@@ -723,13 +723,14 @@ impl Workspace {
             return;
         }
         let names: Vec<_> = targets.receiving.iter().map(|t| t.name.as_str()).collect();
-        let (weak, confirmed) = (Rc::downgrade(self), message.clone());
+        let weak = Rc::downgrade(self);
         let known = targets.clone();
-        self.dialogs.show(dialogs::send(&names, &message, move || {
-            if let Some(workspace) = weak.upgrade() {
-                workspace.send_now(&known.receiving, &known.skipped, confirmed);
-            }
-        }));
+        self.dialogs
+            .show(dialogs::send(&names, message, move |message| {
+                if let Some(workspace) = weak.upgrade() {
+                    workspace.send_now(&known.receiving, &known.skipped, message);
+                }
+            }));
     }
 
     /// Some may have been disconnected or closed since they were listed.
