@@ -61,6 +61,15 @@ pub struct CommandBar {
     callback: Box<dyn Fn(Request)>,
 }
 
+fn choice_name(choice: &Choice) -> &'static str {
+    match choice {
+        Choice::Active => "Active session",
+        Choice::Tab => "Sessions in active tab",
+        Choice::Chosen(_) => "Chosen sessions",
+        Choice::All => "All sessions",
+    }
+}
+
 /// The most important keys, first the one that is needed most.
 fn help_text() -> String {
     format!(
@@ -330,11 +339,7 @@ impl CommandBar {
         let changed = kind(&self.choice.borrow()) != kind(choice) || *self.tabs.borrow() != tabs;
         self.choice.replace(choice.clone());
         self.tabs.replace(tabs);
-        self.target_name.set_label(match choice {
-            Choice::Tab => "Panes in this tab",
-            Choice::All => "All sessions",
-            Choice::Chosen(_) => "Chosen sessions",
-        });
+        self.target_name.set_label(choice_name(choice));
         let skipped: Vec<_> = targets.skipped.iter().map(|t| t.name.as_str()).collect();
         self.not_connected.set_label(&match skipped.len() {
             0 => String::new(),
@@ -383,23 +388,29 @@ impl CommandBar {
             self.list.remove(&child);
         }
         let choice = self.choice.borrow().clone();
-        let all = gtk::CheckButton::with_label("All sessions");
-        let tab = gtk::CheckButton::with_label("Panes in this tab");
-        let chosen = gtk::CheckButton::with_label("Chosen sessions");
+        let button = |choice| gtk::CheckButton::with_label(choice_name(&choice));
+        let active = button(Choice::Active);
+        let tab = button(Choice::Tab);
+        let chosen = button(Choice::Chosen(BTreeSet::new()));
+        let all = button(Choice::All);
         // The arrow keys choose each one they pass, and choosing sessions starts
         // with the current targets. So "all" must not come in between.
-        for button in [&tab, &chosen, &all] {
+        for button in [&active, &tab, &chosen, &all] {
             self.list.append(button);
         }
-        all.set_group(Some(&tab));
-        chosen.set_group(Some(&tab));
-        match &choice {
-            Choice::Tab => tab.set_active(true),
-            Choice::All => all.set_active(true),
-            Choice::Chosen(_) => chosen.set_active(true),
+        for button in [&tab, &chosen, &all] {
+            button.set_group(Some(&active));
         }
+        let current = match &choice {
+            Choice::Active => &active,
+            Choice::Tab => &tab,
+            Choice::Chosen(_) => &chosen,
+            Choice::All => &all,
+        };
+        current.set_active(true);
         type Make = fn(&CommandBar) -> Choice;
-        let makes: [(&gtk::CheckButton, Make); 3] = [
+        let makes: [(&gtk::CheckButton, Make); 4] = [
+            (&active, |_| Choice::Active),
             (&tab, |_| Choice::Tab),
             (&all, |_| Choice::All),
             // Starts with those that are targets now.
@@ -417,11 +428,7 @@ impl CommandBar {
         if let Choice::Chosen(panes) = &choice {
             self.fill_sessions(panes, &chosen);
         }
-        match &choice {
-            Choice::Tab => tab.grab_focus(),
-            Choice::All => all.grab_focus(),
-            Choice::Chosen(_) => chosen.grab_focus(),
-        };
+        current.grab_focus();
     }
 
     fn fill_sessions(self: &Rc<Self>, chosen: &BTreeSet<PaneId>, below: &gtk::CheckButton) {

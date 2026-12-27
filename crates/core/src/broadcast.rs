@@ -17,8 +17,10 @@ const HISTORY_LENGTH: usize = 100;
 /// Which panes the user wants to reach.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Choice {
-    /// The panes in the tab that is shown.
+    /// The active pane of the tab that is shown.
     #[default]
+    Active,
+    /// All panes in the tab that is shown.
     Tab,
     All,
     /// Panes that no longer exist are ignored.
@@ -32,6 +34,8 @@ pub struct Candidate {
     pub name: String,
     /// It is in the tab that is shown.
     pub in_tab: bool,
+    /// It is the active one of its tab. Each tab has one.
+    pub active: bool,
     pub connected: bool,
 }
 
@@ -54,6 +58,7 @@ impl Choice {
         let mut targets = Targets::default();
         for candidate in panes {
             let wanted = match self {
+                Self::Active => candidate.in_tab && candidate.active,
                 Self::Tab => candidate.in_tab,
                 Self::All => true,
                 Self::Chosen(chosen) => chosen.contains(&candidate.pane),
@@ -232,6 +237,7 @@ impl History {
 mod tests {
     use super::*;
 
+    /// Two tabs, whose first panes are the active ones.
     fn candidates() -> Vec<Candidate> {
         [
             (1, "web-01", true, true),
@@ -243,6 +249,7 @@ mod tests {
             pane,
             name: name.into(),
             in_tab,
+            active: pane % 2 == 1,
             connected,
         })
         .into()
@@ -256,7 +263,7 @@ mod tests {
 
     #[test]
     fn picks_the_targets() {
-        assert_eq!(picked(&Choice::default()), (vec![1], vec![2]));
+        assert_eq!(picked(&Choice::Tab), (vec![1], vec![2]));
         assert_eq!(picked(&Choice::All), (vec![1, 3], vec![2, 4]));
         assert_eq!(picked(&Choice::Chosen([3, 4].into())), (vec![3], vec![4]));
         // A pane that was closed.
@@ -268,6 +275,22 @@ mod tests {
     }
 
     #[test]
+    fn by_default_only_the_active_session_is_a_target() {
+        assert_eq!(picked(&Choice::default()), (vec![1], vec![]));
+        let mut panes = candidates();
+        let mut pick = |change: fn(&mut Candidate)| {
+            panes.iter_mut().for_each(change);
+            let targets = Choice::Active.pick(&panes);
+            let ids = |targets: Vec<Target>| targets.iter().map(|t| t.pane).collect::<Vec<_>>();
+            (ids(targets.receiving), ids(targets.skipped))
+        };
+        // Another tab, then another pane, which is not connected.
+        assert_eq!(pick(|pane| pane.in_tab = !pane.in_tab), (vec![3], vec![]));
+        assert_eq!(pick(|pane| pane.active = !pane.active), (vec![], vec![4]));
+        assert_eq!(pick(|pane| pane.in_tab = false), (vec![], vec![]));
+    }
+
+    #[test]
     fn asks_above_five_connected_sessions() {
         let targets = |connected: u64| {
             let panes: Vec<_> = (0..20)
@@ -275,6 +298,7 @@ mod tests {
                     pane,
                     name: String::new(),
                     in_tab: true,
+                    active: pane == 0,
                     connected: pane < connected,
                 })
                 .collect();

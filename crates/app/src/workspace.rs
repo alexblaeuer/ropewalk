@@ -635,6 +635,7 @@ impl Workspace {
                             pane: pane.id,
                             name: pane.name(),
                             in_tab: selected.as_ref() == Some(&page),
+                            active: pane.id == tab.active.get(),
                             connected: pane.is_connected(),
                         })
                         .collect(),

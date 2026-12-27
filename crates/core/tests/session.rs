@@ -912,6 +912,7 @@ async fn lines_reach_exactly_the_chosen_sessions_in_order() {
             pane,
             name: format!("host-{pane}"),
             in_tab: true,
+            active: true,
             connected: pane != 3,
         })
         .collect();
