@@ -5,7 +5,10 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{glib, pango};
-use ropewalk_core::highlight::{HighlightSet, Ink, MAX_RULES, Rule, RuleError, SetError};
+use ropewalk_core::highlight::{
+    HighlightSet, Included, Ink, MAX_RULES, Restore, Rule, RuleError, SetError, included_state,
+    restore_included,
+};
 use ropewalk_core::tree::Id;
 
 use crate::dialogs::{self, CANCEL, CONTINUE};
@@ -15,10 +18,13 @@ use crate::style::{self, Terminal};
 use crate::words;
 
 const SAMPLE: &str = "\
-Dec 26 10:15:02 core-01: interface 0/1 is down, 3 errors
-Dec 26 10:15:09 core-01: interface 0/1 is up
-warning: disk usage at 91 %, backup failed
-CRITICAL: login refused for user admin";
+GigabitEthernet1/0/1 is up, line protocol is up (connected)
+GigabitEthernet1/0/2 is down, line protocol is down (err-disabled)
+     12 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored
+%LINK-3-UPDOWN: Interface GigabitEthernet1/0/2, changed state to down";
+
+/// The answer "Add as a copy".
+const COPY: &str = "copy";
 
 // List
 
@@ -30,6 +36,8 @@ struct Manager {
     edit: gtk::Button,
     duplicate: gtk::Button,
     delete: gtk::Button,
+    /// Brings back the included set.
+    restore: gtk::Button,
 }
 
 /// Shows all highlight sets.
@@ -69,6 +77,7 @@ async fn manage(safe: &Rc<Safe>) {
         edit: button("Edit…"),
         duplicate: button("Duplicate…"),
         delete: button("Delete…"),
+        restore: button(""),
     });
     manager
         .list
@@ -100,6 +109,8 @@ async fn manage(safe: &Rc<Safe>) {
         .build();
     content.append(&scrolled);
     content.append(&buttons);
+    manager.restore.set_halign(gtk::Align::Start);
+    content.append(&manager.restore);
     dialog.set_extra_child(Some(&content));
 
     manager.refresh(None);
@@ -145,6 +156,10 @@ async fn manage(safe: &Rc<Safe>) {
     connect(&manager.delete, |manager| {
         let manager = manager.clone();
         glib::spawn_future_local(async move { manager.delete_selected().await });
+    });
+    connect(&manager.restore, |manager| {
+        let manager = manager.clone();
+        glib::spawn_future_local(async move { manager.restore_included().await });
     });
     let row = manager.list.selected_row().and_upcast::<gtk::Widget>();
     dialog.set_focus(Some(row.as_ref().unwrap_or(manager.new.upcast_ref())));
@@ -207,6 +222,62 @@ impl Manager {
         let row = self.list.row_at_index(at.unwrap_or(0) as i32);
         self.list.select_row(row.as_ref());
         self.enable();
+        self.show_restore(included_state(&sets));
+    }
+
+    fn show_restore(&self, state: Included) {
+        let name = HighlightSet::cisco_ios_xe().name;
+        // Only for a changed set, there is a question first.
+        let more = if state == Included::Changed {
+            "…"
+        } else {
+            ""
+        };
+        self.restore.set_label(&format!("Restore “{name}”{more}"));
+        self.restore.set_sensitive(state != Included::Unchanged);
+        self.restore.set_tooltip_text(Some(match state {
+            Included::Unchanged => "The included set is there and was not changed",
+            Included::Changed => "The set is not the same as in this version of Ropewalk",
+            Included::Missing => "Adds the included set again. Your own sets stay as they are",
+        }));
+    }
+
+    async fn restore_included(&self) {
+        let library = &self.safe.library;
+        let included = HighlightSet::cisco_ios_xe();
+        let sets = library.highlight_sets();
+        let mut how = Restore::Replace;
+        if included_state(&sets) == Included::Changed {
+            let current = sets.iter().find(|set| set.id == included.id);
+            let current = current.map_or(included.name.as_str(), |set| &set.name);
+            let heading = format!("Restore the highlight set “{}”?", included.name);
+            let body = format!(
+                "“{current}” is not the same as the set in this version of Ropewalk.\n\n\
+                 If you replace it, your changes to it are lost, and everything that uses it \
+                 gets the original rules. You cannot undo this.\n\n\
+                 As a copy, the original is added as another set, and nothing uses it yet."
+            );
+            let dialog = adw::AlertDialog::new(Some(&heading), Some(&body));
+            dialog.add_responses(&[
+                (CANCEL, "Cancel"),
+                (COPY, "Add as a copy"),
+                (CONTINUE, "Replace"),
+            ]);
+            dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Destructive);
+            dialog.set_default_response(Some(CANCEL));
+            dialog.set_close_response(CANCEL);
+            how = match self.safe.ask(dialog, true).await.as_str() {
+                CONTINUE => Restore::Replace,
+                COPY => Restore::Copy,
+                _ => return,
+            };
+        }
+        let mut sets = library.highlight_sets();
+        let id = restore_included(&mut sets, how);
+        if self.save(sets).await {
+            self.safe.say("Restored the highlight set.");
+        }
+        self.refresh_and_focus(Some(id));
     }
 
     /// The row and the button that had the keyboard are gone or were disabled
@@ -295,7 +366,12 @@ impl Manager {
             body +=
                 "\nThese will have no highlighting, and neither will what inherits from them.\n";
         }
-        body += "You cannot undo this.";
+        body += if set.id == HighlightSet::cisco_ios_xe().id {
+            "You can restore this set as it came with Ropewalk, but not your changes to it, and \
+             not where it is chosen."
+        } else {
+            "You cannot undo this."
+        };
         let heading = format!("Delete the highlight set “{}”?", set.name);
         let dialog = dialogs::delete(&heading, &body, || {});
         dialog.set_default_response(Some(CANCEL));

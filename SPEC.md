@@ -391,7 +391,10 @@ Test: every algorithm on its own against the test server, allowed and not allowe
 
 ### Keyword highlighting
 - A highlight set is a named list of rules: text or regular expression, whole word, match case, text colour, background colour, bold. The first matching rule wins.
-- One set called "Common" is included (error, failed, critical, down, up and similar). It is not assigned to anything by default **[assumed]**.
+- One set called "Cisco IOS XE" is included: port and neighbour states, log messages by level, counters that are not 0, power and temperature, answers to wrong commands, and the prompt in a different colour for user, privileged and configuration mode. It is not assigned to anything by default.
+- The included set is there as long as there is no `highlights.toml`. Existing files are never changed by a new version.
+- A button in the list of highlight sets restores the included set as it is in the installed version. A deleted set is added again. For a changed or renamed one, the user chooses: replace it, so that everything using it keeps it, or add the original as a copy. Other sets are never changed. If the name is taken, the restored set gets a number after its name.
+- A rule without colours is allowed. Placed first, it keeps others from colouring harmless uses of a word, for example "directly connected".
 - The rule editor shows the result on sample text and rejects invalid expressions.
 - VTE cannot colour matches permanently, so colour codes are inserted into the output before `feed()`:
   - Parse the output with `vte_parser` to know the current colours, the cursor movement and whether a full-screen program is active.

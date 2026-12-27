@@ -942,11 +942,11 @@ async fn lines_reach_exactly_the_chosen_sessions_in_order() {
 #[tokio::test]
 async fn highlighting_changes_the_screen_but_not_the_log() {
     let mut setup = Setup::password("right");
-    setup.greeting = Some("an error here\r\n\x1b[?1049herror\r\n\x1b[?1049l\r\n");
+    setup.greeting = Some("link down here\r\n\x1b[?1049hdown\r\n\x1b[?1049l\r\n");
     let server = TestServer::start(setup).await;
     let fixture = Fixture::new();
     let mut options = fixture.logged(server.port, Logging::Raw);
-    let set = HighlightSet::common().compile().unwrap();
+    let set = HighlightSet::cisco_ios_xe().compile().unwrap();
     options.highlighter = Some(Arc::new(set));
     let mut user = User::start(options, &["right"]);
     user.connected().await.unwrap();
@@ -956,20 +956,20 @@ async fn highlighting_changes_the_screen_but_not_the_log() {
     user.until_output("half").await;
     let shown = String::from_utf8(user.output.clone()).unwrap();
     assert!(
-        shown.contains("an \x1b[31merror\x1b[39m here\r\n"),
+        shown.contains("link \x1b[31mdown\x1b[39m here\r\n"),
         "{shown:?}"
     );
     assert!(
-        shown.contains("\x1b[?1049herror\r\n\x1b[?1049l"),
+        shown.contains("\x1b[?1049hdown\r\n\x1b[?1049l"),
         "{shown:?}"
     );
 
     // Another set applies to what follows.
     user.session.as_ref().unwrap().highlight(None);
     user.output.clear();
-    user.type_text("\nerror \n");
-    user.until_output("error \n").await;
-    assert_eq!(user.output, b"\nerror \n");
+    user.type_text("\ndown \n");
+    user.until_output("down \n").await;
+    assert_eq!(user.output, b"\ndown \n");
     // Ends the line for the server. Its answer to the new size shows that it got it.
     user.type_text("\r");
     user.session.as_ref().unwrap().resize(TerminalSize {
@@ -981,5 +981,5 @@ async fn highlighting_changes_the_screen_but_not_the_log() {
     user.end().await;
     let log = String::from_utf8(fixture.logs().remove(0)).unwrap();
     assert!(!log.contains("[31m"), "{log:?}");
-    assert!(log.contains("an error here\r\n\x1b[?1049herror"), "{log:?}");
+    assert!(log.contains("link down here\r\n\x1b[?1049hdown"), "{log:?}");
 }

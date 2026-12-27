@@ -151,7 +151,7 @@ fn full() -> (Contents, BTreeMap<&'static str, Id>) {
         sets: Some(vec![HighlightSet {
             id: set,
             name: "Mine".into(),
-            ..HighlightSet::common()
+            ..HighlightSet::cisco_ios_xe()
         }]),
         servers: Some(vec![inventory]),
         settings: Some(AppSettings::default()),

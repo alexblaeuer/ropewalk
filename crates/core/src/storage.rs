@@ -406,7 +406,7 @@ impl SetsFile {
         let compile = |sets| compile_sets(sets).map_err(|error| error.to_string());
         match self.0.load(|content: SetsContent| compile(content.sets))? {
             Some(sets) => Ok(sets),
-            None => self.compile(vec![HighlightSet::common()]),
+            None => self.compile(vec![HighlightSet::cisco_ios_xe()]),
         }
     }
 
@@ -1476,7 +1476,7 @@ mod tests {
         // The included set is there without a file, and can be deleted
         let plain = |sets: Vec<ReadySet>| sets.into_iter().map(|s| s.set).collect::<Vec<_>>();
         let mut sets = plain(file.load().unwrap());
-        assert_eq!(sets, [HighlightSet::common()]);
+        assert_eq!(sets, [HighlightSet::cisco_ios_xe()]);
         sets[0].name = "My \"set\"".into();
         sets[0].rules[0].pattern = r"^\d+'''\s\[x\]".into();
         file.save(sets.clone()).unwrap();
