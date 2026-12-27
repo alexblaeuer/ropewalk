@@ -235,10 +235,9 @@ impl Workspace {
         changed: impl Fn(&Self) + 'static,
     ) -> Rc<Self> {
         let view = adw::TabView::new();
-        // The other shortcuts of the tab view belong to the programs inside.
-        view.set_shortcuts(
-            adw::TabViewShortcuts::CONTROL_PAGE_UP | adw::TabViewShortcuts::CONTROL_PAGE_DOWN,
-        );
+        // Most of its shortcuts belong to the programs inside, and it would also
+        // change the tab behind an open dialog. See `next_tab`.
+        view.set_shortcuts(adw::TabViewShortcuts::empty());
         let menu = gio::Menu::new();
         menu.append(Some("Rename…"), Some("win.rename-tab"));
         menu.append(Some("Open again in new tab"), Some("win.repeat-tab"));
@@ -885,6 +884,25 @@ impl Workspace {
         if self.put_beside(new, pane.id, side) {
             self.select(id);
         }
+    }
+
+    /// As shown in the tab bar. After the last tab comes the first one.
+    pub fn next_tab(&self) {
+        self.go_to_tab(1);
+    }
+
+    pub fn previous_tab(&self) {
+        self.go_to_tab(-1);
+    }
+
+    fn go_to_tab(&self, step: i32) {
+        let Some(page) = self.view.selected_page() else {
+            return;
+        };
+        let position = self.view.page_position(&page) + step;
+        let count = self.view.n_pages();
+        self.view
+            .set_selected_page(&self.view.nth_page(position.rem_euclid(count)));
     }
 
     fn select(&self, pane: PaneId) {

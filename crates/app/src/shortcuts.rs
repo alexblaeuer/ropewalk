@@ -10,13 +10,15 @@ use crate::safe::Safe;
 
 /// Action of the window, key, and what it does. The window takes its shortcuts
 /// from here.
-pub const OF_THE_WINDOW: [(&str, &str, &str); 7] = [
+pub const OF_THE_WINDOW: [(&str, &str, &str); 9] = [
     (
         "open-selected",
         "<Control><Shift>t",
         "Open the selected entry in a new tab",
     ),
     ("quick-connect", "<Control><Shift>q", "Quick connect"),
+    ("next-tab", "<Control>Tab", "Next tab"),
+    ("previous-tab", "<Control><Shift>Tab", "Previous tab"),
     ("close-pane", "<Control><Shift>w", "Close pane"),
     ("split-right", "<Control><Shift>e", "Split right"),
     ("split-down", "<Control><Shift>o", "Split down"),
@@ -60,15 +62,11 @@ pub const OPEN_FOLDER: &str = "Right";
 /// Keys that work only in one place. The widgets there handle them.
 const ELSEWHERE: [Group; 6] = [
     (
-        "Tabs and panes",
-        &[
-            (&["<Control>Page_Down"], "Next tab"),
-            (&["<Control>Page_Up"], "Previous tab"),
-            (
-                &["<Alt>Left", "<Alt>Right", "<Alt>Up", "<Alt>Down"],
-                "Go to the pane on that side",
-            ),
-        ],
+        "Panes",
+        &[(
+            &["<Alt>Left", "<Alt>Right", "<Alt>Up", "<Alt>Down"],
+            "Go to the pane on that side",
+        )],
     ),
     (
         "In a terminal",

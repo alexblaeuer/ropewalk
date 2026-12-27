@@ -230,7 +230,7 @@ Default shortcuts **[assumed]**:
 | Close pane | Ctrl+Shift+W |
 | Split right / down | Ctrl+Shift+E / Ctrl+Shift+O |
 | Move between panes (terminal focused) | Alt+arrow keys |
-| Next / previous tab | Ctrl+PageDown / Ctrl+PageUp |
+| Next / previous tab, going round at both ends | Ctrl+Tab / Ctrl+Shift+Tab |
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V |
 | Find in scrollback | Ctrl+Shift+F |
 | Command bar | Ctrl+Shift+B |
