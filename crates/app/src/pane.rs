@@ -288,6 +288,7 @@ impl Pane {
         pane.connect_focus();
         pane.connect_drag();
         pane.connect_drop();
+        pane.explain_name();
         pane.show_name();
         pane.show_state();
         pane.show_look(Look::default());
@@ -302,8 +303,21 @@ impl Pane {
     fn show_name(&self) {
         let route = self.route.borrow();
         self.name_label.set_label(&route.name);
+    }
+
+    /// The address, unless it is the name and can be read there.
+    fn explain_name(self: &Rc<Self>) {
+        self.name_label.set_has_tooltip(true);
+        let weak = Rc::downgrade(self);
         self.name_label
-            .set_tooltip_text(Some(&route.target.to_string()));
+            .connect_query_tooltip(move |label, _, _, _, tooltip| {
+                let Some(pane) = weak.upgrade() else {
+                    return false;
+                };
+                let address = pane.route.borrow().target.to_string();
+                tooltip.set_text(Some(&address));
+                address != label.label().as_str() || label.layout().is_ellipsized()
+            });
     }
 
     /// Label, colours and highlighting follow the settings at once, unlike

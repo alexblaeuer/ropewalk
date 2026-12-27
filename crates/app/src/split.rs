@@ -11,28 +11,13 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
 use ropewalk_core::layout::{self, Axis, Size};
 
+use crate::help::explain_divider;
+
 /// Width of the visible divider, also set in the style sheet.
 pub const DIVIDER: i32 = 5;
 /// How far beside the divider a click still counts.
 const REACH: f64 = 3.0;
 const KEY_STEP: i32 = 20;
-
-/// Shows a help text on the divider only, not on what is beside it.
-pub fn explain_divider(paned: &gtk::Paned, thickness: i32, reach: f64, help: &'static str) {
-    paned.set_has_tooltip(true);
-    paned.connect_query_tooltip(move |paned, x, y, by_keyboard, tooltip| {
-        let is_row = paned.orientation() == gtk::Orientation::Horizontal;
-        let along = f64::from(if is_row { x } else { y });
-        let start = f64::from(paned.position());
-        let end = start + f64::from(thickness);
-        tooltip.set_text(Some(help));
-        if by_keyboard {
-            paned.is_focus()
-        } else {
-            (start - reach..=end + reach).contains(&along)
-        }
-    });
-}
 
 /// What the user did with the divider.
 pub enum Change {

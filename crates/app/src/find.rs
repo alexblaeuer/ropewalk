@@ -30,7 +30,6 @@ impl Find {
     pub fn new(vte: &vte4::Terminal) -> Rc<Self> {
         let entry = gtk::Entry::builder()
             .placeholder_text("Find in scrollback")
-            .tooltip_text("Find text on the screen and in what has scrolled away")
             .hexpand(true)
             .max_width_chars(40)
             .build();

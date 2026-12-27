@@ -524,7 +524,7 @@ pub fn logo(size: i32) -> gtk::DrawingArea {
 
 fn show_bar_button(button: &gtk::Button, is_open: bool) {
     let (label, help) = if is_open {
-        ("Hide command bar", "Give the space back to the sessions")
+        ("Hide command bar", "Hide the command bar")
     } else {
         ("Command bar", "Send commands to several sessions")
     };

@@ -9,7 +9,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
 
-use crate::split::explain_divider;
+use crate::help::explain_divider;
 
 const SMALLEST: i32 = 230;
 const LARGEST: i32 = 560;

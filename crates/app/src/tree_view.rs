@@ -13,7 +13,7 @@ use ropewalk_core::rows::{ConnectionId, Row, RowId};
 use ropewalk_core::settings::Label;
 use ropewalk_core::tree::{Id, Place, Tree};
 
-use crate::{icons, shortcuts, style, words};
+use crate::{help, icons, shortcuts, style, words};
 
 pub const ROW_HEIGHT: i32 = 24;
 /// Above the heading of an inventory server.
@@ -213,12 +213,7 @@ impl TreeRow {
         imp.name.set_xalign(0.0);
         imp.name.set_hexpand(true);
         imp.info.add_css_class("info");
-        // Only names that are cut off need a tooltip.
-        imp.name.set_has_tooltip(true);
-        imp.name.connect_query_tooltip(|name, _, _, _, tooltip| {
-            tooltip.set_text(Some(&name.label()));
-            name.layout().is_ellipsized()
-        });
+        help::show_if_cut(&imp.name);
         row.append(&imp.arrow);
         row.append(&imp.icon);
         imp.mark.add_css_class("label-mark");

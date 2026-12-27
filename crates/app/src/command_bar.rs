@@ -115,7 +115,6 @@ impl CommandBar {
             .child(&content)
             .popover(&popover)
             .direction(gtk::ArrowType::Up)
-            .tooltip_text("Choose which sessions receive the text")
             .css_classes(["flat"])
             .build();
         let not_connected = gtk::Label::builder()
@@ -387,9 +386,6 @@ impl CommandBar {
         let all = gtk::CheckButton::with_label("All sessions");
         let tab = gtk::CheckButton::with_label("Panes in this tab");
         let chosen = gtk::CheckButton::with_label("Chosen sessions");
-        tab.set_tooltip_text(Some("The sessions in the tab that is shown"));
-        all.set_tooltip_text(Some("The sessions in all tabs"));
-        chosen.set_tooltip_text(Some("Only the sessions that you tick here"));
         // The arrow keys choose each one they pass, and choosing sessions starts
         // with the current targets. So "all" must not come in between.
         for button in [&tab, &chosen, &all] {
@@ -448,7 +444,6 @@ impl CommandBar {
                 let button = gtk::CheckButton::builder()
                     .label(label)
                     .active(chosen.contains(&candidate.pane))
-                    .tooltip_text("Tick to send to this session")
                     .margin_start(24)
                     .build();
                 let (weak, pane) = (Rc::downgrade(self), candidate.pane);

@@ -69,7 +69,6 @@ impl TreePanel {
     ) -> Rc<Self> {
         let search = gtk::SearchEntry::builder()
             .placeholder_text("Search name or host")
-            .tooltip_text("Show only entries with this text in their name or host")
             .hexpand(true)
             .build();
         search.set_width_chars(8);
@@ -87,7 +86,6 @@ impl TreePanel {
         let problem_text = text_label("");
         let again = gtk::Button::builder()
             .label("Load again")
-            .tooltip_text("Read the file with the connections again")
             .action_name("win.reload")
             .halign(gtk::Align::Start)
             .build();
@@ -550,14 +548,17 @@ impl TreePanel {
                 "open-selected" if *label == "Open all" => {
                     shortcuts::with_keys("Open each connection in its own tab", name)
                 }
-                _ => shortcuts::with_keys(help_for(name), name),
+                _ => match help_for(name) {
+                    "" => String::new(),
+                    help => shortcuts::with_keys(help, name),
+                },
             };
             let button = gtk::Button::builder()
                 .label(*label)
-                .tooltip_text(help)
                 .action_name(*action)
                 .focus_on_click(false)
                 .build();
+            button.set_tooltip_text(Some(&help).filter(|help| !help.is_empty()).map(|h| &**h));
             if number == 0 {
                 button.add_css_class("suggested-action");
             }
@@ -1339,14 +1340,12 @@ fn text_label(text: &str) -> gtk::Label {
         .build()
 }
 
-/// What a button below the tree does.
+/// What a button below the tree does, if its label does not say it all.
 fn help_for(action: &str) -> &'static str {
     match action {
         "open-selected" => "Open in a new tab",
-        "open-in-split" => "Open next to the active session",
         "edit-selected" => "Change name, address or settings",
         "copy-to-local" => "Copy to the local inventory, where it can be changed",
-        "sync-server" => "Read the devices from this server again",
         _ => "",
     }
 }
