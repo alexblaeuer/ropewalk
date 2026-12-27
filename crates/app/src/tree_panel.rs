@@ -22,8 +22,8 @@ use crate::side_split::SideSplit;
 use crate::tree_view::{Entry, ROW_HEIGHT, Request, SECTION_SPACE, Section, TreeView};
 use crate::workspace::Workspace;
 use crate::{
-    bulk_dialog, copy_dialog, dialogs, edit_dialog, group_dialog, icons, inventories, templates,
-    window, words,
+    bulk_dialog, copy_dialog, dialogs, edit_dialog, group_dialog, icons, inventories, shortcuts,
+    templates, window, words,
 };
 
 /// Dragging the edge changes the width many times. Only the result is saved.
@@ -72,12 +72,9 @@ impl TreePanel {
             .hexpand(true)
             .build();
         search.set_width_chars(8);
-        let new_connection = icon_button(
-            &icons::new_connection(),
-            "New connection",
-            "win.new-connection",
-        );
-        let new_folder = icon_button(&icons::new_folder(), "New folder", "win.new-folder");
+        let new_connection =
+            icon_button(&icons::new_connection(), "New connection", "new-connection");
+        let new_folder = icon_button(&icons::new_folder(), "New folder", "new-folder");
         let top = gtk::Box::builder()
             .spacing(6)
             .css_classes(["search-row"])
@@ -541,12 +538,31 @@ impl TreePanel {
     /// The first one is the main one.
     fn add_buttons(&self, buttons: &[(&str, &str)]) {
         let row = gtk::Box::builder().spacing(6).margin_top(4).build();
+        let nothing_to_open = self.selected_connections().0.is_empty();
         for (number, (label, action)) in buttons.iter().enumerate() {
+            let name = action.trim_start_matches("win.");
+            let help = match name {
+                "open-selected" | "open-in-split" if nothing_to_open => {
+                    "There is no connection with an address to open".to_owned()
+                }
+                // The group itself belongs to the server and cannot be changed.
+                "edit-selected" if *label == "Settings" => {
+                    shortcuts::with_keys("Change the settings for all devices inside", name)
+                }
+                "open-selected" if *label == "Open all" => {
+                    shortcuts::with_keys("Open each connection in its own tab", name)
+                }
+                _ => match help_for(name) {
+                    "" => String::new(),
+                    help => shortcuts::with_keys(help, name),
+                },
+            };
             let button = gtk::Button::builder()
                 .label(*label)
                 .action_name(*action)
                 .focus_on_click(false)
                 .build();
+            button.set_tooltip_text(Some(&help).filter(|help| !help.is_empty()).map(|h| &**h));
             if number == 0 {
                 button.add_css_class("suggested-action");
             }
@@ -771,9 +787,9 @@ impl TreePanel {
         };
         let model = gtk::gio::Menu::new();
         if !selected.is_empty() && !is_section {
-            let mut entries = vec![(open, "win.open-selected", "")];
+            let mut entries = vec![(open, "win.open-selected")];
             if only_connections {
-                entries.push(("Open in split", "win.open-in-split", ""));
+                entries.push(("Open in split", "win.open-in-split"));
             }
             model.append_section(None, &window::menu(&entries));
         }
@@ -781,32 +797,32 @@ impl TreePanel {
             // Without what cannot be done there.
             let mut entries = Vec::new();
             if !is_section {
-                entries.push(("Copy to local inventory…", "win.copy-to-local", ""));
+                entries.push(("Copy to local inventory…", "win.copy-to-local"));
             }
             match selected[..] {
-                [RowId::Group(_)] => entries.push(("Settings…", "win.edit-selected", "F2")),
-                [RowId::Section(_)] => entries.push(("Edit server…", "win.edit-selected", "F2")),
+                [RowId::Group(_)] => entries.push(("Settings…", "win.edit-selected")),
+                [RowId::Section(_)] => entries.push(("Edit server…", "win.edit-selected")),
                 _ => {}
             }
-            entries.push(("Sync now", "win.sync-server", ""));
+            entries.push(("Sync now", "win.sync-server"));
             model.append_section(None, &window::menu(&entries));
         } else {
             model.append_section(
                 None,
                 &window::menu(&[
-                    ("New connection…", "win.new-connection", "<Control>n"),
-                    ("New folder…", "win.new-folder", "<Control><Shift>n"),
+                    ("New connection…", "win.new-connection"),
+                    ("New folder…", "win.new-folder"),
                 ]),
             );
         }
         if !local.is_empty() {
             let mut entries = vec![
-                ("Edit…", "win.edit-selected", "F2"),
-                ("Duplicate", "win.duplicate", "<Control>d"),
-                ("Delete", "win.delete", "Delete"),
+                ("Edit…", "win.edit-selected"),
+                ("Duplicate", "win.duplicate"),
+                ("Delete", "win.delete"),
             ];
             if only_connections && local.len() == 1 {
-                entries.push(("Save as template…", "win.save-as-template", ""));
+                entries.push(("Save as template…", "win.save-as-template"));
             }
             model.append_section(None, &window::menu(&entries));
         }
@@ -1013,7 +1029,8 @@ impl TreePanel {
                 self.reveal(&copied.items);
                 let count = words::count(copied.connections, "device");
                 self.show_result(&format!(
-                    "Copied {count}. Ctrl+Z in the tree takes it back."
+                    "Copied {count}. {} takes it back.",
+                    shortcuts::undo_in_tree()
                 ));
             }
             Err(error) => self.show_result(&error.to_string()),
@@ -1181,7 +1198,8 @@ impl TreePanel {
                     }
                     let count = words::count(outcome.items, "item");
                     panel.show_result(&format!(
-                        "Changed {count}. Ctrl+Z in the tree takes it back."
+                        "Changed {count}. {} takes it back.",
+                        shortcuts::undo_in_tree()
                     ));
                 }
                 Err(error) => panel.show_result(&error.to_string()),
@@ -1283,7 +1301,8 @@ impl TreePanel {
         });
         if result.is_ok() {
             self.show_result(&format!(
-                "Deleted {name}. Ctrl+Z in the tree brings it back."
+                "Deleted {name}. {} brings it back.",
+                shortcuts::undo_in_tree()
             ));
         }
     }
@@ -1328,12 +1347,23 @@ fn text_label(text: &str) -> gtk::Label {
         .build()
 }
 
-/// A button that shows only an icon. Its name is the tooltip and is read out.
+/// What a button below the tree does, if its label does not say it all.
+fn help_for(action: &str) -> &'static str {
+    match action {
+        "open-selected" => "Open in a new tab",
+        "edit-selected" => "Change the settings",
+        "copy-to-local" => "Copy to the local inventory, where it can be changed",
+        _ => "",
+    }
+}
+
+/// A button that shows only an icon. Its name is the tooltip, together with
+/// the key, and is read out.
 fn icon_button(icon: &gtk::DrawingArea, name: &str, action: &str) -> gtk::Button {
     let button = gtk::Button::builder()
         .child(icon)
-        .tooltip_text(name)
-        .action_name(action)
+        .tooltip_text(shortcuts::with_keys(name, action))
+        .action_name(format!("win.{action}"))
         .focus_on_click(false)
         .build();
     button.update_property(&[gtk::accessible::Property::Label(name)]);

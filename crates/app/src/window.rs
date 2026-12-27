@@ -40,9 +40,6 @@ const PANE_ACTIONS: [(&str, Run<Workspace>); 4] = [
     }),
 ];
 
-const SHOW_BAR: &str = "Command bar";
-const HIDE_BAR: &str = "Hide command bar";
-
 const TAB_ACTIONS: [(&str, Run<Workspace>); 3] = [
     ("rename-tab", Workspace::rename_tab),
     ("repeat-tab", Workspace::repeat_tab),
@@ -115,10 +112,10 @@ pub fn open(
             .build(),
     );
     let bar_button = gtk::Button::builder()
-        .label(SHOW_BAR)
         .action_name("win.command-bar")
         .focus_on_click(false)
         .build();
+    show_bar_button(&bar_button, false);
     header.pack_end(&bar_button);
 
     let window = adw::ApplicationWindow::builder()
@@ -154,7 +151,7 @@ pub fn open(
         .command_bar
         .root
         .connect_visible_notify(move |bar| {
-            bar_button.set_label(if bar.is_visible() { HIDE_BAR } else { SHOW_BAR });
+            show_bar_button(&bar_button, bar.is_visible());
         });
     add_actions(app, &window, &workspace, &panel);
     let safe = workspace.safe.clone();
@@ -193,48 +190,46 @@ pub fn open(
 }
 
 fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
-    // Keys that only work in the tree are shown here, but are no shortcuts of
-    // the window: Ctrl+Z in a terminal belongs to the program inside.
     let bar = gio::Menu::new();
     for (name, entries) in [
         (
             "File",
             &[
-                ("New connection…", "win.new-connection", "<Control>n"),
-                ("New folder…", "win.new-folder", "<Control><Shift>n"),
-                ("Quick connect…", "win.quick-connect", ""),
-                ("Open selected", "win.open-selected", ""),
-                ("Close pane", "win.close-pane", ""),
-                ("Import…", "win.import", ""),
-                ("Export…", "win.export", ""),
-                ("Undo import…", "win.undo-import", ""),
+                ("New connection…", "win.new-connection"),
+                ("New folder…", "win.new-folder"),
+                ("Quick connect…", "win.quick-connect"),
+                ("Open selected", "win.open-selected"),
+                ("Close pane", "win.close-pane"),
+                ("Import…", "win.import"),
+                ("Export…", "win.export"),
+                ("Undo import…", "win.undo-import"),
             ][..],
         ),
         (
             "Edit",
             &[
-                ("Undo", "win.undo", "<Control>z"),
-                ("Edit selected…", "win.edit-selected", "F2"),
-                ("Templates…", "win.templates", ""),
-                ("Highlight sets…", "win.highlight-sets", ""),
-                ("Settings…", "win.settings", ""),
+                ("Undo", "win.undo"),
+                ("Edit selected…", "win.edit-selected"),
+                ("Templates…", "win.templates"),
+                ("Highlight sets…", "win.highlight-sets"),
+                ("Settings…", "win.settings"),
             ],
         ),
         (
             "View",
             &[
-                ("Light or dark theme", "win.switch-theme", ""),
-                ("Show or hide command bar", "win.command-bar", ""),
-                ("Expand all folders", "win.expand-all", ""),
-                ("Collapse all folders", "win.collapse-all", ""),
+                ("Light or dark theme", "win.switch-theme"),
+                ("Show or hide command bar", "win.command-bar"),
+                ("Expand all folders", "win.expand-all"),
+                ("Collapse all folders", "win.collapse-all"),
             ],
         ),
         (
             "Session",
             &[
-                ("Split right", "win.split-right", ""),
-                ("Split down", "win.split-down", ""),
-                ("Find in scrollback", "win.find", ""),
+                ("Split right", "win.split-right"),
+                ("Split down", "win.split-down"),
+                ("Find in scrollback", "win.find"),
             ],
         ),
     ] {
@@ -248,7 +243,7 @@ fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
     inventory.append(Some("Sync now"), Some("win.sync-now"));
     inventory.append(Some("Manage servers…"), Some("win.manage-servers"));
     bar.append_submenu(Some("Inventory"), &inventory);
-    let vault = menu(&[("Credentials…", "win.credentials", "")]);
+    let vault = menu(&[("Credentials…", "win.credentials")]);
     // Only the one that is possible is shown.
     for (label, action) in [
         ("Lock now", "win.lock-vault"),
@@ -260,22 +255,23 @@ fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
     }
     bar.append_submenu(Some("Vault"), &vault);
     let help = menu(&[
-        ("Keyboard shortcuts", "win.shortcuts", ""),
+        ("Keyboard shortcuts", "win.shortcuts"),
         #[cfg(feature = "update-check")]
-        ("Check for updates…", "win.check-for-updates", ""),
-        ("About Ropewalk", "win.about", ""),
+        ("Check for updates…", "win.check-for-updates"),
+        ("About Ropewalk", "win.about"),
     ]);
     bar.append_submenu(Some("Help"), &help);
     gtk::PopoverMenuBar::from_model(Some(&bar))
 }
 
-/// Entries with their action and, if it is not a shortcut of the window, the
-/// key to show.
-pub fn menu(entries: &[(&str, &str, &str)]) -> gio::Menu {
+/// Entries with their action. GTK adds the shortcuts of the window. Keys that
+/// only work in the tree are shown as well, but are no shortcuts of the window:
+/// Ctrl+Z in a terminal belongs to the program inside.
+pub fn menu(entries: &[(&str, &str)]) -> gio::Menu {
     let menu = gio::Menu::new();
-    for (label, action, key) in entries {
+    for (label, action) in entries {
         let item = gio::MenuItem::new(Some(label), Some(action));
-        if !key.is_empty() {
+        if let Some(key) = shortcuts::tree_key(action.trim_start_matches("win.")) {
             item.set_attribute_value("accel", Some(&key.to_variant()));
         }
         menu.append_item(&item);
@@ -526,22 +522,31 @@ pub fn logo(size: i32) -> gtk::DrawingArea {
     area
 }
 
+fn show_bar_button(button: &gtk::Button, is_open: bool) {
+    let (label, help) = if is_open {
+        ("Hide command bar", "Hide the command bar")
+    } else {
+        ("Command bar", "Send commands to several sessions")
+    };
+    button.set_label(label);
+    button.set_tooltip_text(Some(&shortcuts::with_keys(help, "command-bar")));
+}
+
 fn theme_button() -> gtk::Button {
     let button = gtk::Button::builder()
-        .tooltip_text("Switch between light and dark")
         .action_name("win.switch-theme")
         .focus_on_click(false)
         .build();
-    button.update_property(&[gtk::accessible::Property::Label(
-        "Switch between light and dark",
-    )]);
     let manager = adw::StyleManager::default();
     let show = |button: &gtk::Button, dark: bool| {
-        button.set_icon_name(if dark {
-            "weather-clear-symbolic"
+        let (icon, help) = if dark {
+            ("weather-clear-symbolic", "Switch to the light theme")
         } else {
-            "weather-clear-night-symbolic"
-        });
+            ("weather-clear-night-symbolic", "Switch to the dark theme")
+        };
+        button.set_icon_name(icon);
+        button.set_tooltip_text(Some(help));
+        button.update_property(&[gtk::accessible::Property::Label(help)]);
     };
     show(&button, manager.is_dark());
     manager.connect_dark_notify(glib::clone!(

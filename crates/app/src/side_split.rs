@@ -9,6 +9,8 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
 
+use crate::help::explain_divider;
+
 const SMALLEST: i32 = 230;
 const LARGEST: i32 = 560;
 const USUAL: i32 = 262;
@@ -111,6 +113,12 @@ impl SideSplit {
         paned.update_property(&[gtk::accessible::Property::Label(
             "Divider between connections and sessions",
         )]);
+        explain_divider(
+            paned,
+            LINE,
+            REACH,
+            "Drag to change the width. Double-click for the usual width.",
+        );
 
         let weak = split.downgrade();
         paned.connect_position_notify(move |paned| {

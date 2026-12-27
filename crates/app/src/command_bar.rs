@@ -11,7 +11,7 @@ use ropewalk_core::broadcast::{Candidate, Choice, History, Lines, Targets, butto
 use ropewalk_core::layout::PaneId;
 
 use crate::bar_split::BarSplit;
-use crate::shortcuts::key_text;
+use crate::shortcuts::{self, key_text, with_key};
 
 const LINES_AT_FIRST: i32 = 4;
 /// Space above and below the text, inside the box.
@@ -65,10 +65,10 @@ pub struct CommandBar {
 fn help_text() -> String {
     format!(
         "{} to send, {} for a space, {} and {} for the command history",
-        key_text("<Control>Return"),
-        key_text("<Control>space"),
-        key_text("<Alt>Up"),
-        key_text("<Alt>Down"),
+        key_text(shortcuts::SEND),
+        key_text(shortcuts::SEND_SPACE),
+        key_text(shortcuts::OLDER_COMMAND),
+        key_text(shortcuts::NEWER_COMMAND),
     )
 }
 
@@ -125,7 +125,6 @@ impl CommandBar {
             .build();
         let button = gtk::Button::builder()
             .focus_on_click(false)
-            .tooltip_text("Ctrl+Enter")
             .css_classes(["send"])
             .build();
         let row = gtk::Box::builder()
@@ -365,6 +364,12 @@ impl CommandBar {
         let count = self.targets.borrow().receiving.len();
         self.button.set_label(&button_text(&self.lines(), count));
         self.button.set_sensitive(count > 0);
+        let help = if count > 0 {
+            with_key("Send to the marked panes", shortcuts::SEND)
+        } else {
+            "No connected session is chosen to receive this".to_owned()
+        };
+        self.button.set_tooltip_text(Some(&help));
     }
 
     fn choose(&self, choice: Choice) {

@@ -4,6 +4,8 @@
 use gtk::prelude::*;
 use ropewalk_core::vault::Status;
 
+use crate::help;
+
 pub struct StatusBar {
     pub root: gtk::Box,
     message: gtk::Label,
@@ -19,8 +21,9 @@ impl StatusBar {
             .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
+        help::show_if_cut(&message);
         let logging = gtk::Label::builder().visible(false).build();
-        let connected = gtk::Label::new(None);
+        let connected = gtk::Label::builder().build();
         let root = gtk::Box::builder()
             .spacing(16)
             .css_classes(["status-bar", "secondary"])
@@ -48,7 +51,6 @@ impl StatusBar {
 
     pub fn show(&self, text: &str) {
         self.message.set_label(&text.replace('\n', " "));
-        self.message.set_tooltip_text(Some(text));
     }
 
     pub fn set_vault(&self, status: Status) {

@@ -11,6 +11,8 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib};
 use ropewalk_core::layout::{self, Axis, Size};
 
+use crate::help::explain_divider;
+
 /// Width of the visible divider, also set in the style sheet.
 pub const DIVIDER: i32 = 5;
 /// How far beside the divider a click still counts.
@@ -121,6 +123,12 @@ impl SplitView {
         paned.set_start_child(Some(first));
         paned.set_end_child(Some(second));
         paned.update_property(&[gtk::accessible::Property::Label("Divider between panes")]);
+        explain_divider(
+            paned,
+            DIVIDER,
+            REACH,
+            "Drag to change the size. Double-click to make both halves equal.",
+        );
         view.follow_drag();
         view.follow_clicks();
         view.follow_keys();

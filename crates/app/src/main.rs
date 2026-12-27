@@ -11,6 +11,7 @@ mod dialogs;
 mod edit_dialog;
 mod find;
 mod group_dialog;
+mod help;
 mod highlights;
 mod icons;
 mod inventories;
