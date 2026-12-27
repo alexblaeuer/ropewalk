@@ -122,9 +122,9 @@ pub fn bars(colors: &[gdk::RGBA]) -> gdk::MemoryTexture {
 pub fn dots(colors: &[gdk::RGBA]) -> gdk::MemoryTexture {
     // Twice the size it is shown in, for sharp screens.
     const SIZE: usize = 32;
-    const RADIUS: f32 = 6.0;
+    const RADIUS: f32 = 7.5;
     /// Between the middles of two dots.
-    const STEP: f32 = 18.0;
+    const STEP: f32 = 17.0;
     let shown = &colors[..colors.len().min(2)];
     let first = (SIZE as f32 - STEP * shown.len().saturating_sub(1) as f32) / 2.0;
     let byte = |part: f32| (part * 255.0).round() as u8;
