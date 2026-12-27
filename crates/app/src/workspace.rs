@@ -72,8 +72,8 @@ struct Tab {
     name: RefCell<Option<String>>,
     /// Colours of the labels that the tab shows now.
     marks: RefCell<Vec<LabelColor>>,
-    /// The tab shows the dot for new output.
-    has_dot: Cell<bool>,
+    /// Which dots the tab shows: receives commands, new output.
+    dots: Cell<(bool, bool)>,
 }
 
 impl Tab {
@@ -155,12 +155,24 @@ impl Tab {
             Some(state) => format!("{state}: {name}"),
             None => name,
         });
+        self.page.set_loading(states.contains(&State::Connecting));
+        self.page
+            .set_needs_attention(!selected && states.contains(&State::Waiting));
+        self.show_marks(&panes);
+        self.show_details(&panes);
+    }
+
+    /// The tooltip, and the dots for what it says beyond the state.
+    fn show_details(&self, panes: &[Rc<Pane>]) {
         let lines: Vec<_> = panes
             .iter()
             .map(|pane| {
                 let mut state = pane.state().text().unwrap_or("connected").to_owned();
                 if pane.has_unseen_output() {
                     state += ", new output";
+                }
+                if pane.receives() {
+                    state += ", receives commands";
                 }
                 match pane.label() {
                     Label::Shown { text, .. } => format!("{} [{text}]: {state}", pane.name()),
@@ -171,17 +183,15 @@ impl Tab {
         // The tooltip is markup.
         self.page
             .set_tooltip(&glib::markup_escape_text(&lines.join("\n")));
-        self.page.set_loading(states.contains(&State::Connecting));
-        self.page
-            .set_needs_attention(!selected && states.contains(&State::Waiting));
-        self.show_marks(&panes);
-        self.show_dot(panes.iter().any(|pane| pane.has_unseen_output()));
-    }
-
-    /// The dot for new output that was not seen yet.
-    fn show_dot(&self, visible: bool) {
-        if self.has_dot.replace(visible) != visible {
-            let icon = visible.then(|| icons::dot(&style::color(style::NEW_OUTPUT)));
+        let receives = panes.iter().any(|pane| pane.receives());
+        let unseen = panes.iter().any(|pane| pane.has_unseen_output());
+        if self.dots.replace((receives, unseen)) != (receives, unseen) {
+            let colors: Vec<_> = [(receives, style::RECEIVES), (unseen, style::NEW_OUTPUT)]
+                .into_iter()
+                .filter(|(shown, _)| *shown)
+                .map(|(_, color)| style::color(color))
+                .collect();
+            let icon = (!colors.is_empty()).then(|| icons::dots(&colors));
             self.page.set_indicator_icon(icon.as_ref());
         }
     }
@@ -635,9 +645,11 @@ impl Workspace {
         let targets = self.choice.borrow().pick(&candidates);
         let visible = self.command_bar.root.is_visible();
         for tab in &*tabs {
-            for pane in &*tab.panes.borrow() {
+            let panes = tab.panes.borrow();
+            for pane in &*panes {
                 pane.set_receives(visible && targets.receives(pane.id));
             }
+            tab.show_details(&panes);
         }
         let choice = self.choice.borrow().clone();
         self.command_bar.show_targets(&choice, choices, targets);
@@ -783,7 +795,7 @@ impl Workspace {
             active: Cell::new(id),
             name: RefCell::default(),
             marks: RefCell::default(),
-            has_dot: Cell::default(),
+            dots: Cell::default(),
         });
         tab.rebuild();
         self.tabs.borrow_mut().push(tab);
