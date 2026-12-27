@@ -26,6 +26,20 @@
   <url type="bugtracker">https://github.com/alexblaeuer/ropewalk/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.0" date="2026-12-27">
+      <description>
+        <ul>
+          <li>Reconnect a session, or all sessions in a tab</li>
+          <li>The command bar sends to the active session by default, and tabs show which sessions receive commands</li>
+          <li>Choose the allowed SSH algorithms, for example to reach older devices</li>
+          <li>Set a login directly on a connection, folder or group, and settings on single NetBox devices</li>
+          <li>Highlighting for Cisco IOS XE and more terminal color schemes</li>
+          <li>Redo for changes in the tree</li>
+          <li>The pane closes when you leave the session</li>
+          <li>Files and exports with a gray label from version 0.1.0 can no longer be read: choose another label color before updating</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-26"/>
   </releases>
 </component>
