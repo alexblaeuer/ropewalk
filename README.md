@@ -33,7 +33,7 @@ To remove it, run `sudo apt remove ropewalk`. Your connections, vault and logs s
 
 ## First steps
 
-1. **New connection** at the top right, or Ctrl+Shift+N to connect without saving anything.
+1. **New connection** above the tree (the screen with a plus sign), or Ctrl+Shift+N to connect without saving anything.
 2. On the first connect, compare the fingerprint of the host key with that of the server before you accept it.
 3. To save a login, open **Vault > Credentials**. The first credential creates the vault. **The master password cannot be recovered.**
 4. Set the credential on a folder, and everything inside uses it.

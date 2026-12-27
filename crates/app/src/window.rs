@@ -100,14 +100,6 @@ pub fn open(
             .build(),
     );
     header.pack_start(&menu_bar(library));
-    header.pack_end(
-        &gtk::Button::builder()
-            .label("New connection")
-            .action_name("win.new-connection")
-            .focus_on_click(false)
-            .css_classes(["suggested-action"])
-            .build(),
-    );
     header.pack_end(&theme_button());
     let bar_button = gtk::Button::builder()
         .label(SHOW_BAR)

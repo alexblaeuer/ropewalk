@@ -72,18 +72,18 @@ impl TreePanel {
             .hexpand(true)
             .build();
         search.set_width_chars(8);
-        let new_folder = gtk::Button::builder()
-            .child(&icons::new_folder())
-            .tooltip_text("New folder")
-            .action_name("win.new-folder")
-            .focus_on_click(false)
-            .build();
-        new_folder.update_property(&[gtk::accessible::Property::Label("New folder")]);
+        let new_connection = icon_button(
+            &icons::new_connection(),
+            "New connection",
+            "win.new-connection",
+        );
+        let new_folder = icon_button(&icons::new_folder(), "New folder", "win.new-folder");
         let top = gtk::Box::builder()
             .spacing(6)
             .css_classes(["search-row"])
             .build();
         top.append(&search);
+        top.append(&new_connection);
         top.append(&new_folder);
 
         let problem_text = text_label("");
@@ -381,7 +381,8 @@ impl TreePanel {
         self.hint.set_label(if searching {
             "Nothing found."
         } else {
-            "No connections yet. Add the first one with “New connection”."
+            "No connections yet. Add the first one with “New connection”, \
+             the screen with a plus sign at the top."
         });
         // Below the headings.
         let headings = i32::try_from(servers.len()).unwrap_or(0) + 1;
@@ -1325,4 +1326,16 @@ fn text_label(text: &str) -> gtk::Label {
         .wrap(true)
         .wrap_mode(gtk::pango::WrapMode::WordChar)
         .build()
+}
+
+/// A button that shows only an icon. Its name is the tooltip and is read out.
+fn icon_button(icon: &gtk::DrawingArea, name: &str, action: &str) -> gtk::Button {
+    let button = gtk::Button::builder()
+        .child(icon)
+        .tooltip_text(name)
+        .action_name(action)
+        .focus_on_click(false)
+        .build();
+    button.update_property(&[gtk::accessible::Property::Label(name)]);
+    button
 }
