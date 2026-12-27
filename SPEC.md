@@ -253,7 +253,9 @@ Default shortcuts **[assumed]**:
 | Duplicate (tree focused) | Ctrl+D |
 | Undo / redo (tree focused) | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y |
 
-Settings: font, light/dark/system colours, scrollback lines (default 10,000).
+Settings: font, light/dark/system colours, scrollback lines (default 10,000), audio bell (default off).
+
+- The audio bell is one setting for the whole app: text fields, dialogs and terminals. When it is off, Ropewalk makes no sound. A change applies at once, also to open sessions.
 
 ## 7. Session logging
 

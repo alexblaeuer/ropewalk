@@ -418,7 +418,7 @@ fn compare(contents: &Contents, current: &Current) -> Vec<Entry> {
             ),
             (
                 Part::Appearance,
-                "Light or dark theme",
+                "Theme and sound",
                 mine.appearance == settings.appearance,
             ),
         ] {
@@ -472,7 +472,12 @@ fn setting_changes(
             let differs = mine.confirm_paste != imported.confirm_paste;
             what("question before pasting", differs, &mut changes);
         }
-        Part::Appearance => what("theme", true, &mut changes),
+        Part::Appearance => {
+            let (mine, imported) = (&mine.appearance, &imported.appearance);
+            what("theme", mine.theme != imported.theme, &mut changes);
+            let differs = mine.audio_bell != imported.audio_bell;
+            what("audio bell", differs, &mut changes);
+        }
     }
     changes
 }

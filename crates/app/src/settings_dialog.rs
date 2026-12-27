@@ -71,6 +71,7 @@ struct Page {
     /// As they were when the dialog opened.
     start: AppSettings,
     theme: gtk::DropDown,
+    audio_bell: gtk::CheckButton,
     scheme: gtk::DropDown,
     system_font: gtk::CheckButton,
     font: gtk::FontDialogButton,
@@ -136,6 +137,7 @@ impl Page {
             grid: grid(),
             rows: Cell::default(),
             theme,
+            audio_bell: check("Audio bell", start.appearance.audio_bell),
             scheme,
             system_font: check("Monospace font of the system", terminal.font.is_none()),
             font: font_button(terminal.font.as_deref()),
@@ -178,7 +180,21 @@ impl Page {
         logs.set_can_focus(false);
         self.example.set_wrap_mode(pango::WrapMode::WordChar);
         let sections: [(&str, Vec<(&str, gtk::Widget)>); 3] = [
-            ("Appearance", vec![("Colours", self.theme.clone().upcast())]),
+            (
+                "Appearance and sound",
+                vec![
+                    ("Colours", self.theme.clone().upcast()),
+                    ("", self.audio_bell.clone().upcast()),
+                    (
+                        "",
+                        note(
+                            "Beeps when a server asks for it, and when a key can do nothing in \
+                             a text field.",
+                        )
+                        .upcast(),
+                    ),
+                ],
+            ),
             (
                 "Terminal",
                 vec![
@@ -291,6 +307,7 @@ impl Page {
         let mut new = self.start.clone();
         let theme = Theme::ALL.get(self.theme.selected() as usize);
         new.appearance.theme = theme.copied().unwrap_or_default();
+        new.appearance.audio_bell = self.audio_bell.is_active();
         let scheme = Scheme::ALL.get(self.scheme.selected() as usize);
         new.terminal.color_scheme = scheme.copied().unwrap_or_default();
         let font = self.font.font_desc().map(|font| font.to_str().to_string());

@@ -293,6 +293,7 @@ impl Library {
 
     fn use_settings(&self, settings: AppSettings) {
         style::set_theme(settings.appearance.theme);
+        style::set_audio_bell(settings.appearance.audio_bell);
         self.settings.replace(settings);
     }
 
