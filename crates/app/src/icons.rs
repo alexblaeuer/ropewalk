@@ -189,6 +189,24 @@ pub fn new_folder() -> gtk::DrawingArea {
     area
 }
 
+/// A circle that ends in an arrow.
+pub fn reconnect() -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    prepare(&area);
+    area.set_draw_func(|area, cr, _, _| {
+        use std::f64::consts::PI;
+        use_color(area, cr);
+        // Open at the top right, where the arrow is.
+        cr.arc(8.0, 8.0, 5.5, 0.0, 1.75 * PI);
+        cr.move_to(12.5, 1.0);
+        cr.line_to(12.5, 4.5);
+        cr.line_to(9.0, 4.5);
+        // Drawing can only fail if the surface is gone.
+        let _ = cr.stroke();
+    });
+    area
+}
+
 /// A window with a line where it will be divided.
 pub fn split(axis: Axis) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::builder()

@@ -1225,6 +1225,11 @@ impl Workspace {
             }
             Request::Split(side) => self.split(pane, side),
             Request::Close => self.close_pane(pane),
+            Request::Reconnect => {
+                // The keyboard goes to the pane whose button was clicked.
+                self.select(pane.id);
+                self.reconnect(vec![pane.clone()]);
+            }
             Request::Left => self.remove_left(pane),
             Request::Save => self.save_pane(pane),
             Request::GoTo(side) => {
