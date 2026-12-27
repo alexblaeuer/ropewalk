@@ -247,11 +247,21 @@ pub enum Scheme {
     #[default]
     RopewalkDark,
     RopewalkLight,
-    HighContrast,
+    /// Also stands in for the former high-contrast scheme in older files.
+    #[serde(alias = "high-contrast")]
+    BlackAndWhite,
+    BlackAndGreen,
+    BlackAndYellow,
 }
 
 impl Scheme {
-    pub const ALL: [Self; 3] = [Self::RopewalkDark, Self::RopewalkLight, Self::HighContrast];
+    pub const ALL: [Self; 5] = [
+        Self::RopewalkDark,
+        Self::RopewalkLight,
+        Self::BlackAndWhite,
+        Self::BlackAndGreen,
+        Self::BlackAndYellow,
+    ];
 }
 
 /// Which words are coloured in the output.

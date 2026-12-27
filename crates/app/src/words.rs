@@ -128,7 +128,9 @@ pub fn scheme(scheme: Scheme) -> &'static str {
     match scheme {
         Scheme::RopewalkDark => "Ropewalk dark",
         Scheme::RopewalkLight => "Ropewalk light",
-        Scheme::HighContrast => "High contrast",
+        Scheme::BlackAndWhite => "Black and white",
+        Scheme::BlackAndGreen => "Black and green",
+        Scheme::BlackAndYellow => "Black and yellow",
     }
 }
 

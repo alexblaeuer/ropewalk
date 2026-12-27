@@ -46,33 +46,66 @@ const ROPEWALK_LIGHT: Terminal = Terminal {
     entry: "#EDF1F1",
 };
 
-const HIGH_CONTRAST: Terminal = Terminal {
+const BLACK_AND_WHITE: Terminal = Terminal {
     background: "#000000",
-    text: "#FFFFFF",
+    text: "#F2F2F2",
     palette: [
-        "#3A3A3A", "#FF7A7A", "#5CFF7A", "#FFE95C", "#7DB4FF", "#FF8CFF", "#5CFFFF", "#E6E6E6",
-        "#A8A8A8", "#FFA3A3", "#A3FFB4", "#FFF3A3", "#B0D2FF", "#FFBDFF", "#B0FFFF", "#FFFFFF",
+        "#2E2E2E", "#F0605A", "#4EC95A", "#D9C04A", "#6A9DF5", "#D57BDD", "#4CC8CE", "#D9D9D9",
+        "#8A8A8A", "#FF8A84", "#7FE58A", "#F2DE7E", "#94BAFF", "#EBA3F0", "#84E3E8", "#FFFFFF",
     ],
-    muted: "#E6E6E6",
+    muted: "#C4C4C4",
     bright: "#FFFFFF",
-    raised: "#4A4A4A",
+    raised: "#333333",
     entry: "#1A1A1A",
+};
+
+/// Only the text and the greys are green. The other colours keep their meaning,
+/// so that errors stay red.
+const BLACK_AND_GREEN: Terminal = Terminal {
+    background: "#000000",
+    text: "#00FF41",
+    palette: [
+        "#0A3316", "#F0605A", "#4EC95A", "#D9C04A", "#6A9DF5", "#D57BDD", "#4CC8CE", "#A0DEB0",
+        "#458A57", "#FF8A84", "#7DFF9A", "#F2DE7E", "#94BAFF", "#EBA3F0", "#84E3E8", "#DDFFE5",
+    ],
+    muted: "#00C935",
+    bright: "#A8FFBC",
+    raised: "#0B3B18",
+    entry: "#06200D",
+};
+
+/// Only the text and the greys are yellow, as in the green scheme.
+const BLACK_AND_YELLOW: Terminal = Terminal {
+    background: "#000000",
+    text: "#FFF04D",
+    palette: [
+        "#302D0C", "#F0605A", "#4EC95A", "#D9C04A", "#6A9DF5", "#D57BDD", "#4CC8CE", "#DEDAA6",
+        "#8A8448", "#FF8A84", "#7FE58A", "#FFEC80", "#94BAFF", "#EBA3F0", "#84E3E8", "#FFFCE0",
+    ],
+    muted: "#D6C940",
+    bright: "#FFF8B0",
+    raised: "#3B3712",
+    entry: "#201E0A",
 };
 
 pub fn terminal(scheme: Scheme) -> &'static Terminal {
     match scheme {
         Scheme::RopewalkDark => &ROPEWALK_DARK,
         Scheme::RopewalkLight => &ROPEWALK_LIGHT,
-        Scheme::HighContrast => &HIGH_CONTRAST,
+        Scheme::BlackAndWhite => &BLACK_AND_WHITE,
+        Scheme::BlackAndGreen => &BLACK_AND_GREEN,
+        Scheme::BlackAndYellow => &BLACK_AND_YELLOW,
     }
 }
 
-/// For a pane or the tab bar.
+/// For a pane or a sample.
 pub fn scheme_class(scheme: Scheme) -> &'static str {
     match scheme {
         Scheme::RopewalkDark => "ropewalk-dark",
         Scheme::RopewalkLight => "ropewalk-light",
-        Scheme::HighContrast => "high-contrast",
+        Scheme::BlackAndWhite => "black-and-white",
+        Scheme::BlackAndGreen => "black-and-green",
+        Scheme::BlackAndYellow => "black-and-yellow",
     }
 }
 
@@ -93,6 +126,19 @@ struct LabelColors {
     on_light: &'static str,
     /// Marks in the tree and on tabs. Visible on light and dark.
     mark: &'static str,
+}
+
+impl LabelColors {
+    /// Text in the header of a terminal with this scheme.
+    fn on(&self, scheme: Scheme) -> &'static str {
+        match scheme {
+            Scheme::RopewalkLight => self.on_light,
+            Scheme::RopewalkDark
+            | Scheme::BlackAndWhite
+            | Scheme::BlackAndGreen
+            | Scheme::BlackAndYellow => self.on_dark,
+        }
+    }
 }
 
 fn label_colors(color: LabelColor) -> LabelColors {
@@ -142,6 +188,8 @@ struct Colors {
     main_button: &'static str,
     main_button_text: &'static str,
     selection: &'static str,
+    /// The selected tab.
+    tab: &'static str,
     warning: &'static str,
     warning_text: &'static str,
 }
@@ -155,6 +203,7 @@ const LIGHT: Colors = Colors {
     main_button: "#0D5F63",
     main_button_text: "#FFFFFF",
     selection: "#CADDDE",
+    tab: "#B5CFD1",
     warning: "#A3271B",
     warning_text: "#FFFFFF",
 };
@@ -168,6 +217,7 @@ const DARK: Colors = Colors {
     main_button: "#74CBC3",
     main_button_text: "#142124",
     selection: "#2B454A",
+    tab: "#2B454A",
     warning: "#FF9C8C",
     warning_text: "#142124",
 };
@@ -237,17 +287,13 @@ fn terminal_css() -> String {
 .{class} .find {{ border-top: 1px solid {raised}; border-bottom: 1px solid {raised}; }}
 .{class} .find entry {{ background: {entry}; color: {text}; }}
 .{class} .find button {{ color: {muted}; }}
-tabbar.{class} tab:selected {{ background: {background}; color: {bright}; }}
 .sample.{class}, .sample.{class} > text {{ background: {background}; color: {text}; }}
 list.sample.{class} > row:selected {{ background: {raised}; color: {text}; }}
 "
         );
         for color in LabelColor::ALL {
             let label = label_colors(color);
-            let color = match scheme {
-                Scheme::RopewalkLight => label.on_light,
-                Scheme::RopewalkDark | Scheme::HighContrast => label.on_dark,
-            };
+            let color = label.on(scheme);
             css += &format!(
                 ".{class} .pane-label.{} {{ color: {color}; border-color: {color}; }}\n",
                 label.class
@@ -372,9 +418,10 @@ listview.tree > row:focus-visible {{ outline: 2px solid #F0B429; outline-offset:
 .details button.inline {{ min-height: 0; padding: 0 4px; font-size: 0.9em; font-weight: normal; }}
 .details button:not(.suggested-action):not(.inline) {{ background: {panel}; border: 1px solid {line}; }}
 .problem-box {{ background: {panel}; color: {warning}; padding: 10px; border-bottom: 1px solid {line}; }}
-tabbar .box {{ background: {window}; box-shadow: none; border-bottom: none; padding: 6px 4px 0 4px; }}
+tabbar .box {{ background: {window}; box-shadow: none; border-bottom: none; padding: 6px 4px 4px 4px; }}
 tabbar tabbox {{ padding-bottom: 0; }}
-tabbar tab {{ border-radius: 6px 6px 0 0; margin-bottom: 0; }}
+tabbar tab {{ border-radius: 6px; margin-bottom: 0; }}
+tabbar tab:selected {{ background: {tab}; color: {text}; }}
 menubar {{ background: none; box-shadow: none; }}
 .status-bar {{
     background: {window};
@@ -413,6 +460,7 @@ list.credentials .secondary {{ font-size: 0.87em; }}
         divider = crate::split::DIVIDER,
         side_line = crate::side_split::LINE,
         selection = c.selection,
+        tab = c.tab,
         window = c.window,
         panel = c.panel,
         text = c.text,
@@ -465,6 +513,14 @@ mod tests {
     }
 
     #[test]
+    fn the_selected_tab_is_readable() {
+        for colors in [LIGHT, DARK] {
+            let contrast = contrast(colors.text, colors.tab);
+            assert!(contrast >= 4.5, "on {}: {contrast}", colors.tab);
+        }
+    }
+
+    #[test]
     fn the_dot_for_new_output_is_visible() {
         for behind in [LIGHT.window, DARK.window] {
             let contrast = contrast(NEW_OUTPUT, behind);
@@ -476,10 +532,18 @@ mod tests {
     fn labels_are_readable() {
         for color in LabelColor::ALL {
             let label = label_colors(color);
-            assert!(contrast(label.on_dark, ROPEWALK_DARK.background) >= 4.5);
-            assert!(contrast(label.on_dark, HIGH_CONTRAST.background) >= 4.5);
-            assert!(contrast(label.on_light, ROPEWALK_LIGHT.background) >= 4.5);
-            for behind in [LIGHT.window, LIGHT.selection, DARK.window, DARK.selection] {
+            for scheme in Scheme::ALL {
+                let contrast = contrast(label.on(scheme), terminal(scheme).background);
+                assert!(contrast >= 4.5, "{color:?} on {scheme:?}: {contrast}");
+            }
+            for behind in [
+                LIGHT.window,
+                LIGHT.selection,
+                LIGHT.tab,
+                DARK.window,
+                DARK.selection,
+                DARK.tab,
+            ] {
                 let contrast = contrast(label.mark, behind);
                 assert!(contrast >= 2.0, "{color:?} on {behind}: {contrast}");
             }

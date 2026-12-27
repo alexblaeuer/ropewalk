@@ -325,10 +325,12 @@ Status bar at the bottom, one line of small text: last message on the left; on t
 | Lines | #C3CED0 | #35494D |
 | Main button, open session mark | #0D5F63 | #74CBC3 |
 | Selection | #CADDDE | #2B454A |
+| Selected tab | #B5CFD1 | #2B454A |
 | Warning | #A3271B | #FF9C8C |
 | Receives commands (line and dots) | #F0B429 | #F0B429 |
 
 - The terminal is dark in both themes: background #0E1B1E, text #D7E2E1.
+- The tabs have round corners and stand 4 px above the panes. The colour of the selected tab depends on the app theme only, whatever the colour scheme of its sessions. The pictures in `design/` still show it attached to the pane and in the colour of the terminal.
 - Pane headers are light: 28 px high, same background as the terminal, small text, muted icons. The active pane has a brighter name.
 - The buttons in a pane header are save (if the session belongs to no connection), reconnect, split right, split down and close. In a pane narrower than 260 px, reconnect is only in the menu.
 - A pane that receives commands has a 2 px yellow line on top and a yellow dot before its name (tooltip "Receives commands"). Never fill the header with yellow.
@@ -399,7 +401,7 @@ Test: every algorithm on its own against the test server, allowed and not allowe
 ### Labels and colours
 - A label is a short text with a colour, for example "PRODUCTION" in red. It appears in the pane header and as a thin mark on the tab and in the tree. The text is required, so the meaning never depends on colour alone.
 - Label colours: red, orange, green, teal, blue, purple, grey.
-- Terminal colour schemes: Ropewalk dark (default), Ropewalk light, and a high-contrast one. Own schemes are not in v1.
+- Terminal colour schemes: Ropewalk dark (default), Ropewalk light, black and white, black and green, and black and yellow. The last three are named after the background and the text; the other terminal colours stay distinct, so red is still red. The former high-contrast scheme is read as black and white. Own schemes are not in v1.
 
 ### Keyword highlighting
 - A highlight set is a named list of rules: text or regular expression, whole word, match case, text colour, background colour, bold. The first matching rule wins.

@@ -466,7 +466,7 @@ fn each_choice_for_conflicts() {
         .as_mut()
         .unwrap()
         .terminal
-        .color_scheme = Scheme::HighContrast;
+        .color_scheme = Scheme::BlackAndWhite;
     mine.package.settings.as_mut().unwrap().appearance.theme = Theme::Dark;
     let secrets = mine.secrets.as_mut().unwrap();
     let old = Arc::new(credential("Shared", "mine"));

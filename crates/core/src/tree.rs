@@ -723,7 +723,7 @@ pub(crate) mod tests {
         };
         change("a", &|s| {
             s.label = Some(red.clone());
-            s.colors = Some(Scheme::HighContrast);
+            s.colors = Some(Scheme::BlackAndWhite);
             s.highlight = Some(Highlight::Set(set));
         });
         // "None" stops the inheritance, each setting on its own
@@ -737,7 +737,7 @@ pub(crate) mod tests {
         assert_eq!(highlight("x-b"), Highlight::Set(set));
         assert_eq!(highlight("x-c"), Highlight::None);
         let colors = tree.effective(ids["x-c"], |s| &s.colors);
-        assert_eq!(colors.value, Scheme::HighContrast);
+        assert_eq!(colors.value, Scheme::BlackAndWhite);
         assert_eq!(colors.origin, Origin::Folder(ids["a"]));
     }
 

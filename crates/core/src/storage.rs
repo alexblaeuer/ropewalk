@@ -1204,7 +1204,7 @@ mod tests {
                     Jump::None => Algorithms::From(Strength::Strong),
                     Jump::Via(_) => Algorithms::Own(Selection::new(|_| true)),
                 }),
-                colors: Some(Scheme::HighContrast),
+                colors: Some(Scheme::BlackAndWhite),
                 highlight: Some(match jump {
                     Jump::None => Highlight::None,
                     Jump::Via(_) => Highlight::Set(Id::new_v4()),
@@ -1417,7 +1417,7 @@ mod tests {
                    [terminal]\ncolor_scheme = \"high-contrast\"\n";
         fs::write(&path, old).unwrap();
         let mut expected = storage.load_app_settings().await.unwrap();
-        assert_eq!(expected.terminal.color_scheme, Scheme::HighContrast);
+        assert_eq!(expected.terminal.color_scheme, Scheme::BlackAndWhite);
         assert_eq!(expected.appearance.theme, Theme::System);
         assert!(!expected.appearance.audio_bell);
         let changed = storage
