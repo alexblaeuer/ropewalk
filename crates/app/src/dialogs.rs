@@ -401,7 +401,7 @@ pub fn send(
             None
         }
         Message::Space => {
-            dialog.set_heading(Some(&format!("Send a space to {count}?")));
+            dialog.set_heading(Some(&format!("Send a space to {count} sessions?")));
             None
         }
     };
