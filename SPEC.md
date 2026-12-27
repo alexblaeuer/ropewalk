@@ -170,6 +170,8 @@ Offer the key types already stored for a host first. Do not offer host certifica
 
 ### Connecting
 - States: connecting, waiting for user, connected, disconnected (with reason). Show the state in the tab.
+- Every opened connection connects at once, also in a tab in the background, without selecting that tab or taking the keyboard. It starts with the size that its pane has when the tab is shown, because some devices ignore later changes.
+- At most 5 sessions in the background connect at the same time, and the next one follows when one is connected, has failed or waits for the user. A session whose tab is selected does not wait. Questions of sessions in the background appear at once, one after the other, and name their session. The vault asks once for all that need it. After a failure nothing is tried again by itself.
 - 15-second connect timeout. Keepalive every 30 seconds, disconnect after 3 missed.
 - Request `xterm-256color` and a shell. Pass the terminal size at start and after each change.
 - When the user leaves the session, for example with `exit`, its pane closes, and the tab with its last pane. The exit status does not matter, because a shell returns that of its last command. The window stays open, and the keyboard stays where it is, unless it was in that pane.
@@ -348,7 +350,7 @@ Test: several levels, override, "none" below a value, after a move, top-level it
 ### Quick connect
 - A small dialog for `user@host:port`, also with IPv6 in brackets, plus the login to use: ask (default), SSH agent, or a credential. Nothing is saved. With a credential, its user name is used and the dialog says so. The user name can be left out, except with the agent.
 - `ropewalk user@host` on the command line does the same.
-- Several hosts can be given on the command line. Each opens in its own tab and connects when that tab is first shown. A key file given with `-i` applies to all of them.
+- Several hosts can be given on the command line. Each opens in its own tab and connects at once, like connections from the tree (section 6). A key file given with `-i` applies to all of them.
 - A session that belongs to no connection yet can be saved as one: with the button in its header, a screen with a plus and the text "Save" (only the icon in a narrow pane), with "Save as connection" in the Session menu for the active session, and in the menu of a tab for the active session of that tab. For other sessions the button is hidden and the entries are greyed out. The dialog contains host, port, login and the user name, also if it was typed at login. A typed password is never taken over. The session stays open and belongs to the new connection. A key file given with `-i` is not taken over; the dialog says that it needs a credential.
 
 ### SSH agent

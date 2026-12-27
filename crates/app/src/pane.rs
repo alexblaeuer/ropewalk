@@ -45,7 +45,8 @@ const BEFORE_RECONNECT: &[u8] = b"\x1b[?1047l\x1b7\x1b[r\x1b8\x1b[0m\x1b(B\x0f\x
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
-    /// Connects when it is first shown, because only then its size is known.
+    /// Connects once its size is known. Tabs in the background get theirs from
+    /// the workspace.
     New,
     Connecting,
     Waiting,
@@ -436,6 +437,15 @@ impl Pane {
         self.logging.get()
     }
 
+    /// The pane is on the screen now, so it does not wait for its turn.
+    pub fn hurry(&self) {
+        if self.state.get() == State::Connecting
+            && let Some(session) = &*self.session.borrow()
+        {
+            session.hurry();
+        }
+    }
+
     pub fn has_unseen_output(&self) -> bool {
         self.unseen.get()
     }
@@ -779,6 +789,8 @@ impl Pane {
             ..
         } = self.route.borrow().clone();
         let mut options = Options::new(target, KnownHosts::new(path), size);
+        // Not on the screen, so nobody waits for it.
+        options.in_turn = !self.root.is_mapped();
         // Checked before.
         options.jumps = jumps.unwrap_or_default();
         options.commands = commands;

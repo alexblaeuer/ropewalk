@@ -21,7 +21,7 @@ use russh::client::Handle;
 use russh::{Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Pty};
 use secrecy::SecretString;
 use tokio::net::TcpStream;
-use tokio::sync::watch;
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Instant, sleep, sleep_until};
 use zeroize::Zeroizing;
 
@@ -57,6 +57,12 @@ const LOGIN_REPLY_TIMEOUT: Duration = Duration::from_secs(120);
 const SILENCE: Duration = Duration::from_millis(500);
 /// Or after this time in any case.
 const READY_AFTER: Duration = Duration::from_secs(5);
+/// How many sessions that wait for their turn connect at the same time.
+/// Servers and jump hosts may refuse too many new connections.
+const TURNS: usize = 5;
+/// A question that is open for longer than this is one for the user. The next
+/// session gets its turn meanwhile.
+const ANSWERED_BY_ITSELF: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalSize {
@@ -86,6 +92,9 @@ pub struct Options {
     /// Which words to colour. Only what is shown changes, not the log.
     pub highlighter: Option<Arc<Highlighter>>,
     pub size: TerminalSize,
+    /// Nobody is looking at this session yet, so it connects when it is its
+    /// turn, or after [`Session::hurry`].
+    pub in_turn: bool,
     pub connect_timeout: Duration,
     pub keepalive_interval: Duration,
 }
@@ -104,6 +113,7 @@ impl Options {
             log: None,
             highlighter: None,
             size,
+            in_turn: false,
             connect_timeout: Duration::from_secs(15),
             keepalive_interval: Duration::from_secs(30),
         }
@@ -199,6 +209,7 @@ pub struct Sessions {
     runtime: tokio::runtime::Handle,
     busy: Arc<watch::Sender<usize>>,
     jumps: Arc<Jumps>,
+    turns: Arc<Semaphore>,
 }
 
 impl Sessions {
@@ -213,6 +224,7 @@ impl Sessions {
             runtime,
             jumps: Arc::new(Jumps::new(pause)),
             busy: Arc::new(watch::Sender::new(0)),
+            turns: Arc::new(Semaphore::new(TURNS)),
         }
     }
 
@@ -257,6 +269,7 @@ pub struct Session {
     input: Sender<Vec<u8>>,
     resize: Sender<TerminalSize>,
     highlighter: watch::Sender<Option<Arc<Highlighter>>>,
+    hurry: Arc<Notify>,
     _alive: Sender<()>,
 }
 
@@ -279,7 +292,10 @@ impl Session {
                 .last()
                 .map(|jump| format!("Behind the jump host “{}”", jump.name)),
             last_output: Arc::new(watch::Sender::new(None)),
+            turn: Arc::default(),
         };
+        let hurry = Arc::<Notify>::default();
+        let hurried = hurry.clone();
         let busy = Busy::new(sessions);
         let shared = sessions.clone();
         sessions.runtime.spawn(async move {
@@ -291,6 +307,7 @@ impl Session {
                 &options,
                 saved,
                 &context,
+                &hurried,
                 input_receiver,
                 resize_receiver,
             );
@@ -298,6 +315,7 @@ impl Session {
                 Ok(end) => end,
                 Err(error) => End::Failed(error),
             };
+            context.end_turn();
             context.log.finish().await;
             context.show(Painter::finish).await;
             tracing::info!("session ended");
@@ -308,6 +326,7 @@ impl Session {
                 input,
                 resize,
                 highlighter,
+                hurry,
                 _alive: alive,
             },
             event_receiver,
@@ -321,6 +340,11 @@ impl Session {
             // A closed session reports its end as an event.
             Ok(()) | Err(async_channel::TrySendError::Closed(_)) => Ok(()),
         }
+    }
+
+    /// Connects now, if the session still waits for its turn.
+    pub fn hurry(&self) {
+        self.hurry.notify_one();
     }
 
     /// Reports a new terminal size. Only the latest size counts.
@@ -387,6 +411,8 @@ struct Context {
     /// Which host on the way is asking, if there are jump hosts.
     hop: Option<String>,
     last_output: Arc<watch::Sender<Option<Instant>>>,
+    /// Held while connecting, by sessions that had to wait for their turn.
+    turn: Arc<Mutex<Option<OwnedSemaphorePermit>>>,
 }
 
 impl Context {
@@ -395,6 +421,21 @@ impl Context {
             hop: Some(hop),
             ..self.clone()
         }
+    }
+
+    async fn wait_for_turn(&self, turns: &Arc<Semaphore>, hurry: &Notify) {
+        let turn = tokio::select! {
+            // Fails only if the semaphore was closed, which never happens.
+            turn = turns.clone().acquire_owned() => turn.ok(),
+            () = hurry.notified() => None,
+        };
+        *self.turn.lock().unwrap_or_else(PoisonError::into_inner) = turn;
+    }
+
+    /// Lets the next session connect.
+    fn end_turn(&self) {
+        let mut turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        turn.take();
     }
 
     /// Resolves once the shell seems to wait for input.
@@ -465,6 +506,11 @@ impl Context {
         let answer = tokio::select! {
             answer = answer => answer.ok(),
             () = self.closed.wait() => None,
+            () = async {
+                sleep(ANSWERED_BY_ITSELF).await;
+                self.end_turn();
+                std::future::pending().await
+            } => None,
         };
         self.waiting.store(false, Ordering::Relaxed);
         self.emit(Event::Connecting).await;
@@ -502,6 +548,7 @@ async fn run(
     options: &Options,
     saved: Option<Saved>,
     context: &Context,
+    hurry: &Notify,
     input: Receiver<Vec<u8>>,
     resize: Receiver<TerminalSize>,
 ) -> Result<End, SessionError> {
@@ -510,6 +557,9 @@ async fn run(
     let mut leases = Vec::new();
     let result = tokio::select! {
         result = async {
+            if options.in_turn {
+                context.wait_for_turn(&sessions.turns, hurry).await;
+            }
             jump::open_all(sessions, options, context, &mut leases).await?;
             work(options, saved, context, &mut connection, &leases, input, resize).await
         } => result,
@@ -566,6 +616,7 @@ async fn work(
     // Drop what was typed so far. It may be a password that was meant for a
     // dialog, and must not end up in the shell and its history.
     while input.try_recv().is_ok() {}
+    context.end_turn();
     context.emit(Event::Connected).await;
     tracing::info!("session connected");
 
