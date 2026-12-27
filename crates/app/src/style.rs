@@ -175,6 +175,9 @@ pub const RECEIVES: &str = "#F0B429";
 /// The dot on a tab with new output. Visible on light and dark.
 pub const NEW_OUTPUT: &str = "#2A8A85";
 
+/// Around the dots on a tab, because yellow is hard to see on a light one.
+pub const DOT_EDGE: &str = "#16272A";
+
 pub fn label_mark(color: LabelColor) -> gdk::RGBA {
     self::color(label_colors(color).mark)
 }
@@ -517,6 +520,19 @@ mod tests {
         for colors in [LIGHT, DARK] {
             let contrast = contrast(colors.text, colors.tab);
             assert!(contrast >= 4.5, "on {}: {contrast}", colors.tab);
+        }
+    }
+
+    #[test]
+    fn the_edge_makes_dots_visible_on_light_tabs() {
+        for beside in [LIGHT.window, LIGHT.tab, RECEIVES, NEW_OUTPUT] {
+            let contrast = contrast(DOT_EDGE, beside);
+            assert!(contrast >= 3.0, "beside {beside}: {contrast}");
+        }
+        // There the edge does not show.
+        for behind in [DARK.window, DARK.tab] {
+            let contrast = contrast(RECEIVES, behind);
+            assert!(contrast >= 3.0, "on {behind}: {contrast}");
         }
     }
 
