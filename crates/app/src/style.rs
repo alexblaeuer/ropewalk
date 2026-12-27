@@ -304,6 +304,7 @@ headerbar {{ border-bottom: 1px solid {line}; }}
 .command-bar button.send {{ background: {panel}; border: 1px solid {line}; }}
 .command-bar .lines {{ background: {panel}; border: 1px solid {line}; border-radius: 6px; }}
 .command-bar .lines textview, .command-bar .lines textview > text {{ background: none; }}
+.command-bar .help {{ font-size: 0.93em; }}
 .command-bar .lines:focus-within {{ outline: 2px solid #F0B429; outline-offset: -2px; }}
 .drop-mark {{ background: alpha(#74CBC3, 0.3); border: 2px solid #74CBC3; }}
 paned > separator.wide {{
