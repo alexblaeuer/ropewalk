@@ -229,11 +229,7 @@ impl Pane {
         );
         save_button.add_css_class("save");
         save_button.set_visible(matches!(source, Source::Address { .. }));
-        let reconnect_button = header_button(
-            &icons::reconnect(),
-            "Reconnect",
-            "Reconnect with the current size of the pane",
-        );
+        let reconnect_button = header_button(&icons::reconnect(), "Reconnect", "Reconnect");
         // Until there is known to be room. Otherwise a narrow pane would get its
         // size only after the session has started.
         reconnect_button.set_visible(false);
