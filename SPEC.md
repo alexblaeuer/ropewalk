@@ -28,7 +28,7 @@ Do not build these in v1 and add no code for them. Only keep the data model open
 
 - **Connecting:** port forwarding, proxy support, smart cards, X11 forwarding, serial console, Telnet, local shell in a tab, RDP and VNC, SSH agent forwarding, SSH certificates, console server as a second way to a device, automatic reconnect
 - **Terminal:** copy on select, clickable links, own keyboard shortcuts, session lock, own colour schemes, cursor style and line height, number of matches in the search, saving the scrollback to a file, details on hover (manufacturer of a MAC address, NetBox entry of an IP address)
-- **Pasting:** editing the text before it is sent, clean-up rules (for example remove comments or prompts), pause between lines for slow devices, clipboard history
+- **Pasting:** clean-up rules (for example remove comments or prompts), pause between lines for slow devices, clipboard history
 - **Organising:** favourites and recent, import from CSV or SecureCRT, reopen last sessions, move a tab to its own window, online check, import from `~/.ssh/config`, PuTTY, MobaXterm, Termius and Excel, tags on connections, command palette, pinned tabs, "close other tabs", desktop notification when a session drops, restoring deleted items after a restart
 - **Automation:** saved commands as buttons, scripting, daily log files and log headers, saved command sets that run on many devices and keep the output of each, live typing to several sessions
 - **Logs:** search in all logs, compare two logs or outputs side by side, start and stop by hand, hide known secrets, encrypted logs, session recording with playback
@@ -233,7 +233,7 @@ SSH output goes in through `feed()`. Input comes out through `connect_commit`, w
 - The active pane is clearly marked.
 - A tab in the background is marked when one of its panes has new output, until the tab is selected. The selected tab is never marked. What comes with every login does not count: everything until the shell has been silent for 500 ms, at the latest after 5 seconds, and the same again after the commands after login. The answer to something typed or sent from the command bar always counts. There is no setting for this.
 - Closing a tab or the window with live sessions asks first.
-- Pasting text with a line break asks first and shows the text. The dialog can be switched off in the settings.
+- Pasting text with a line break asks first and shows the text, which can be edited there. Exactly the text that is shown gets pasted, and the heading follows the number of lines. Without any text, nothing can be pasted. The dialog can be switched off in the settings.
 
 Default shortcuts **[assumed]**:
 
@@ -282,7 +282,8 @@ Settings: font, light/dark/system colours, scrollback lines (default 10,000), au
 - Targets, in the "Send to" menu: "Active session", "Sessions in active tab" and "All sessions". The active session is the active pane of the selected tab. It changes at once with the pane or the tab, and stays the same while the keyboard is in the command bar.
 - The bar always shows the exact count. Target panes are marked, and so are the tabs that contain one, including the selected tab.
 - Default is "Active session". The choice resets when the app restarts.
-- Sending to more than 5 sessions asks first, and shows the targets and the full text. Only connected sessions count.
+- Sending to more than 5 sessions asks first, and shows the targets and the full text, which can be edited there. Exactly the text that is shown gets sent, by the same rules as from the box, and the history keeps it. Cancelling sends nothing and leaves the box as it was. Only connected sessions count.
+- In the questions before pasting and sending, the keyboard starts on a button: Enter pastes, but cancels sending. In the text, Enter starts a new line.
 - Only connected sessions receive the text. Afterwards the status bar reports "Sent to 7 of 8" and names those skipped.
 - History is kept in memory only, because commands may contain secrets.
 - Mirroring every keystroke live is not in v1.

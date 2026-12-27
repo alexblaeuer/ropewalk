@@ -1123,8 +1123,7 @@ impl Pane {
             let ask = pane.library.terminal().confirm_paste;
             if ask && text.contains(['\n', '\r']) {
                 let vte = pane.view.vte().clone();
-                let pasted = text.clone();
-                pane.show_dialog(dialogs::paste(&text, move || vte.paste_text(&pasted)));
+                pane.show_dialog(dialogs::paste(&text, move |text| vte.paste_text(text)));
             } else {
                 pane.view.vte().paste_text(&text);
             }
