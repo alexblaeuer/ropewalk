@@ -101,6 +101,19 @@ pub fn open(
     );
     header.pack_start(&menu_bar(library));
     header.pack_end(&theme_button());
+    // Right of the command bar button, whose label and width change.
+    header.pack_end(
+        &gtk::Button::builder()
+            .label("Quick connect")
+            .tooltip_text(shortcuts::with_keys(
+                "Connect to an address without saving it",
+                "quick-connect",
+            ))
+            .action_name("win.quick-connect")
+            .focus_on_click(false)
+            .css_classes(["suggested-action"])
+            .build(),
+    );
     let bar_button = gtk::Button::builder()
         .label(SHOW_BAR)
         .action_name("win.command-bar")

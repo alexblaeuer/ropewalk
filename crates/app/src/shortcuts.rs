@@ -171,6 +171,14 @@ pub fn show(safe: &Rc<Safe>) {
     });
 }
 
+/// A help text followed by the keys of an action of the window, if it has any.
+pub fn with_keys(text: &str, action: &str) -> String {
+    match OF_THE_WINDOW.iter().find(|(name, _, _)| *name == action) {
+        Some((_, key, _)) => format!("{text} ({})", key_text(key)),
+        None => text.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
