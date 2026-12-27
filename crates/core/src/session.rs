@@ -172,6 +172,9 @@ pub enum Event {
         user: String,
     },
     Connected,
+    /// The shell has printed its greeting and first prompt, and what the commands
+    /// after login gave at once. Comes once, after [`Event::Connected`].
+    Started,
     /// Bytes for the terminal.
     Output(Vec<u8>),
     Prompt(Prompt),
@@ -755,6 +758,8 @@ async fn send_input(
                 }
             }
         }
+        // From here on, silence means that the commands are done as well.
+        context.last_output.send_replace(None);
         for line in commands {
             if writer.data_bytes(format!("{line}\r")).await.is_err() {
                 break;
@@ -766,11 +771,18 @@ async fn send_input(
             }
         }
     }
-    while let Ok(bytes) = input.recv().await {
-        if writer.data_bytes(bytes).await.is_err() {
-            break;
+    let forward = async {
+        while let Ok(bytes) = input.recv().await {
+            if writer.data_bytes(bytes).await.is_err() {
+                break;
+            }
         }
-    }
+    };
+    let start = async {
+        context.ready().await;
+        context.emit(Event::Started).await;
+    };
+    tokio::join!(forward, start);
     // The reader notices the end of the connection and knows the reason.
     std::future::pending().await
 }

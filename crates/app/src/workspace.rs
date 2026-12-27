@@ -72,6 +72,8 @@ struct Tab {
     name: RefCell<Option<String>>,
     /// Colours of the labels that the tab shows now.
     marks: RefCell<Vec<LabelColor>>,
+    /// The tab shows the dot for new output.
+    has_dot: Cell<bool>,
 }
 
 impl Tab {
@@ -142,6 +144,9 @@ impl Tab {
         let active = self.active.get();
         for pane in &*panes {
             pane.set_active(panes.len() > 1 && pane.id == active);
+            if selected {
+                pane.set_unseen_output(false);
+            }
         }
         let states: Vec<_> = panes.iter().map(|pane| pane.state()).collect();
         let Some(name) = self.title() else { return };
@@ -153,7 +158,10 @@ impl Tab {
         let lines: Vec<_> = panes
             .iter()
             .map(|pane| {
-                let state = pane.state().text().unwrap_or("connected");
+                let mut state = pane.state().text().unwrap_or("connected").to_owned();
+                if pane.has_unseen_output() {
+                    state += ", new output";
+                }
                 match pane.label() {
                     Label::Shown { text, .. } => format!("{} [{text}]: {state}", pane.name()),
                     Label::None => format!("{}: {state}", pane.name()),
@@ -167,6 +175,15 @@ impl Tab {
         self.page
             .set_needs_attention(!selected && states.contains(&State::Waiting));
         self.show_marks(&panes);
+        self.show_dot(panes.iter().any(|pane| pane.has_unseen_output()));
+    }
+
+    /// The dot for new output that was not seen yet.
+    fn show_dot(&self, visible: bool) {
+        if self.has_dot.replace(visible) != visible {
+            let icon = visible.then(|| icons::dot(&style::color(style::NEW_OUTPUT)));
+            self.page.set_indicator_icon(icon.as_ref());
+        }
     }
 
     /// One bar for each label in this tab.
@@ -766,6 +783,7 @@ impl Workspace {
             active: Cell::new(id),
             name: RefCell::default(),
             marks: RefCell::default(),
+            has_dot: Cell::default(),
         });
         tab.rebuild();
         self.tabs.borrow_mut().push(tab);
@@ -1082,6 +1100,16 @@ impl Workspace {
     fn handle(self: &Rc<Self>, pane: &Rc<Pane>, request: Request) {
         match request {
             Request::StateChanged => self.refresh(),
+            Request::Output => {
+                // The selected tab is in view already. Nothing but this tab
+                // changes, so there is no need to refresh everything.
+                if let Some(tab) = self.tab_with(pane.id)
+                    && self.view.selected_page().as_ref() != Some(&tab.page)
+                {
+                    pane.set_unseen_output(true);
+                    tab.refresh(false);
+                }
+            }
             Request::Message(text) => self.status.show(&text),
             Request::Activate => {
                 if let Some(tab) = self.tab_with(pane.id)

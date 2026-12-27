@@ -123,6 +123,9 @@ pub fn set_label_color(widget: &impl IsA<gtk::Widget>, color: LabelColor) {
     widget.add_css_class(label_colors(color).class);
 }
 
+/// The dot on a tab with new output. Visible on light and dark.
+pub const NEW_OUTPUT: &str = "#2A8A85";
+
 pub fn label_mark(color: LabelColor) -> gdk::RGBA {
     self::color(label_colors(color).mark)
 }
@@ -444,6 +447,14 @@ mod tests {
             for text in [look.text, look.muted, look.bright] {
                 assert!(contrast(text, look.background) >= 4.5);
             }
+        }
+    }
+
+    #[test]
+    fn the_dot_for_new_output_is_visible() {
+        for behind in [LIGHT.window, DARK.window] {
+            let contrast = contrast(NEW_OUTPUT, behind);
+            assert!(contrast >= 3.0, "on {behind}: {contrast}");
         }
     }
 

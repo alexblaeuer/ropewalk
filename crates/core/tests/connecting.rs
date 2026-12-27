@@ -79,6 +79,7 @@ impl Fixture {
             keys: Vec::new(),
             notices: Vec::new(),
             output: String::new(),
+            started: false,
         }
     }
 }
@@ -111,6 +112,7 @@ struct User {
     keys: Vec<(String, HostKeyProblem)>,
     notices: Vec<String>,
     output: String,
+    started: bool,
 }
 
 impl User {
@@ -123,6 +125,7 @@ impl User {
             Event::Connected => return Some(Ok(())),
             Event::Disconnected(end) => return Some(Err(end)),
             Event::Output(bytes) => self.output += &String::from_utf8_lossy(&bytes),
+            Event::Started => self.started = true,
             Event::Notice(text) => self.notices.push(text),
             Event::Prompt(Prompt::HostKey(prompt, reply)) => {
                 let who = prompt.hop.unwrap_or_default();
@@ -694,6 +697,34 @@ async fn commands_are_sent_when_the_shell_is_ready() {
         let after = start.elapsed();
         assert!(after >= Duration::from_millis(400), "{after:?}");
         assert!(after < Duration::from_secs(4), "{after:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_session_has_started_after_greeting_and_commands() {
+    let fixture = Fixture::new();
+    let mut setup = Setup::password("right");
+    setup.greeting = Some("welcome $ ");
+    let server = TestServer::start(setup).await;
+    for (commands, length) in [(vec![], 0), (vec!["flood 100".into()], 100)] {
+        let mut options = fixture.options(&server, &[]);
+        options.commands = commands;
+        let mut user = fixture.start(options, &[("", "right")]);
+        assert_eq!(user.result().await, Ok(()));
+        assert!(!user.started);
+        let start = Instant::now();
+        while !user.started {
+            assert_eq!(user.step().await, None);
+        }
+        // All of it came before.
+        let (_, after_greeting) = user.output.split_once("welcome $ ").unwrap();
+        assert_eq!(after_greeting.len(), length);
+        let after = start.elapsed();
+        assert!(after >= Duration::from_millis(400), "{after:?}");
+        assert!(after < Duration::from_secs(4), "{after:?}");
+        // It does not hold up what is typed.
+        user.type_text("hello");
+        user.until_output("hello").await;
     }
 }
 
