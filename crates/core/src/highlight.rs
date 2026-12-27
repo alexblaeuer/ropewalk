@@ -207,6 +207,7 @@ impl HighlightSet {
                 plain(&[
                     r"[A-Z]{1,2}(?:/[a-z]+)? +- +(?:down|suspended|connected)",
                     r"hold down",
+                    r"interfaces down",
                     r"OK\?",
                     r"(?:directly|by|redistribute) connected",
                     r"connected (?:to|checks?|routes?|subnets)",
@@ -236,6 +237,10 @@ impl HighlightSet {
                     r"admin down(?: +down)?",
                     r"(?:down, line protocol is )?down \((?:notconnect|disabled)\)",
                     r"notconnect",
+                    // Only in the table of "show interfaces status", where a
+                    // wide gap follows. Elsewhere, the word is harmless.
+                    r"(?-i:disabled {3,})",
+                    r"Operational Mode: down",
                     r"Secure-down",
                     r"(?:act|sus)/[li]shut",
                     r"^ +shutdown *$",
@@ -700,6 +705,27 @@ mod tests {
         }
     }
 
+    /// Each command has its own words for a port that is switched off.
+    #[test]
+    fn the_included_set_shows_a_shut_down_port_in_yellow_everywhere() {
+        for line in [
+            "Et0/3                           disabled     1            full   auto 10/100/1000BaseTX",
+            "Twe1/0/2     Device 2           disabled     routed       auto   auto 10/100/1000BaseTX SFP",
+            "Et0/3                          admin down     down     ",
+            "Ethernet0/3            unassigned      YES unset  administratively down down    ",
+            "Ethernet0/3 is administratively down, line protocol is down (disabled) ",
+            "Ethernet0/3 is administratively down, line protocol is down",
+            "Operational Mode: down",
+            "Port Status                : Secure-down",
+            "%LINK-5-CHANGED: Interface Ethernet0/3, changed state to administratively down",
+            " shutdown",
+        ] {
+            let found = cisco(line);
+            assert_eq!(found.len(), 1, "{line}: {found:?}");
+            assert!(found[0].starts_with("y:"), "{line}: {found:?}");
+        }
+    }
+
     #[test]
     fn the_included_set_leaves_harmless_words_alone() {
         for line in [
@@ -721,6 +747,9 @@ mod tests {
             "Security Violation Count   : 0",
             "Current bidirectional state: Unknown",
             "Negotiation of Trunking: On",
+            "Administrative Native VLAN tagging: disabled",
+            "  Internet protocol processing disabled",
+            " interfaces down        : 1",
             "Administrative Trunking Encapsulation: negotiate",
             "ErrDisable Reason            Timer Status",
             "bpduguard                    Disabled",
