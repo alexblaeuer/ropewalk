@@ -77,15 +77,15 @@ const BLACK_AND_GREEN: Terminal = Terminal {
 /// Only the text and the greys are yellow, as in the green scheme.
 const BLACK_AND_YELLOW: Terminal = Terminal {
     background: "#000000",
-    text: "#FFD633",
+    text: "#FFF04D",
     palette: [
-        "#332B0A", "#F0605A", "#4EC95A", "#D9C04A", "#6A9DF5", "#D57BDD", "#4CC8CE", "#E0D3A0",
-        "#8C7D45", "#FF8A84", "#7FE58A", "#FFEC80", "#94BAFF", "#EBA3F0", "#84E3E8", "#FFF8DC",
+        "#302D0C", "#F0605A", "#4EC95A", "#D9C04A", "#6A9DF5", "#D57BDD", "#4CC8CE", "#DEDAA6",
+        "#8A8448", "#FF8A84", "#7FE58A", "#FFEC80", "#94BAFF", "#EBA3F0", "#84E3E8", "#FFFCE0",
     ],
-    muted: "#CCAB29",
-    bright: "#FFEB99",
-    raised: "#3D330C",
-    entry: "#211C07",
+    muted: "#D6C940",
+    bright: "#FFF8B0",
+    raised: "#3B3712",
+    entry: "#201E0A",
 };
 
 pub fn terminal(scheme: Scheme) -> &'static Terminal {
