@@ -200,7 +200,7 @@ impl CommandBar {
 
     // Text
 
-    pub fn lines(&self) -> Option<Lines> {
+    pub fn lines(&self) -> Lines {
         let buffer = self.text.buffer();
         let (start, end) = buffer.bounds();
         Lines::new(&buffer.text(&start, &end, false))
@@ -310,10 +310,9 @@ impl CommandBar {
     }
 
     fn show_button(&self) {
-        let lines = self.lines().map_or(0, |lines| lines.count());
         let count = self.targets.borrow().receiving.len();
-        self.button.set_label(&button_text(lines, count));
-        self.button.set_sensitive(lines > 0 && count > 0);
+        self.button.set_label(&button_text(&self.lines(), count));
+        self.button.set_sensitive(count > 0);
     }
 
     fn choose(&self, choice: Choice) {

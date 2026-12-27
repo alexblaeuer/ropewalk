@@ -96,9 +96,8 @@ impl Targets {
 pub struct Lines(Zeroizing<String>);
 
 impl Lines {
-    /// Drops blank lines at the end, and control characters other than tabs.
-    /// `None` if nothing is left.
-    pub fn new(text: &str) -> Option<Self> {
+    /// Everything in the text, without control characters other than tabs.
+    pub fn new(text: &str) -> Self {
         // Room for everything, so that no copy is left behind by growing.
         let mut clean = Zeroizing::new(String::with_capacity(text.len()));
         let mut characters = text.chars().peekable();
@@ -115,22 +114,19 @@ impl Lines {
                 _ => clean.push(c),
             }
         }
-        // Spaces at the end of the last line with text are kept.
-        let text_end = clean.trim_end().len();
-        if text_end == 0 {
-            return None;
-        }
-        let end = clean[text_end..]
-            .find('\n')
-            .map_or(clean.len(), |n| text_end + n);
-        clean.truncate(end);
-        Some(Self(clean))
+        Self(clean)
+    }
+
+    /// Blank lines and nothing else.
+    fn only_enter(&self) -> bool {
+        self.0.bytes().all(|b| b == b'\n')
     }
 
     pub fn text(&self) -> &str {
         &self.0
     }
 
+    /// An empty text is one blank line.
     pub fn count(&self) -> usize {
         self.0.split('\n').count()
     }
@@ -145,12 +141,29 @@ impl Lines {
     }
 }
 
+/// What goes to the sessions at once.
+#[derive(Clone)]
+pub enum Message {
+    Lines(Lines),
+    /// Without Enter, for example for the next page of a long output.
+    Space,
+}
+
+impl Message {
+    pub fn bytes(&self) -> Vec<u8> {
+        match self {
+            Self::Lines(lines) => lines.bytes(),
+            Self::Space => vec![b' '],
+        }
+    }
+}
+
 /// What the Send button will do.
-pub fn button_text(lines: usize, sessions: usize) -> String {
-    match lines {
-        0 => format!("Send to {sessions}"),
+pub fn button_text(lines: &Lines, sessions: usize) -> String {
+    match lines.count() {
+        1 if lines.only_enter() => format!("Send Enter to {sessions}"),
         1 => format!("Send 1 line to {sessions}"),
-        _ => format!("Send {lines} lines to {sessions}"),
+        count => format!("Send {count} lines to {sessions}"),
     }
 }
 
@@ -174,6 +187,10 @@ pub struct History {
 impl History {
     pub fn add(&mut self, lines: Lines) {
         self.shown = None;
+        // Nothing worth bringing back.
+        if lines.only_enter() {
+            return;
+        }
         if self.sent.last().is_some_and(|last| last.0 == lines.0) {
             return;
         }
@@ -267,39 +284,55 @@ mod tests {
         assert!(targets(6).needs_confirmation());
     }
 
-    fn sent(text: &str) -> Option<(usize, String)> {
-        let lines = Lines::new(text)?;
-        Some((lines.count(), String::from_utf8(lines.bytes()).unwrap()))
+    fn sent(text: &str) -> (usize, String) {
+        let lines = Lines::new(text);
+        (lines.count(), String::from_utf8(lines.bytes()).unwrap())
     }
 
     #[test]
     fn sends_lines_in_order() {
-        assert_eq!(sent("uptime"), Some((1, "uptime\r".into())));
-        assert_eq!(sent("a\nb\nc"), Some((3, "a\rb\rc\r".into())));
-        // Blank lines are dropped at the end only, and indents stay.
+        assert_eq!(sent("uptime"), (1, "uptime\r".into()));
+        assert_eq!(sent("a\nb\nc"), (3, "a\rb\rc\r".into()));
+        assert_eq!(sent("a\r\nb\rc\u{2029}d"), (4, "a\rb\rc\rd\r".into()));
+    }
+
+    #[test]
+    fn sends_blank_lines_as_they_are() {
+        assert_eq!(sent("a\n"), (2, "a\r\r".into()));
+        assert_eq!(sent("a\n\n"), (3, "a\r\r\r".into()));
+        assert_eq!(sent("\na"), (2, "\ra\r".into()));
         assert_eq!(
             sent("\n  a \n\n b  \n\n  \n"),
-            Some((4, "\r  a \r\r b  \r".into()))
+            (7, "\r  a \r\r b  \r\r  \r\r".into())
         );
-        assert_eq!(sent("a\r\nb\rc\u{2029}d"), Some((4, "a\rb\rc\rd\r".into())));
-        for nothing in ["", "\n\n", "  \n\t", "\x1b\x03"] {
-            assert_eq!(sent(nothing), None, "{nothing:?}");
-        }
+        assert_eq!(sent("  "), (1, "  \r".into()));
+        assert_eq!(sent(""), (1, "\r".into()));
+        assert_eq!(sent("\n"), (2, "\r\r".into()));
+        assert_eq!(sent("\r\n\n"), (3, "\r\r\r".into()));
+    }
+
+    #[test]
+    fn sends_a_space_without_enter() {
+        assert_eq!(Message::Space.bytes(), b" ");
+        assert_eq!(Message::Lines(Lines::new("a")).bytes(), b"a\r");
     }
 
     #[test]
     fn removes_control_characters() {
         assert_eq!(
             sent("a\x1b[201~\x03b\tc\u{9b}é"),
-            Some((1, "a[201~b\tcé\r".into()))
+            (1, "a[201~b\tcé\r".into())
         );
     }
 
     #[test]
     fn says_what_happens() {
-        assert_eq!(button_text(3, 4), "Send 3 lines to 4");
-        assert_eq!(button_text(1, 1), "Send 1 line to 1");
-        assert_eq!(button_text(0, 2), "Send to 2");
+        let button = |text, sessions| button_text(&Lines::new(text), sessions);
+        assert_eq!(button("a\nb\nc", 4), "Send 3 lines to 4");
+        assert_eq!(button("a\n", 4), "Send 2 lines to 4");
+        assert_eq!(button("a", 1), "Send 1 line to 1");
+        assert_eq!(button("", 2), "Send Enter to 2");
+        assert_eq!(button("\n", 2), "Send 2 lines to 2");
         assert_eq!(report(3, &[]), "Sent to 3 of 3.");
         assert_eq!(
             report(7, &["db-02".into()]),
@@ -312,8 +345,9 @@ mod tests {
         let mut history = History::default();
         assert!(history.older("draft").is_none());
         assert!(history.newer().is_none());
-        for text in ["one", "two", "two"] {
-            history.add(Lines::new(text).unwrap());
+        // Enter alone is not kept.
+        for text in ["", "one", "two", "two", "\n\n"] {
+            history.add(Lines::new(text));
         }
         assert_eq!(history.older("draft"), Some("two"));
         assert_eq!(history.older("two"), Some("one"));
@@ -322,7 +356,7 @@ mod tests {
         assert_eq!(history.newer().unwrap().as_str(), "draft");
         assert!(history.newer().is_none());
         for number in 0..=HISTORY_LENGTH {
-            history.add(Lines::new(&number.to_string()).unwrap());
+            history.add(Lines::new(&number.to_string()));
         }
         assert_eq!(history.sent.len(), HISTORY_LENGTH);
     }

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use ropewalk_core::broadcast::{Candidate, Choice, Lines, Target, report};
+use ropewalk_core::broadcast::{Candidate, Choice, Message, Target, report};
 use ropewalk_core::layout::{Layout, Node, PaneId, Side, Size};
 use ropewalk_core::rows::ConnectionId;
 use ropewalk_core::session::Sessions;
@@ -558,6 +558,16 @@ impl Workspace {
         self.show_targets();
     }
 
+    /// Ctrl+Space while the command bar is open, wherever the keyboard is.
+    /// Returns whether the key was used.
+    pub fn send_space(self: &Rc<Self>) -> bool {
+        if !self.command_bar.root.is_visible() || self.dialogs.is_busy() {
+            return false;
+        }
+        self.send(Message::Space);
+        true
+    }
+
     fn leave_command_bar(&self) {
         match self.active_pane() {
             Some(pane) => pane.focus(),
@@ -608,7 +618,7 @@ impl Workspace {
     fn handle_bar(self: &Rc<Self>, request: command_bar::Request) {
         use command_bar::Request;
         match request {
-            Request::Send => self.send_lines(),
+            Request::Send => self.send(Message::Lines(self.command_bar.lines())),
             Request::Choose(choice) => {
                 self.choice.replace(choice);
                 self.show_targets();
@@ -618,10 +628,7 @@ impl Workspace {
         }
     }
 
-    fn send_lines(self: &Rc<Self>) {
-        let Some(lines) = self.command_bar.lines() else {
-            return;
-        };
+    fn send(self: &Rc<Self>, message: Message) {
         if self.dialogs.is_busy() {
             return;
         }
@@ -633,13 +640,13 @@ impl Workspace {
             return;
         }
         if !targets.needs_confirmation() {
-            self.send_now(&targets.receiving, &targets.skipped, lines);
+            self.send_now(&targets.receiving, &targets.skipped, message);
             return;
         }
         let names: Vec<_> = targets.receiving.iter().map(|t| t.name.as_str()).collect();
-        let (weak, confirmed) = (Rc::downgrade(self), lines.clone());
+        let (weak, confirmed) = (Rc::downgrade(self), message.clone());
         let known = targets.clone();
-        self.dialogs.show(dialogs::send(&names, &lines, move || {
+        self.dialogs.show(dialogs::send(&names, &message, move || {
             if let Some(workspace) = weak.upgrade() {
                 workspace.send_now(&known.receiving, &known.skipped, confirmed);
             }
@@ -647,20 +654,20 @@ impl Workspace {
     }
 
     /// Some may have been disconnected or closed since they were listed.
-    fn send_now(&self, receiving: &[Target], skipped: &[Target], lines: Lines) {
+    fn send_now(&self, receiving: &[Target], skipped: &[Target], message: Message) {
         let mut missed: Vec<_> = skipped.iter().map(|target| target.name.clone()).collect();
         let mut sent = 0;
         for target in receiving {
             let tab = self.tab_with(target.pane);
             let pane = tab.and_then(|tab| tab.pane(target.pane));
-            if pane.is_some_and(|pane| pane.send(lines.bytes())) {
+            if pane.is_some_and(|pane| pane.send(message.bytes())) {
                 sent += 1;
             } else {
                 missed.push(target.name.clone());
             }
         }
         self.status.show(&report(sent, &missed));
-        if sent > 0 {
+        if let (1.., Message::Lines(lines)) = (sent, message) {
             self.command_bar.sent(lines);
         }
     }

@@ -34,7 +34,7 @@ type Group = (
 );
 
 /// Keys that work only in one place. The widgets there handle them.
-const ELSEWHERE: [Group; 5] = [
+const ELSEWHERE: [Group; 6] = [
     (
         "Tabs and panes",
         &[
@@ -75,9 +75,19 @@ const ELSEWHERE: [Group; 5] = [
         ],
     ),
     (
+        "While the command bar is open",
+        &[(
+            &["<Control>space"],
+            "Send a space to its targets, for example at --More--",
+        )],
+    ),
+    (
         "In the command bar",
         &[
-            (&["<Control>Return"], "Send"),
+            (
+                &["<Control>Return"],
+                "Send, or only Enter if the box is empty",
+            ),
             (&["<Alt>Up"], "Previous command"),
             (&["<Alt>Down"], "Next command"),
             (&["Escape"], "Back to the terminal"),
