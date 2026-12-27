@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
@@ -14,7 +14,7 @@ use ropewalk_core::known_hosts::KnownHosts;
 use ropewalk_core::layout::{Axis, PaneId, Side};
 use ropewalk_core::rows::ConnectionId;
 use ropewalk_core::session::{
-    AgentLogin, End, Event, Options, Prompt, Session, Sessions, TerminalSize,
+    AgentLogin, End, Event, Options, Prompt, Session, Sessions, TerminalSize, is_answer,
 };
 use ropewalk_core::settings::{Label, Login, Scheme};
 use ropewalk_core::tree::Id;
@@ -75,6 +75,8 @@ pub enum Request {
     Activate,
     Split(Side),
     Close,
+    /// The user left the session, so the pane is not needed any more.
+    Left,
     /// Save the address as a connection.
     Save,
     /// Go to the pane on this side.
@@ -159,6 +161,8 @@ pub struct Pane {
     active: Cell<bool>,
     dragged: Cell<bool>,
     size: Cell<Option<TerminalSize>>,
+    /// When something was last typed in this session or sent to it.
+    last_input: Cell<Option<Instant>>,
     dialogs: Rc<dialogs::Queue>,
     dialog: RefCell<Option<adw::AlertDialog>>,
     callback: Callback,
@@ -290,6 +294,7 @@ impl Pane {
             active: Cell::default(),
             dragged: Cell::default(),
             size: Cell::default(),
+            last_input: Cell::default(),
             dialogs: dialogs.clone(),
             dialog: RefCell::default(),
             callback: Box::new(callback),
@@ -441,7 +446,10 @@ impl Pane {
     /// Sends what the command bar contains. Returns whether the session took it.
     pub fn send(&self, bytes: Vec<u8>) -> bool {
         match &*self.session.borrow() {
-            Some(session) if self.is_connected() => session.send(bytes).is_ok(),
+            Some(session) if self.is_connected() => {
+                self.last_input.set(Some(Instant::now()));
+                session.send(bytes).is_ok()
+            }
             _ => false,
         }
     }
@@ -632,7 +640,12 @@ impl Pane {
         self.view.on_input(move |bytes| {
             let Some(pane) = weak.upgrade() else { return };
             let refused = match &*pane.session.borrow() {
-                Some(session) => session.send(bytes).err(),
+                Some(session) => {
+                    if !is_answer(&bytes) {
+                        pane.last_input.set(Some(Instant::now()));
+                    }
+                    session.send(bytes).err()
+                }
                 None => None,
             };
             if let Some(error) = refused {
@@ -762,6 +775,7 @@ impl Pane {
         options.log = self.saved().and_then(|id| self.library.log(&id));
         options.highlighter = self.look.borrow().highlighter.clone();
         self.log_problem.take();
+        self.last_input.take();
         let (session, events) = Session::start(&self.sessions, options);
         self.session.replace(Some(session));
         glib::spawn_future_local(follow(Rc::downgrade(self), events));
@@ -807,6 +821,9 @@ impl Pane {
                 self.set_logging(false);
                 self.view.vte().feed(AFTER_DISCONNECT);
                 self.close_dialog();
+                let log_problem = self.log_problem.take();
+                let since_input = self.last_input.take().map(|time| time.elapsed());
+                let closes = end.closes_pane(since_input, log_problem.is_none());
                 let (text, problem) = match end {
                     End::Finished {
                         exit_status: None | Some(0),
@@ -817,14 +834,18 @@ impl Pane {
                         format!("The session has ended with status {status}."),
                         false,
                     ),
+                    End::Killed => ("The shell was stopped on the server.".to_owned(), true),
                     End::Failed(error) => (error.to_string(), true),
                 };
                 // The warning must not disappear with the session.
-                match self.log_problem.take() {
+                match log_problem {
                     Some(reason) => {
                         self.ended(&format!("{text}\nThe log is not complete: {reason}."), true)
                     }
                     None => self.ended(&text, problem),
+                }
+                if closes {
+                    self.request(Request::Left);
                 }
             }
         }

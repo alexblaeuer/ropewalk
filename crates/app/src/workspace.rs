@@ -56,6 +56,8 @@ pub struct Workspace {
     next_pane: Cell<PaneId>,
     /// The tab whose context menu was opened last.
     menu_page: RefCell<Option<adw::TabPage>>,
+    /// A tab closes by itself while the keyboard is somewhere else.
+    keeps_focus: Cell<bool>,
     /// Called when something changed that menus depend on.
     changed: Box<dyn Fn(&Self)>,
 }
@@ -304,6 +306,7 @@ impl Workspace {
                 tabs: RefCell::default(),
                 next_pane: Cell::default(),
                 menu_page: RefCell::default(),
+                keeps_focus: Cell::default(),
                 changed: Box::new(changed),
             }
         });
@@ -317,15 +320,19 @@ impl Workspace {
         let weak = Rc::downgrade(self);
         self.view.connect_selected_page_notify(move |_| {
             // At once, so that nothing is sent to the tab that was shown before.
+            let mut keeps_focus = false;
             if let Some(workspace) = weak.upgrade() {
                 workspace.show_targets();
+                keeps_focus = workspace.keeps_focus.get();
             }
             let weak = weak.clone();
             // The new page takes the keyboard only once it is visible.
             glib::idle_add_local_once(move || {
                 if let Some(workspace) = weak.upgrade() {
                     workspace.refresh();
-                    workspace.focus_active();
+                    if !keeps_focus {
+                        workspace.focus_active();
+                    }
                 }
             });
         });
@@ -1018,6 +1025,40 @@ impl Workspace {
         self.focus_active();
     }
 
+    /// Closes a pane whose session the user has left. This can happen a moment
+    /// later, so the keyboard stays where it is, unless it was in that pane.
+    fn remove_left(self: &Rc<Self>, pane: &Rc<Pane>) {
+        let focus = self.root.root().and_then(|root| root.focus());
+        let before = focus.filter(|widget| !widget.is_ancestor(&pane.root));
+        let Some(before) = before else {
+            self.remove_pane(pane.id);
+            if !self.has_pane() {
+                // Otherwise it would end up on some button.
+                self.leave_command_bar();
+            }
+            return;
+        };
+        self.keeps_focus.set(true);
+        if let Some(tab) = self.tab_with(pane.id) {
+            self.take_pane(&tab, pane.id);
+        }
+        self.keeps_focus.set(false);
+        pane.close();
+        self.refresh();
+        // The other panes of the tab were taken out and put back. GTK moves the
+        // keyboard away from them only later, so it is not visible here yet.
+        if before.root().is_some() {
+            match before.downcast_ref::<gtk::Text>() {
+                Some(text) => {
+                    text.grab_focus_without_selecting();
+                }
+                None => {
+                    before.grab_focus();
+                }
+            }
+        }
+    }
+
     /// Names of all connected sessions.
     pub fn connected(&self) -> Vec<String> {
         self.tabs
@@ -1051,6 +1092,7 @@ impl Workspace {
             }
             Request::Split(side) => self.split(pane, side),
             Request::Close => self.close_pane(pane),
+            Request::Left => self.remove_left(pane),
             Request::Save => self.save_pane(pane),
             Request::GoTo(side) => {
                 let next = self

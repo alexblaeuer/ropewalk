@@ -172,7 +172,8 @@ Offer the key types already stored for a host first. Do not offer host certifica
 - States: connecting, waiting for user, connected, disconnected (with reason). Show the state in the tab.
 - 15-second connect timeout. Keepalive every 30 seconds, disconnect after 3 missed.
 - Request `xterm-256color` and a shell. Pass the terminal size at start and after each change.
-- After a disconnect the text stays readable. Enter reconnects in the same pane **[assumed]**.
+- When the user leaves the session, for example with `exit`, its pane closes, and the tab with its last pane. The exit status does not matter, because a shell returns that of its last command. The window stays open, and the keyboard stays where it is, unless it was in that pane.
+- The pane stays open after everything else: a connection error, a shell stopped by a signal, a log that is not complete, and an end without any input in the last 30 seconds (typed, pasted or sent from the command bar). The last one is for devices that log out idle users, and for servers that refuse a user with a message right after the login. The text stays readable, the reason is shown, and Enter reconnects in the same pane.
 - Key login needs the exact path of the key file (on the command line: `-i <file>`). Ropewalk never looks for keys in the usual places and does not read `~/.ssh/config`.
 - Failed login: up to 3 attempts with a prompt, then stop. A stored password is tried only once and counts as an attempt, so accounts do not get locked. A password typed after that is not saved.
 - Fast output (`cat` on a large file) must not freeze the window or grow memory without limit. Use bounded channels so the SSH window slows the server down.

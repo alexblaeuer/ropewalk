@@ -178,7 +178,7 @@ impl User {
     async fn error(&mut self) -> SessionError {
         match self.end().await {
             End::Failed(error) => error,
-            End::Finished { .. } => panic!("the session ended normally"),
+            End::Finished { .. } | End::Killed => panic!("the session ended normally"),
         }
     }
 
@@ -219,6 +219,19 @@ async fn password_shell_resize_and_exit() {
             exit_status: Some(7)
         }
     );
+}
+
+#[tokio::test]
+async fn tells_a_killed_shell_from_one_that_ended() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    let without_status = End::Finished { exit_status: None };
+    for (line, end) in [("leave\r", without_status), ("kill\r", End::Killed)] {
+        let mut user = User::start(fixture.options(server.port), &["right"]);
+        user.connected().await.unwrap();
+        user.type_text(line);
+        assert_eq!(user.end().await, end);
+    }
 }
 
 #[tokio::test]

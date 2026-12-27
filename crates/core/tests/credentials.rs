@@ -81,7 +81,7 @@ async fn connect(options: Options, typed: &[&str]) -> (Result<(), SessionError>,
         match event.expect("no event in time").unwrap() {
             Event::Connected => return (Ok(()), asked),
             Event::Disconnected(End::Failed(error)) => return (Err(error), asked),
-            Event::Disconnected(End::Finished { .. }) => panic!("ended"),
+            Event::Disconnected(End::Finished { .. } | End::Killed) => panic!("ended"),
             Event::Prompt(Prompt::HostKey(_, reply)) => reply.send(HostKeyChoice::AcceptOnce),
             Event::Prompt(Prompt::Secret { reply, .. }) => {
                 asked += 1;
