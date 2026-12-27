@@ -499,6 +499,9 @@ impl TreePanel {
         if self.library.can_undo() {
             possible.push("undo");
         }
+        if self.library.can_redo() {
+            possible.push("redo");
+        }
         (self.possible)(&possible);
 
         while let Some(child) = self.details.first_child() {
@@ -1350,6 +1353,12 @@ impl TreePanel {
     pub fn undo(self: &Rc<Self>) {
         if let Some(what) = self.library.undo() {
             self.show_result(&format!("Took back: {what}."));
+        }
+    }
+
+    pub fn redo(self: &Rc<Self>) {
+        if let Some(what) = self.library.redo() {
+            self.show_result(&format!("Done again: {what}."));
         }
     }
 }

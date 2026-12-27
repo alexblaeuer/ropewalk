@@ -195,6 +195,10 @@ impl Library {
         self.problem.borrow().is_none() && self.book.borrow().can_undo()
     }
 
+    pub fn can_redo(&self) -> bool {
+        self.problem.borrow().is_none() && self.book.borrow().can_redo()
+    }
+
     /// How to connect, as it is set now. `None` if it does not exist or has no
     /// address.
     pub fn route(&self, id: &ConnectionId) -> Option<Route> {
@@ -693,7 +697,7 @@ impl Library {
     }
 
     /// Whatever uses this set has no highlighting from now on, also after
-    /// undoing something. Returns whether that was saved.
+    /// undoing or redoing something. Returns whether that was saved.
     pub async fn forget_highlight(self: &Rc<Self>, id: Id) -> bool {
         self.change_for_good(|tree| tree.forget_highlight(id)).await;
         self.tree().uses_of_highlight(id).is_empty()
@@ -731,7 +735,8 @@ impl Library {
         })
     }
 
-    /// Reads the file, also again after a problem. Forgets what could be undone.
+    /// Reads the file, also again after a problem. Forgets what could be undone
+    /// or redone.
     pub async fn load(&self) {
         self.saved().await;
         // A problem with this file is reported by those who read it first.
@@ -762,7 +767,7 @@ impl Library {
     }
 
     /// Whatever uses this credential asks for the login from now on, also after
-    /// undoing something. Returns whether that was saved.
+    /// undoing or redoing something. Returns whether that was saved.
     pub async fn forget_credential(self: &Rc<Self>, id: Id) -> bool {
         self.change_for_good(|tree| tree.forget_credential(id))
             .await;
@@ -772,7 +777,8 @@ impl Library {
     }
 
     /// Removes logins from the vault that belonged to an entry which is gone.
-    /// Nothing that can still come back with "Undo" is touched, nor `entered`.
+    /// Nothing that can still come back with "Undo" or "Redo" is touched,
+    /// nor `entered`.
     /// Returns `false` if it could not be found out what is in use.
     pub async fn forget_unused_logins(&self, entered: &BTreeSet<Id>) -> bool {
         if self.uses_problem().is_some() {
@@ -800,7 +806,16 @@ impl Library {
 
     /// Returns what was undone.
     pub fn undo(self: &Rc<Self>) -> Option<String> {
-        let what = self.book.borrow_mut().undo()?;
+        self.step(Book::undo)
+    }
+
+    /// Returns what was redone.
+    pub fn redo(self: &Rc<Self>) -> Option<String> {
+        self.step(Book::redo)
+    }
+
+    fn step(self: &Rc<Self>, step: fn(&mut Book) -> Option<String>) -> Option<String> {
+        let what = step(&mut self.book.borrow_mut())?;
         self.save();
         self.tell(Notice::Changed);
         Some(what)
