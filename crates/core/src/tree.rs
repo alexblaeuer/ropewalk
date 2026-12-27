@@ -530,7 +530,7 @@ impl Tree {
     }
 
     /// Deletes items with everything inside. What used one of them as jump
-    /// host has none afterwards.
+    /// host has none afterward.
     pub fn remove(&mut self, ids: &[Id]) {
         for id in self.uses_as_jump(ids) {
             if let Some(item) = self.items.get_mut(&id) {
@@ -709,7 +709,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn labels_colours_and_highlighting_are_inherited() {
+    fn labels_colors_and_highlighting_are_inherited() {
         let (mut tree, ids) = sample();
         let set = Id::new_v4();
         let red = Label::Shown {
@@ -752,7 +752,7 @@ pub(crate) mod tests {
         ] {
             item.settings.label = Some(Label::Shown {
                 text: text.into(),
-                color: LabelColor::Grey,
+                color: LabelColor::Gray,
             });
             assert_eq!(item.check().is_ok(), valid, "{text:?}");
         }

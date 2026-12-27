@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <!-- The strands are the logo that `logo` in crates/app/src/window.rs draws, in
-       the colours of the dark theme. Change both together. -->
+       the colors of the dark theme. Change both together. -->
   <rect x="10" y="14" width="108" height="106" rx="24" fill="#0A1416"/>
   <rect x="10" y="10" width="108" height="106" rx="24" fill="#1C2C30"/>
   <rect x="11" y="11" width="106" height="104" rx="23" fill="none" stroke="#35494D" stroke-width="2"/>

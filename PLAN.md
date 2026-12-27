@@ -21,7 +21,7 @@ Done when:
 ## M2: Tabs and split panes
 Done when:
 - [x] Tabs and nested splits open, move focus and close correctly
-- [x] Dividers resize panes at any depth, respect the smallest size, and `vim` redraws correctly afterwards
+- [x] Dividers resize panes at any depth, respect the smallest size, and `vim` redraws correctly afterward
 - [x] The menu bar and status bar exist and show the functions built so far
 - [x] Every pane reports its own correct size to the server
 - [x] A pane can be dragged to another edge, another tab or its own tab, and `htop` keeps running through it
@@ -75,11 +75,11 @@ Done when:
 - [x] Loops are refused, and errors name the hop that failed
 - [x] Commands after login run at the right moment, also after a reconnect
 
-## M8: Labels, colours and highlighting
-Start with a short test that colours a word in live output without disturbing `vim`, `htop` and coloured prompts. If that does not work well, stop and report before building the editor.
+## M8: Labels, colors and highlighting
+Start with a short test that colors a word in live output without disturbing `vim`, `htop` and colored prompts. If that does not work well, stop and report before building the editor.
 
 Done when:
-- [x] Labels and colour schemes are inherited and change at once in open sessions
+- [x] Labels and color schemes are inherited and change at once in open sessions
 - [x] Highlight sets can be created, tested on sample text and assigned
 - [x] `vim`, `htop` and logs are unaffected by highlighting
 - [x] A 200 MB file still prints fluently with highlighting on

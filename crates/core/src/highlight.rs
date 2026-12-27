@@ -1,4 +1,4 @@
-//! Highlight sets: rules that say which words get which colours.
+//! Highlight sets: rules that say which words get which colors.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ const MAX_PATTERN_BYTES: usize = 1000;
 /// Memory for one compiled expression.
 const MAX_COMPILED: usize = 1024 * 1024;
 
-/// One of the 16 basic colours of the terminal, so that it fits every scheme.
+/// One of the 16 basic colors of the terminal, so that it fits every scheme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Ink {
@@ -204,11 +204,11 @@ impl HighlightSet {
         let notice = |parts: &[&str]| rule(&parts.join("|"), Some(Ink::Yellow), false);
         let good = |parts: &[&str]| rule(&parts.join("|"), Some(Ink::Green), false);
         Self {
-            // Always the same, so that it is recognised on another computer.
+            // Always the same, so that it is recognized on another computer.
             id: Id::from_u128(0x3b7e_94c6_0d25_4f18_a6c1_72e9_5f0b_d843),
             name: "Cisco IOS XE".into(),
             rules: vec![
-                // No colour: legends, headings and other harmless uses.
+                // No color: legends, headings and other harmless uses.
                 plain(&[
                     r"[A-Z]{1,2}(?:/[a-z]+)? +- +(?:down|suspended|connected)",
                     r"^Switch# +(?:Role|Port)",
@@ -281,7 +281,7 @@ impl HighlightSet {
                     r"[1-9]\d* (?:lost carrier|no carrier|output buffer failures)",
                     r"Total output drops: [1-9]\d*",
                 ]),
-                // Neighbours that are not up, the BGP ones only with their time.
+                // Neighbors that are not up, the BGP ones only with their time.
                 notice(&[
                     r"not-trunking",
                     r"Idle \(Admin\)",
@@ -579,7 +579,7 @@ mod tests {
         assert_eq!(error, "This expression is not valid: unclosed group.");
     }
 
-    /// The matches in a line with the first letter of their colour, "-" for none.
+    /// The matches in a line with the first letter of their color, "-" for none.
     fn cisco(line: &str) -> Vec<String> {
         static SET: LazyLock<Highlighter> =
             LazyLock::new(|| HighlightSet::cisco_ios_xe().compile().unwrap());
@@ -601,7 +601,7 @@ mod tests {
     }
 
     #[test]
-    fn the_included_set_colours_cisco_output() {
+    fn the_included_set_colors_cisco_output() {
         for (line, expected) in [
             // Interfaces
             (
@@ -666,7 +666,7 @@ mod tests {
                 "%CDP-4-NATIVE_VLAN_MISMATCH: Native VLAN mismatch",
                 &["y:%CDP-4-NATIVE_VLAN_MISMATCH"],
             ),
-            // Neighbours
+            // Neighbors
             (
                 "10.0.0.3          0   FULL/  -        00:00:32    10.1.0.6        Ethernet0/2",
                 &["g:FULL/  -"],

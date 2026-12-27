@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prints the licences of all Rust crates that are part of the program."""
+"""Prints the licenses of all Rust crates that are part of the program."""
 
 import json
 import re
@@ -29,7 +29,7 @@ def main():
         name, version = package["name"], package["version"]
         if (name, f"v{version}") not in used or package["source"] is None:
             continue
-        title = f"{name} {version} ({package['license'] or 'see its licence file'})"
+        title = f"{name} {version} ({package['license'] or 'see its license file'})"
         folder = Path(package["manifest_path"]).parent
         files = [p for p in sorted(folder.iterdir()) if p.is_file() and NAMES.match(p.name)]
         if not files:
@@ -38,8 +38,8 @@ def main():
             text = file.read_text(encoding="utf-8", errors="replace").strip()
             texts.setdefault(text, []).append(title)
     if not texts:
-        sys.exit("no licence was found")
-    print("Ropewalk contains these Rust crates, under their own licences.\n")
+        sys.exit("no license was found")
+    print("Ropewalk contains these Rust crates, under their own licenses.\n")
     for text, titles in texts.items():
         print("=" * 78)
         print("\n".join(dict.fromkeys(titles)))
@@ -47,7 +47,7 @@ def main():
         print(text + "\n")
     if without:
         print("=" * 78)
-        print("These crates come without a licence file. Their licence is as stated here;")
+        print("These crates come without a license file. Their license is as stated here;")
         print("the texts are above and in /usr/share/common-licenses.\n")
         for title, package in without:
             authors = ", ".join(package["authors"]) or "see the repository"

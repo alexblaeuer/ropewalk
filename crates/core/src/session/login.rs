@@ -92,7 +92,7 @@ impl KeyFile {
                             reply,
                         })
                         .await
-                        .ok_or(SessionError::Cancelled)?
+                        .ok_or(SessionError::Canceled)?
                 }
             };
             if let Ok(key) = self.decode(Some(passphrase)).await {
@@ -269,7 +269,7 @@ async fn ask_user(
                 reply,
             })
             .await
-            .ok_or(SessionError::Cancelled)?;
+            .ok_or(SessionError::Canceled)?;
         match check_user(&user) {
             Ok(()) => return Ok((user, password)),
             Err(AddressError::MissingUser) => note = Some("Enter a user name.".to_owned()),
@@ -452,7 +452,7 @@ impl Login<'_> {
                         reply,
                     })
                     .await
-                    .ok_or(SessionError::Cancelled)?
+                    .ok_or(SessionError::Canceled)?
             }
         };
         // russh takes an ordinary string. This copy cannot be wiped by us.
@@ -524,7 +524,7 @@ impl Login<'_> {
                             reply,
                         })
                         .await
-                        .ok_or(SessionError::Cancelled)?
+                        .ok_or(SessionError::Canceled)?
                 }
             };
             let answers = answers

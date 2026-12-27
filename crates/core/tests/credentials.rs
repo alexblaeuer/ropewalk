@@ -134,7 +134,7 @@ async fn one_credential_for_several_connections_and_its_change() {
         assert_eq!(connect(options, &[]).await, (Ok(()), 0));
     }
     let options = options(&tree, to_old[2], &vault, folder.path());
-    assert_eq!(connect(options, &[]).await.0, Err(SessionError::Cancelled));
+    assert_eq!(connect(options, &[]).await.0, Err(SessionError::Canceled));
 }
 
 #[tokio::test]
@@ -434,5 +434,5 @@ async fn own_logins_are_inherited_and_used() {
     assert_eq!(connect(with(inherits), &[]).await, (Ok(()), 0));
     assert_eq!(*server.user.lock().unwrap(), "tester");
     let refused = connect(with(nearer), &[]).await;
-    assert_eq!(refused.0, Err(SessionError::Cancelled));
+    assert_eq!(refused.0, Err(SessionError::Canceled));
 }

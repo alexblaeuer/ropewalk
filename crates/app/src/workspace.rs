@@ -77,7 +77,7 @@ struct Tab {
     active: Cell<PaneId>,
     /// Set by the user.
     name: RefCell<Option<String>>,
-    /// Colours of the labels that the tab shows now.
+    /// Colors of the labels that the tab shows now.
     marks: RefCell<Vec<LabelColor>>,
     /// Which dots the tab shows: receives commands, new output.
     dots: Cell<(bool, bool)>,
@@ -1062,7 +1062,7 @@ impl Workspace {
     fn select(&self, pane: PaneId) {
         if let Some(tab) = self.tab_with(pane) {
             self.view.set_selected_page(&tab.page);
-            // Afterwards, because the tab view gives the keyboard back to the
+            // Afterward, because the tab view gives the keyboard back to the
             // pane that had it last, which makes that one active.
             tab.active.set(pane);
         }
@@ -1171,10 +1171,10 @@ impl Workspace {
     /// Takes a pane out of its tab. An empty tab closes.
     fn take_pane(&self, tab: &Rc<Tab>, id: PaneId) -> Option<Rc<Pane>> {
         let pane = tab.pane(id)?;
-        // Who gets the keyboard next: a neighbour, if there is one.
+        // Who gets the keyboard next: a neighbor, if there is one.
         let next = [Side::Left, Side::Top, Side::Right, Side::Bottom]
             .into_iter()
-            .find_map(|side| tab.layout.borrow().neighbour(id, side));
+            .find_map(|side| tab.layout.borrow().neighbor(id, side));
         tab.layout.borrow_mut().remove(id);
         tab.panes.borrow_mut().retain(|pane| pane.id != id);
         detach(pane.root.upcast_ref());
@@ -1310,7 +1310,7 @@ impl Workspace {
             Request::GoTo(side) => {
                 let next = self
                     .tab_with(pane.id)
-                    .and_then(|tab| tab.layout.borrow().neighbour(pane.id, side));
+                    .and_then(|tab| tab.layout.borrow().neighbor(pane.id, side));
                 if let Some(next) = next {
                     self.select(next);
                 }

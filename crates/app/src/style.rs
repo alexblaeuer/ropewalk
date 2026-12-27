@@ -1,4 +1,4 @@
-//! Colours from SPEC.md section 10.
+//! Colors from SPEC.md section 10.
 
 use gtk::gdk;
 use gtk::prelude::*;
@@ -9,7 +9,7 @@ use ropewalk_core::storage::Theme;
 pub struct Terminal {
     pub background: &'static str,
     pub text: &'static str,
-    /// The 16 basic colours, chosen for contrast on the background.
+    /// The 16 basic colors, chosen for contrast on the background.
     pub palette: [&'static str; 16],
     /// Texts and icons in the header.
     muted: &'static str,
@@ -59,7 +59,7 @@ const BLACK_AND_WHITE: Terminal = Terminal {
     entry: "#1A1A1A",
 };
 
-/// Only the text and the greys are green. The other colours keep their meaning,
+/// Only the text and the grays are green. The other colors keep their meaning,
 /// so that errors stay red.
 const BLACK_AND_GREEN: Terminal = Terminal {
     background: "#000000",
@@ -74,7 +74,7 @@ const BLACK_AND_GREEN: Terminal = Terminal {
     entry: "#06200D",
 };
 
-/// Only the text and the greys are yellow, as in the green scheme.
+/// Only the text and the grays are yellow, as in the green scheme.
 const BLACK_AND_YELLOW: Terminal = Terminal {
     background: "#000000",
     text: "#FFF04D",
@@ -149,7 +149,7 @@ fn label_colors(color: LabelColor) -> LabelColors {
         LabelColor::Teal => ("label-teal", "#74CBC3", "#0D5F63", "#2E938E"),
         LabelColor::Blue => ("label-blue", "#9DC6F7", "#1F5AA8", "#4A87CF"),
         LabelColor::Purple => ("label-purple", "#D3A9EA", "#7A3E9D", "#A268C2"),
-        LabelColor::Grey => ("label-grey", "#B5C4C6", "#4A5E62", "#7C9094"),
+        LabelColor::Gray => ("label-gray", "#B5C4C6", "#4A5E62", "#7C9094"),
     };
     LabelColors {
         class,
@@ -159,7 +159,7 @@ fn label_colors(color: LabelColor) -> LabelColors {
     }
 }
 
-/// Gives a widget the class of this label colour and takes that of others.
+/// Gives a widget the class of this label color and takes that of others.
 pub fn set_label_color(widget: &impl IsA<gtk::Widget>, color: LabelColor) {
     for other in LabelColor::ALL {
         if other != color {
@@ -263,7 +263,7 @@ pub fn load() {
     manager.connect_dark_notify(apply);
 }
 
-/// What depends on the colours of the terminal.
+/// What depends on the colors of the terminal.
 fn terminal_css() -> String {
     let mut css = String::new();
     for scheme in Scheme::ALL {
@@ -492,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn terminal_colours_are_readable() {
+    fn terminal_colors_are_readable() {
         for scheme in Scheme::ALL {
             let look = terminal(scheme);
             // Black is made for backgrounds in the dark schemes.
@@ -501,7 +501,7 @@ mod tests {
                 let contrast = contrast(ink, look.background);
                 assert!(contrast >= least, "{scheme:?} {number}: {contrast}");
             }
-            // Black on a colour, for example in the header of `htop`.
+            // Black on a color, for example in the header of `htop`.
             for ink in &look.palette[1..7] {
                 let contrast = contrast(look.palette[0], ink);
                 assert!(contrast >= 4.0, "{scheme:?} black on {ink}: {contrast}");

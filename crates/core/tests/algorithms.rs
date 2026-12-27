@@ -66,7 +66,7 @@ async fn connect(server: &TestServer, algorithms: Algorithms) -> Result<(), Sess
     let hosts = KnownHosts::new(folder.path().join("known_hosts"));
     let mut options = Options::new(target.parse().unwrap(), hosts, size);
     options.algorithms = algorithms;
-    // The largest groups are slow without optimisation.
+    // The largest groups are slow without optimization.
     options.connect_timeout = Duration::from_secs(50);
     let sessions = Sessions::new(tokio::runtime::Handle::current());
     let (_session, events) = Session::start(&sessions, options);

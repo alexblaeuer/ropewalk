@@ -103,7 +103,7 @@ impl Find {
         self.vte.grab_focus();
     }
 
-    /// Looks for a new text, from what is on the screen upwards.
+    /// Looks for a new text, from what is on the screen upward.
     fn start(&self) {
         let text = self.entry.text();
         let regex = (!text.is_empty())

@@ -217,7 +217,7 @@ pub fn note(text: &str) -> gtk::Label {
         .build()
 }
 
-/// A labelled row. The label is visible as long as the widget is.
+/// A labeled row. The label is visible as long as the widget is.
 pub fn grid_row(grid: &gtk::Grid, row: i32, text: &str, widget: &gtk::Widget) {
     if !text.is_empty() {
         let label = gtk::Label::builder()

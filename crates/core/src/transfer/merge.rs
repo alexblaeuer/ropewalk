@@ -461,7 +461,7 @@ fn setting_changes(
         Part::Terminal => {
             let (mine, imported) = (&mine.terminal, &imported.terminal);
             let differs = mine.color_scheme != imported.color_scheme;
-            what("colour scheme", differs, &mut changes);
+            what("color scheme", differs, &mut changes);
             what("font", mine.font != imported.font, &mut changes);
             value(
                 "scrollback lines",
@@ -705,7 +705,7 @@ impl Merge<'_> {
         self.takes.get(&key).copied().unwrap_or(Take::No)
     }
 
-    /// The ID that an imported entry has afterwards.
+    /// The ID that an imported entry has afterward.
     fn id(&self, key: Key, id: Id) -> Id {
         match self.take(key) {
             Take::Copy(new) => new,

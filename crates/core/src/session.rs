@@ -89,7 +89,7 @@ pub struct Options {
     pub known_hosts: KnownHosts,
     /// Where to write the output, if it is logged.
     pub log: Option<log::Options>,
-    /// Which words to colour. Only what is shown changes, not the log.
+    /// Which words to color. Only what is shown changes, not the log.
     pub highlighter: Option<Arc<Highlighter>>,
     pub size: TerminalSize,
     /// Nobody is looking at this session yet, so it connects when it is its
@@ -352,7 +352,7 @@ impl Session {
         let _ = self.resize.force_send(size);
     }
 
-    /// Colours other words in what arrives from now on.
+    /// Colors other words in what arrives from now on.
     pub fn highlight(&self, highlighter: Option<Arc<Highlighter>>) {
         self.highlighter.send_replace(highlighter);
     }
@@ -373,7 +373,7 @@ impl Closed {
     }
 }
 
-/// Colours the output on its way to the window.
+/// Colors the output on its way to the window.
 struct Screen {
     painter: Painter,
     highlighter: watch::Receiver<Option<Arc<Highlighter>>>,
@@ -497,7 +497,7 @@ impl Context {
         }
     }
 
-    /// Asks the user. `None` means cancelled.
+    /// Asks the user. `None` means canceled.
     async fn ask<T>(&self, make: impl FnOnce(prompt::Reply<T>) -> Prompt) -> Option<T> {
         let (reply, answer) = prompt::reply();
         self.waiting.store(true, Ordering::Relaxed);
@@ -563,7 +563,7 @@ async fn run(
             jump::open_all(sessions, options, context, &mut leases).await?;
             work(options, saved, context, &mut connection, &leases, input, resize).await
         } => result,
-        () = context.closed.wait() => Err(SessionError::Cancelled),
+        () = context.closed.wait() => Err(SessionError::Canceled),
     };
     if let Some(connection) = connection {
         jump::disconnect(&connection).await;

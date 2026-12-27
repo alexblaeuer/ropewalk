@@ -4,7 +4,7 @@ A Linux desktop SSH session manager in Rust, inspired by SecureCRT and Royal TS.
 GTK 4 window, folder tree on the left, terminals in tabs and split panes on the right.
 
 - `SPEC.md` says what v1 does and does not do. It wins over your assumptions.
-- `design/main-window.png` and `design/main-window-dark.png` show the agreed look, `design/netbox-server.png` the NetBox dialog. SPEC.md section 10 has its colours and rules.
+- `design/main-window.png` and `design/main-window-dark.png` show the agreed look, `design/netbox-server.png` the NetBox dialog. SPEC.md section 10 has its colors and rules.
 - `PLAN.md` holds the milestones. Work on one milestone at a time, in order.
 
 ## How to work here
@@ -14,6 +14,7 @@ GTK 4 window, folder tree on the left, terminals in tabs and split panes on the 
 3. A milestone is done when every item under its "Done when" is shown to work. Then tick it in `PLAN.md` and stop so the user can try it.
 4. If the spec is unclear or turns out to be wrong, ask. Do not silently change it.
 5. Use original names, icons and texts. Do not copy assets or wording from SecureCRT or Royal TS.
+6. Write all text in US English: texts in the app, documents, comments, names in the code, commits, issues and pull requests ("color", "gray", "license", "canceled"). Names from outside, such as `gio::Cancellable`, stay as they are.
 
 ## Commands
 
@@ -43,12 +44,12 @@ Issues always have all of these:
 | | Value |
 |---|---|
 | Assignee | `alexblaeuer` |
-| Type | `Bug` (something works wrongly), `Feature` (new or changed behaviour) or `Task` (other work) |
+| Type | `Bug` (something works wrongly), `Feature` (new or changed behavior) or `Task` (other work) |
 | Priority | `Urgent` (data loss, security, app unusable), `High` (blocks daily work), `Medium` (noticeable improvement) or `Low` (nice to have) |
 | Effort | `Low` (a few places), `Medium` (several parts or open questions) or `High` (redesign, new storage or many dialogs) |
 | Status | `Todo`. GitHub sets it when the issue is assigned |
 
-Choose type, priority and effort yourself and say in your answer what you chose. The text starts with "Problem" and ends with a "Done when" checklist. In between, use "Current behaviour", "Wanted behaviour", "Details" and "To decide" where they help.
+Choose type, priority and effort yourself and say in your answer what you chose. The text starts with "Problem" and ends with a "Done when" checklist. In between, use "Current behavior", "Wanted behavior", "Details" and "To decide" where they help.
 
 ```
 gh issue create --assignee alexblaeuer --type Feature --title "..." --body-file FILE

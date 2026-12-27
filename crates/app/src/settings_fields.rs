@@ -21,7 +21,7 @@ use crate::safe::Safe;
 use crate::words;
 
 pub const LEAVE_UNCHANGED: &str = "Leave unchanged";
-pub const WHEN_IT_APPLIES: &str = "Label, colours and highlighting change at once in open \
+pub const WHEN_IT_APPLIES: &str = "Label, colors and highlighting change at once in open \
                                    sessions. Everything else applies the next time a session \
                                    connects.";
 
@@ -127,7 +127,7 @@ pub struct SettingsFields {
     label: gtk::DropDown,
     label_text: gtk::Entry,
     label_color: gtk::DropDown,
-    /// Text and colour.
+    /// Text and color.
     own_label: gtk::Box,
     colors: gtk::DropDown,
     /// What the list of highlight sets contains after "From folder".
@@ -250,7 +250,7 @@ impl SettingsFields {
                 "Commands after login",
             ),
             (fields.label_text.upcast_ref(), "Text of the label"),
-            (fields.label_color.upcast_ref(), "Colour of the label"),
+            (fields.label_color.upcast_ref(), "Color of the label"),
         ] {
             widget.update_property(&[gtk::accessible::Property::Label(name)]);
         }
@@ -281,7 +281,7 @@ impl SettingsFields {
             ("", self.lines_note.clone().upcast()),
             ("Label", self.label.clone().upcast()),
             ("", self.own_label.clone().upcast()),
-            ("Colours", self.colors.clone().upcast()),
+            ("Colors", self.colors.clone().upcast()),
             ("Highlighting", self.highlight.clone().upcast()),
         ]
     }

@@ -144,7 +144,7 @@ impl Fields {
         Ok((edit, outcome))
     }
 
-    /// The folder that all items are in afterwards, if it is the same one.
+    /// The folder that all items are in afterward, if it is the same one.
     fn above(&self) -> Above {
         if let Some(parent) = self.parent() {
             // Items inside a selected folder stay there.

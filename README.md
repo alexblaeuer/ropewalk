@@ -4,13 +4,13 @@ An SSH session manager for the Linux desktop. Connections live in a tree of fold
 
 ![The main window with three sessions in split panes and the command bar](screenshots/main-window.png)
 
-- **Tree with inherited settings:** set login, logging, jump host, label or colours once on a folder.
+- **Tree with inherited settings:** set login, logging, jump host, label or colors once on a folder.
 - **Encrypted vault:** one credential for many connections, protected by a master password.
 - **Tabs and split panes:** rearrange them by dragging while the sessions keep running.
 - **Command bar:** send one or more lines to several sessions, and always see which ones.
 - **Session logs:** as plain text or as the exact bytes.
 - **Jump hosts, SSH agent, commands after login, quick connect.**
-- **Labels, colour schemes and highlighted words.**
+- **Labels, color schemes and highlighted words.**
 - **Templates, and editing many connections at once.**
 - **NetBox:** shows devices and virtual machines from one or more servers. Ropewalk only reads and never changes anything there.
 - **Import and export**, encrypted whenever secrets are included.
@@ -129,7 +129,7 @@ For packages that a package manager updates, `cargo build --release --no-default
 
 The code, tests and documentation of Ropewalk were written by Claude, an AI model from Anthropic, in Claude Code. The maintainer decided the scope and features, and tries the app out. Commits written this way have a `Co-Authored-By: Claude` line, and [CLAUDE.md](CLAUDE.md) has the instructions the AI works with.
 
-## Licence
+## License
 
 Copyright © 2026 Alex Bläuer
 

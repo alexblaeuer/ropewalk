@@ -336,7 +336,7 @@ async fn open(
         // The sender is in `slot`, so this does not fail.
         let phase = match phases.wait_for(|p| !matches!(p, Phase::Connecting)).await {
             Ok(phase) => phase.clone(),
-            Err(_) => return Err(SessionError::Cancelled),
+            Err(_) => return Err(SessionError::Canceled),
         };
         match phase {
             Phase::Open(connection) => {
@@ -394,7 +394,7 @@ async fn connect(
 ) -> Result<Arc<Connection>, SessionError> {
     // The caller always gives at least one.
     let Some(hop) = way.last() else {
-        return Err(SessionError::Cancelled);
+        return Err(SessionError::Canceled);
     };
     let place = hop.place();
     let asking = match options.jumps.len() {
@@ -453,7 +453,7 @@ async fn connect_hop(
     speaker.release();
     match goodbye.handle.take() {
         Some(handle) => Ok((handle, ended, gone)),
-        None => Err(SessionError::Cancelled),
+        None => Err(SessionError::Canceled),
     }
 }
 

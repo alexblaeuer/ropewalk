@@ -263,10 +263,10 @@ async fn typing_before_the_login_is_dropped() {
 }
 
 #[tokio::test]
-async fn cancelled_password() {
+async fn canceled_password() {
     let server = TestServer::start(Setup::password("right")).await;
     let mut user = User::start(Fixture::new().options(server.port), &[]);
-    assert_eq!(user.error().await, SessionError::Cancelled);
+    assert_eq!(user.error().await, SessionError::Canceled);
 }
 
 #[tokio::test]
