@@ -193,6 +193,11 @@ impl HighlightSet {
             bold,
             ..Rule::default()
         };
+        // Text may follow directly, so these do not end like a word.
+        let prompt = |pattern: &str, text, bold| Rule {
+            whole_word: false,
+            ..rule(pattern, Some(text), bold)
+        };
         let plain = |parts: &[&str]| rule(&parts.join("|"), None, false);
         let severe = |parts: &[&str]| rule(&parts.join("|"), Some(Ink::BrightRed), true);
         let bad = |parts: &[&str]| rule(&parts.join("|"), Some(Ink::Red), false);
@@ -206,6 +211,7 @@ impl HighlightSet {
                 // No colour: legends, headings and other harmless uses.
                 plain(&[
                     r"[A-Z]{1,2}(?:/[a-z]+)? +- +(?:down|suspended|connected)",
+                    r"^Switch# +(?:Role|Port)",
                     r"hold down",
                     r"interfaces down",
                     r"OK\?",
@@ -213,6 +219,10 @@ impl HighlightSet {
                     r"connected (?:to|checks?|routes?|subnets)",
                     r"disable-connected-check",
                 ]),
+                // The prompt by its mode: configuration, privileged and user.
+                prompt(r"^\w[\w.-]*\([a-z][\w/-]*\)#", Ink::BrightMagenta, true),
+                prompt(r"^\w[\w.-]*#", Ink::Cyan, false),
+                prompt(r"^\w[\w.-]*>", Ink::BrightBlue, false),
                 // Log messages by their level: 0 to 2, 3 and 4.
                 severe(&[
                     r"%(?-i:[A-Z][A-Z0-9_]*(?:-[A-Z0-9_]+)*-[0-2]-[A-Z0-9_]+)",
@@ -513,6 +523,9 @@ mod tests {
                 Ink::Red => "r",
                 Ink::Yellow => "y",
                 Ink::Green => "g",
+                Ink::BrightMagenta => "config",
+                Ink::Cyan => "privileged",
+                Ink::BrightBlue => "user",
                 other => panic!("{other:?}"),
             };
             Some(format!("{color}:{}", &line[m.range]))
@@ -617,6 +630,15 @@ mod tests {
                 &["r:No Input Power", "r:Bad", "r:Bad"],
             ),
             ("Temperature State: GREEN", &["g:State: GREEN"]),
+            // Prompts
+            ("switch1>", &["user:switch1>"]),
+            ("switch1#", &["privileged:switch1#"]),
+            ("sw-up.lab#show interfaces", &["privileged:sw-up.lab#"]),
+            ("switch1(config)#", &["config:switch1(config)#"]),
+            (
+                "switch1(config-if-range)#shutdown",
+                &["config:switch1(config-if-range)#"],
+            ),
             // Switches
             (
                 "Gi1/0/1             Root BKN*20000     128.1    P2p Bound(PVST) *PVST_Inc ",
@@ -747,6 +769,9 @@ mod tests {
             "Security Violation Count   : 0",
             "Current bidirectional state: Unknown",
             "Negotiation of Trunking: On",
+            "Switch#   Role    Mac Address     Priority Version  State",
+            "Switch#  Port 1     Port 2           Port 1   Port 2",
+            "  1 pkts -> 2 pkts, #pkts encaps: 3",
             "Administrative Native VLAN tagging: disabled",
             "  Internet protocol processing disabled",
             " interfaces down        : 1",

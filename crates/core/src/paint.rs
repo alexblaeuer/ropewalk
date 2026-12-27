@@ -756,6 +756,26 @@ mod tests {
     }
 
     #[test]
+    fn colours_a_prompt_that_waits_for_input() {
+        let set = HighlightSet::cisco_ios_xe().compile().unwrap();
+        let mut painter = Painter::new();
+        painter.set(Some(Arc::new(set)));
+        let mut out = painter.paint(b"\r\nsw1(config)#");
+        out.extend(painter.release());
+        // The echo of what is typed keeps its colours.
+        for key in [b"e", b"n", b"d"] {
+            out.extend(painter.paint(key));
+            out.extend(painter.release());
+        }
+        out.extend(painter.paint(b"\r\nsw1#"));
+        out.extend(painter.release());
+        assert_eq!(
+            text(out),
+            "\r\n^[95;22;1msw1(config)#^[39;22mend\r\n^[36msw1#^[39m"
+        );
+    }
+
+    #[test]
     fn colours_a_match_and_restores_the_default() {
         assert_eq!(whole("an error here\r\n"), "an ^[31merror^[39m here\r\n");
         assert_eq!(whole("link down\n"), "^[44;22;1mlink down^[49;22m\n");

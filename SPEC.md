@@ -391,7 +391,7 @@ Test: every algorithm on its own against the test server, allowed and not allowe
 
 ### Keyword highlighting
 - A highlight set is a named list of rules: text or regular expression, whole word, match case, text colour, background colour, bold. The first matching rule wins.
-- One set called "Cisco IOS XE" is included: port and neighbour states, log messages by level, counters that are not 0, power and temperature, and answers to wrong commands. It is not assigned to anything by default.
+- One set called "Cisco IOS XE" is included: port and neighbour states, log messages by level, counters that are not 0, power and temperature, answers to wrong commands, and the prompt in a different colour for user, privileged and configuration mode. It is not assigned to anything by default.
 - The included set is there as long as there is no `highlights.toml`. Existing files are never changed by a new version.
 - A rule without colours is allowed. Placed first, it keeps others from colouring harmless uses of a word, for example "directly connected".
 - The rule editor shows the result on sample text and rejects invalid expressions.
