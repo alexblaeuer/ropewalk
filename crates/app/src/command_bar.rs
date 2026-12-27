@@ -2,13 +2,11 @@
 //! them. Who that is gets decided in the workspace.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use ropewalk_core::broadcast::{Candidate, Choice, History, Lines, Targets, button_text};
-use ropewalk_core::layout::PaneId;
+use ropewalk_core::broadcast::{Choice, History, Lines, Targets, button_text};
 
 use crate::bar_split::BarSplit;
 use crate::shortcuts::{self, key_text, with_key};
@@ -31,13 +29,6 @@ pub enum Request {
     Leave,
 }
 
-/// The open sessions of one tab, to choose from.
-#[derive(Clone, PartialEq, Eq)]
-pub struct TabChoice {
-    pub title: String,
-    pub panes: Vec<Candidate>,
-}
-
 pub struct CommandBar {
     /// Hidden at first.
     pub root: gtk::Box,
@@ -48,24 +39,19 @@ pub struct CommandBar {
     /// Shown while the box is empty.
     help: gtk::Label,
     button: gtk::Button,
-    target_menu: gtk::MenuButton,
     target_name: gtk::Label,
     not_connected: gtk::Label,
-    list: gtk::Box,
     history: RefCell<History>,
     /// Height of the text box. `None` for the usual one.
     height: Cell<Option<i32>>,
-    choice: RefCell<Choice>,
-    tabs: RefCell<Vec<TabChoice>>,
     targets: RefCell<Targets>,
     callback: Box<dyn Fn(Request)>,
 }
 
-fn choice_name(choice: &Choice) -> &'static str {
+fn choice_name(choice: Choice) -> &'static str {
     match choice {
         Choice::Active => "Active session",
         Choice::Tab => "Sessions in active tab",
-        Choice::Chosen(_) => "Chosen sessions",
         Choice::All => "All sessions",
     }
 }
@@ -109,17 +95,7 @@ impl CommandBar {
         let content = gtk::Box::builder().spacing(4).build();
         content.append(&target_name);
         content.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        let popover = gtk::Popover::builder()
-            .child(
-                &gtk::ScrolledWindow::builder()
-                    .child(&list)
-                    .hscrollbar_policy(gtk::PolicyType::Never)
-                    .propagate_natural_height(true)
-                    .max_content_height(360)
-                    .build(),
-            )
-            .build();
+        let popover = gtk::Popover::new();
         let target_menu = gtk::MenuButton::builder()
             .child(&content)
             .popover(&popover)
@@ -206,14 +182,10 @@ impl CommandBar {
             text,
             help,
             button,
-            target_menu,
             target_name,
             not_connected,
-            list,
             history: RefCell::default(),
             height: Cell::default(),
-            choice: RefCell::default(),
-            tabs: RefCell::default(),
             targets: RefCell::default(),
             callback: Box::new(callback),
         });
@@ -225,12 +197,7 @@ impl CommandBar {
                 (bar.callback)(Request::Send);
             }
         });
-        let weak = Rc::downgrade(&bar);
-        popover.connect_show(move |_| {
-            if let Some(bar) = weak.upgrade() {
-                bar.fill_list();
-            }
-        });
+        bar.fill_menu(&popover);
         bar.show_button();
         bar
     }
@@ -333,12 +300,7 @@ impl CommandBar {
 
     // Targets
 
-    pub fn show_targets(self: &Rc<Self>, choice: &Choice, tabs: Vec<TabChoice>, targets: Targets) {
-        // Ticking a session needs no new list, which would take the keyboard.
-        let kind = std::mem::discriminant::<Choice>;
-        let changed = kind(&self.choice.borrow()) != kind(choice) || *self.tabs.borrow() != tabs;
-        self.choice.replace(choice.clone());
-        self.tabs.replace(tabs);
+    pub fn show_targets(&self, choice: Choice, targets: Targets) {
         self.target_name.set_label(choice_name(choice));
         let skipped: Vec<_> = targets.skipped.iter().map(|t| t.name.as_str()).collect();
         self.not_connected.set_label(&match skipped.len() {
@@ -349,15 +311,6 @@ impl CommandBar {
             .set_tooltip_text((!skipped.is_empty()).then(|| skipped.join("\n")).as_deref());
         self.targets.replace(targets);
         self.show_button();
-        if changed && self.target_menu.is_active() {
-            // Later, because one of the buttons in the list may have caused this.
-            let weak = Rc::downgrade(self);
-            glib::idle_add_local_once(move || {
-                if let Some(bar) = weak.upgrade() {
-                    bar.fill_list();
-                }
-            });
-        }
     }
 
     /// What the button promises to reach.
@@ -372,104 +325,34 @@ impl CommandBar {
         let help = if count > 0 {
             with_key("Send to the marked panes", shortcuts::SEND)
         } else {
-            "No connected session is chosen to receive this".to_owned()
+            "No connected session would receive this".to_owned()
         };
         self.button.set_tooltip_text(Some(&help));
     }
 
-    fn choose(&self, choice: Choice) {
-        if *self.choice.borrow() != choice {
-            (self.callback)(Request::Choose(choice));
-        }
-    }
-
-    fn fill_list(self: &Rc<Self>) {
-        while let Some(child) = self.list.first_child() {
-            self.list.remove(&child);
-        }
-        let choice = self.choice.borrow().clone();
-        let button = |choice| gtk::CheckButton::with_label(choice_name(&choice));
-        let active = button(Choice::Active);
-        let tab = button(Choice::Tab);
-        let chosen = button(Choice::Chosen(BTreeSet::new()));
-        let all = button(Choice::All);
-        // The arrow keys choose each one they pass, and choosing sessions starts
-        // with the current targets. So "all" must not come in between.
-        for button in [&active, &tab, &chosen, &all] {
-            self.list.append(button);
-        }
-        for button in [&tab, &chosen, &all] {
-            button.set_group(Some(&active));
-        }
-        let current = match &choice {
-            Choice::Active => &active,
-            Choice::Tab => &tab,
-            Choice::Chosen(_) => &chosen,
-            Choice::All => &all,
-        };
-        current.set_active(true);
-        type Make = fn(&CommandBar) -> Choice;
-        let makes: [(&gtk::CheckButton, Make); 4] = [
-            (&active, |_| Choice::Active),
-            (&tab, |_| Choice::Tab),
-            (&all, |_| Choice::All),
-            // Starts with those that are targets now.
-            (&chosen, |bar| Choice::Chosen(bar.targets.borrow().panes())),
-        ];
-        for (button, make) in makes {
+    /// The entries of the "Send to" menu.
+    fn fill_menu(self: &Rc<Self>, popover: &gtk::Popover) {
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let mut buttons: Vec<gtk::CheckButton> = Vec::new();
+        for choice in [Choice::Active, Choice::Tab, Choice::All] {
+            let button = gtk::CheckButton::with_label(choice_name(choice));
+            button.set_group(buttons.first());
+            button.set_active(choice == Choice::default());
             let weak = Rc::downgrade(self);
             button.connect_toggled(move |button| {
                 if let (true, Some(bar)) = (button.is_active(), weak.upgrade()) {
-                    let choice = make(&bar);
-                    bar.choose(choice);
+                    (bar.callback)(Request::Choose(choice));
                 }
             });
+            list.append(&button);
+            buttons.push(button);
         }
-        if let Choice::Chosen(panes) = &choice {
-            self.fill_sessions(panes, &chosen);
-        }
-        current.grab_focus();
-    }
-
-    fn fill_sessions(self: &Rc<Self>, chosen: &BTreeSet<PaneId>, below: &gtk::CheckButton) {
-        let sessions = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        for tab in &*self.tabs.borrow() {
-            let title = gtk::Label::builder()
-                .label(&tab.title)
-                .xalign(0.0)
-                .margin_top(6)
-                .margin_start(24)
-                .css_classes(["secondary"])
-                .build();
-            sessions.append(&title);
-            for candidate in &tab.panes {
-                let label = if candidate.connected {
-                    candidate.name.clone()
-                } else {
-                    format!("{} (not connected)", candidate.name)
-                };
-                let button = gtk::CheckButton::builder()
-                    .label(label)
-                    .active(chosen.contains(&candidate.pane))
-                    .margin_start(24)
-                    .build();
-                let (weak, pane) = (Rc::downgrade(self), candidate.pane);
-                button.connect_toggled(move |button| {
-                    let Some(bar) = weak.upgrade() else { return };
-                    let Choice::Chosen(mut panes) = bar.choice.borrow().clone() else {
-                        return;
-                    };
-                    if button.is_active() {
-                        panes.insert(pane);
-                    } else {
-                        panes.remove(&pane);
-                    }
-                    bar.choose(Choice::Chosen(panes));
-                });
-                sessions.append(&button);
+        popover.set_child(Some(&list));
+        popover.connect_show(move |_| {
+            if let Some(current) = buttons.iter().find(|button| button.is_active()) {
+                current.grab_focus();
             }
-        }
-        self.list.insert_child_after(&sessions, Some(below));
+        });
     }
 
     // Height
