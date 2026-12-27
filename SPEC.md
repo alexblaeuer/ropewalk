@@ -10,7 +10,7 @@ Items marked **[assumed]** were not confirmed by the user. They are sensible def
 |---|---|
 | SSH login with password, key file, SSH agent or keyboard-interactive | 6, 12 |
 | Tree of folders and connections, any depth, with inherited settings | 4, 11 |
-| Encrypted vault with shared credentials | 5 |
+| Encrypted vault with shared credentials and logins for single entries | 5 |
 | Tabs and split panes, drag and drop, resizable | 6 |
 | Command bar for many sessions | 8 |
 | Automatic session logging | 7 |
@@ -80,7 +80,7 @@ Why VTE: it is the terminal engine behind GNOME Terminal, so colours, Unicode, s
 | `$XDG_CONFIG_HOME/ropewalk/highlights.toml` | Highlight sets |
 | `$XDG_CONFIG_HOME/ropewalk/inventories.toml` | Inventory servers with their source (for now only NetBox), filters and local connection settings. No tokens |
 | `$XDG_CONFIG_HOME/ropewalk/settings.toml` | App settings, and when the last check for a new release was |
-| `$XDG_DATA_HOME/ropewalk/vault.bin` | Encrypted credentials and tokens of inventory servers |
+| `$XDG_DATA_HOME/ropewalk/vault.bin` | Encrypted credentials, own logins of entries, and tokens of inventory servers |
 | `$XDG_DATA_HOME/ropewalk/before-import/` | The files that the last import changed, as they were before, for "Undo import" (section 16) |
 | `$XDG_CACHE_HOME/ropewalk/inventory/<id>.json` | Last synced state of each inventory server, mode 0600 |
 | `$XDG_DATA_HOME/ropewalk/logs/` | Session logs |
@@ -96,7 +96,7 @@ Every file has a `version` number. If the version is newer than the app knows, r
 
 | Setting | Values | If set nowhere |
 |---|---|---|
-| Login | a vault credential; SSH agent with user name and optional key fingerprint; ask at each connect, with an optional user name | ask, without a user name |
+| Login | a vault credential; an own login of the entry, also in the vault; SSH agent with user name and optional key fingerprint; ask at each connect, with an optional user name | ask, without a user name |
 | Logging | off, plain, raw | off |
 | Jump host | none, or a local connection | none |
 | Algorithms | strong only; strong and acceptable; also weak; all, also insecure; or an own selection of SSH methods (section 12) | strong and acceptable |
@@ -110,6 +110,14 @@ With "ask" and a user name, only the password is asked for. Without one, the dia
 If `connections.toml` was changed by something else since it was read (for example a second Ropewalk), it is not overwritten: the change is taken back, and the message offers to load the file again.
 
 **Credential** (in the vault): id, name, user name, and either a password or a key file path with an optional passphrase. The private key itself stays in its file.
+
+**Own login** (in the vault): like a credential, but without a name. It is entered in the settings of one connection, folder, inventory server, group or device, applies to everything that inherits from it, and is offered nowhere else.
+
+- The readable files contain only its ID, never the user name, password or path of the key file.
+- A changed login gets a new ID and the old one stays, so that undo brings back a login that works. A duplicate, and a device copied to the local inventory, start with the same login; changing it in one place does not change the other.
+- Logins that nothing uses any more are removed the first time the vault is unlocked after a start. Those that "Undo import" could bring back stay. If a file cannot be read, nothing is removed.
+- Templates and "Edit selected" do not offer it. "Save as template" leaves it out and says so.
+- If it is not in the vault, for example after an import without credentials, the connection says so and asks for the login.
 
 Deleting a credential that is in use shows where it is used and asks first. Affected entries change to `ask`, and undo does not bring the credential back. A connection whose credential does not exist says so and asks for the login. The same applies to deleting a connection used as a jump host (changes to none) and a highlight set in use (changes to none), except that undo brings a jump host back together with its uses. Inventory servers, their groups and devices keep a deleted jump host (section 15).
 
@@ -134,7 +142,7 @@ Deleting a credential that is in use shows where it is used and asks first. Affe
 
 ## 5. Vault
 
-- Created on first use of a saved credential or NetBox token. The master password is entered twice and needs at least 10 characters. State clearly that it cannot be recovered.
+- Created on first use of a saved credential, own login or NetBox token. The master password is entered twice and needs at least 10 characters. State clearly that it cannot be recovered.
 - Key derivation: Argon2id, 64 MiB memory, 3 passes, 4 lanes, 16-byte random salt. Parameters are stored in the file header so they can be raised later. Reject header values outside sane limits before allocating memory.
 - Encryption: XChaCha20-Poly1305 over the whole credential list, with a new 24-byte random nonce on every save. The header is authenticated as associated data.
 - Changing the master password asks for the current one and re-encrypts with a new salt. Once the new file is written and verified, the `.bak` and a copy of the vault from before an import are deleted, because they would still open with the old password.
@@ -403,7 +411,7 @@ Test: match across two chunks, match inside coloured text, alternate screen unto
 - Deleting a credential or highlight set in use changes templates like connections. A deleted jump host stays in a template, because undo does not cover templates: a connection made from it cannot be saved until another jump host is chosen.
 
 ### Editing many
-- "Edit selected" works on several connections and folders. It offers folder, port and all connection settings.
+- "Edit selected" works on several connections and folders. It offers folder, port and all connection settings, except an own login.
 - Every field starts at "Leave unchanged". Before saving, the dialog states what will change on how many items.
 - One undo step reverses the whole change.
 - NetBox devices cannot be part of it.
@@ -493,7 +501,7 @@ Test with `wiremock`: several pages, both token kinds, page address on another h
 - Without them, encryption is the default but can be switched off. The dialog then says that the file shows server names, addresses, user names and commands after login.
 - Encryption uses a passphrase entered twice, at least 12 characters, not the master password. Same method and header checks as the vault (section 5), with its own file type marker. File name ends in `.ropewalk`; unencrypted exports are `.toml`.
 - Exporting credentials asks for the master password again.
-- With selected folders, the folders around them are included as well, because settings are inherited from them, but nothing else in those. Only credentials that the exported entries use are included. Jump hosts that are not in the file are named.
+- With selected folders, the folders around them are included as well, because settings are inherited from them, but nothing else in those. Only credentials that the exported entries use are included. Own logins are treated like credentials: they are only in the file if credentials are included, and only those of exported entries. Jump hosts that are not in the file are named.
 - The width of the tree, open folders and the height of the command bar belong to the computer and are not exported.
 - Private key files are never included. The export lists which key files the credentials refer to.
 - Files are created with mode 0600.
@@ -502,7 +510,7 @@ Test with `wiremock`: several pages, both token kinds, page address on another h
 - First show what is in the file: new, identical and conflicting items. Nothing is changed before confirming.
 - Conflicts (same ID, different content) can be decided together or one by one: keep mine, use the imported one, keep both.
 - Another position in the tree alone is not a conflict. With "keep both", the imported one gets a new ID and "(imported)" after its name, and other imported entries that refer to it follow. Tokens and settings cannot be kept twice.
-- "Replace everything" is a separate choice and asks again. It replaces only the kinds of data that the file contains.
+- "Replace everything" is a separate choice and asks again. It replaces only the kinds of data that the file contains. Own logins of entries that stay are kept.
 - Before each import, save a copy of the files that it changes. "Undo import" in the File menu restores it, also after a restart, until the next import. If those files were changed since, it says that these changes will be lost. Changing the master password deletes a copy that contains the vault, and then the import can no longer be undone.
 - If a file cannot be written, all are put back.
 - Commands after login from an import are listed and stay switched off until confirmed, in the import dialog or later in the edit dialog, because they run on servers. While they are off nothing is sent, also no commands from a folder further up. Lines that are set in the same place already count as confirmed.

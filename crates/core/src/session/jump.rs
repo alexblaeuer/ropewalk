@@ -68,7 +68,7 @@ impl Hop {
                 let (item, target) = tree.get(id).zip(tree.target(id)).ok_or(TreeError::NoItem)?;
                 let login = match tree.effective(id, |s| &s.login).value {
                     Login::Ask { .. } => JumpLogin::Ask,
-                    Login::Credential { id } => JumpLogin::Credential(id),
+                    Login::Credential { id } | Login::Own { id } => JumpLogin::Credential(id),
                     Login::Agent { key, .. } => JumpLogin::Agent(AgentLogin {
                         socket: agent.clone(),
                         key,

@@ -402,7 +402,9 @@ async fn take_secrets(safe: &Rc<Safe>, package: &Package, only_used: bool) -> Op
                 package.used_credentials()
             } else {
                 let all = safe.vault.list().ok_or(VaultError::Locked)?;
-                all.into_iter().map(|(id, _)| id).collect()
+                let mut wanted = package.used_credentials();
+                wanted.extend(all.into_iter().map(|(id, _)| id));
+                wanted
             };
             let servers = package.servers.iter().flatten();
             let servers = servers.map(|server| server.id).collect();

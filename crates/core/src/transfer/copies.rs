@@ -3,6 +3,7 @@
 //! Only the files that an import changes are copied. The copy stays until the
 //! next import, so that "Undo import" also works after a restart.
 
+use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
@@ -23,6 +24,7 @@ use crate::storage::{
     Storage, StorageError, VERSION, change_app_settings, load_app_settings, plain_reason, read,
     replace, write_text,
 };
+use crate::tree::Id;
 use crate::vault::{Secrets, Status, Vault};
 
 const FOLDER: &str = "before-import";
@@ -252,6 +254,41 @@ impl Transfer {
             self.storage.save_app_settings(settings).await?;
         }
         Ok(())
+    }
+
+    // Logins of single entries
+
+    /// Removes the logins from the vault that belonged to an entry which is
+    /// gone. `in_use` are those that must stay. The files are searched as well:
+    /// a second Ropewalk may have changed them, and "Undo import" brings back
+    /// older ones. Does nothing while the vault is locked.
+    pub async fn forget_unused_logins(&self, in_use: BTreeSet<Id>) -> Result<usize, TransferError> {
+        let mut unused = self.vault.own_logins().unwrap_or_default();
+        unused.retain(|id| !in_use.contains(id));
+        if unused.is_empty() {
+            return Ok(0);
+        }
+        let places = self.places()?;
+        let unused = self
+            .run(move || {
+                let copies = [FOLDER, NEW, OLD].map(|name| places.data.join(name));
+                for folder in copies.iter().chain([&places.config]) {
+                    for name in [TREE, TEMPLATES, SERVERS] {
+                        let content = read(&folder.join(name))?.unwrap_or_default();
+                        // As text, so that it also works for damaged files.
+                        let text = String::from_utf8_lossy(&content);
+                        let text = text.to_lowercase().replace('-', "");
+                        unused.retain(|id| !text.contains(&id.simple().to_string()));
+                    }
+                }
+                Ok(unused)
+            })
+            .await?;
+        let count = unused.len();
+        if count > 0 {
+            self.vault.remove_own(unused).await?;
+        }
+        Ok(count)
     }
 
     // Undo

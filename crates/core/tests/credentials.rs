@@ -32,6 +32,7 @@ fn password(password: &str) -> Credential {
         name: "Shared".into(),
         user: "tester".into(),
         secret: Secret::Password(password.into()),
+        is_own: false,
     }
 }
 
@@ -184,6 +185,7 @@ async fn a_key_file_with_a_saved_passphrase() {
             path: path.to_str().unwrap().into(),
             passphrase: passphrase.map(Into::into),
         },
+        is_own: false,
     };
     let size = TerminalSize {
         columns: 80,
@@ -404,4 +406,33 @@ async fn an_exported_credential_logs_in_on_another_computer() {
     let options = options(&tree, connection, &second, folders[1].path());
     assert_eq!(connect(options, &[]).await, (Ok(()), 0));
     assert_eq!(*server.user.lock().unwrap(), "tester");
+}
+
+/// Entered for a folder, and for one connection inside that needs another one.
+#[tokio::test]
+async fn own_logins_are_inherited_and_used() {
+    let folder = tempfile::tempdir().unwrap();
+    let server = TestServer::start(Setup::password("MARKER-own")).await;
+    let vault = Vault::new(Handle::current(), Some(folder.path().into()));
+    vault.create(MASTER.into()).await.unwrap();
+    let mut own = password("MARKER-own");
+    own.name.clear();
+    own.is_own = true;
+    let right = vault.save(None, own).await.unwrap();
+    let mut other = password("MARKER-other");
+    other.name.clear();
+    other.is_own = true;
+    let wrong = vault.save(None, other).await.unwrap();
+    let mut tree = Tree::default();
+    let login = |id| Some(Login::Own { id });
+    let top = tree.add(item("top", None, login(right), None)).unwrap();
+    let port = Some(server.port);
+    let inherits = tree.add(item("inherits", Some(top), None, port)).unwrap();
+    let nearer = tree.add(item("nearer", Some(top), login(wrong), port));
+    let nearer = nearer.unwrap();
+    let with = |id| options(&tree, id, &vault, folder.path());
+    assert_eq!(connect(with(inherits), &[]).await, (Ok(()), 0));
+    assert_eq!(*server.user.lock().unwrap(), "tester");
+    let refused = connect(with(nearer), &[]).await;
+    assert_eq!(refused.0, Err(SessionError::Cancelled));
 }

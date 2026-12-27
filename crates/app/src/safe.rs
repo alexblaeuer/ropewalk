@@ -2,6 +2,7 @@
 //! needed, and locks after a time without activity.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -48,6 +49,11 @@ pub struct Safe {
     /// Dialogs that show credentials. They close when the vault is locked.
     showing: RefCell<Vec<glib::WeakRef<adw::AlertDialog>>>,
     listeners: RefCell<Vec<Listener>>,
+    /// Logins of single entries that were entered since the start. The entry may
+    /// not be saved yet.
+    entered: RefCell<BTreeSet<Id>>,
+    /// Whether unused ones were removed since the start.
+    is_tidy: Cell<bool>,
     say: Box<dyn Fn(&str)>,
 }
 
@@ -69,6 +75,8 @@ impl Safe {
             over: Cell::default(),
             showing: RefCell::default(),
             listeners: RefCell::default(),
+            entered: RefCell::default(),
+            is_tidy: Cell::default(),
             say: Box::new(say),
         })
     }
@@ -119,6 +127,9 @@ impl Safe {
             let safe = self.clone();
             glib::spawn_future_local(async move {
                 let open = safe.ask_until_open().await;
+                if open {
+                    safe.tidy().await;
+                }
                 safe.last_used.set(SystemTime::now());
                 for waiting in safe.waiting.take() {
                     let _ = waiting.try_send(open);
@@ -194,6 +205,21 @@ impl Safe {
                     return false;
                 }
             };
+        }
+    }
+
+    /// Keeps a login of a single entry at least until the next start.
+    pub fn keep_login(&self, id: Id) {
+        self.entered.borrow_mut().insert(id);
+    }
+
+    /// Once after each start, removes logins of entries that were deleted. Until
+    /// then, undoing needs them. If it fails, the next start tries again.
+    async fn tidy(&self) {
+        if !self.is_tidy.get() {
+            let entered = self.entered.borrow().clone();
+            let done = self.library.forget_unused_logins(&entered).await;
+            self.is_tidy.set(done);
         }
     }
 

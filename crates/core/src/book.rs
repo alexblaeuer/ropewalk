@@ -1,8 +1,10 @@
 //! The tree together with the steps that can be undone.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use crate::tree::{Tree, TreeError};
+use crate::settings::Login;
+use crate::tree::{Id, Tree, TreeError};
 
 const MAX_STEPS: usize = 100;
 
@@ -54,6 +56,18 @@ impl Book {
         }
     }
 
+    /// What the logins need from the vault, now or after undoing something.
+    pub fn credentials(&self) -> BTreeSet<Id> {
+        let trees = self.undo.iter().map(|(_, tree)| tree);
+        let trees = trees.chain([&self.tree]);
+        let items = trees.flat_map(|tree| {
+            let ids = tree.walk(None).into_iter();
+            ids.filter_map(|(id, _)| tree.get(id))
+        });
+        let logins = items.filter_map(|item| item.settings.login.as_ref());
+        logins.filter_map(Login::credential).collect()
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -70,8 +84,8 @@ impl Book {
 mod tests {
     use super::*;
     use crate::settings::{Highlight, Jump, Login};
+    use crate::tree::Place;
     use crate::tree::tests::{folder, sample};
-    use crate::tree::{Id, Place};
 
     #[test]
     fn undoes_steps_in_reverse_order() {
@@ -98,6 +112,35 @@ mod tests {
         assert_eq!(book.undo().as_deref(), Some("move"));
         assert_eq!(**book.tree(), tree);
         assert_eq!(book.undo(), None);
+    }
+
+    #[test]
+    fn deleted_entries_still_need_their_login() {
+        let (tree, ids) = sample();
+        let mut book = Book::new(tree);
+        assert!(book.credentials().is_empty());
+        let id = Id::new_v4();
+        let mut item = book.tree().get(ids["x-a"]).unwrap().clone();
+        item.settings.login = Some(Login::Own { id });
+        book.change("edit", |tree| tree.edit(ids["x-a"], item))
+            .unwrap();
+        book.change("delete", |tree| {
+            tree.remove(&[ids["a"]]);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(book.credentials(), [id].into());
+        book.undo();
+        let login = book.tree().get(ids["x-a"]).unwrap().settings.login.clone();
+        assert_eq!(login, Some(Login::Own { id }));
+        // A copy uses the same one until it gets another login.
+        let mut copy = Id::new_v4();
+        book.change("copy", |tree| {
+            copy = tree.duplicate(&[ids["x-a"]])[0];
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(book.tree().get(copy).unwrap().settings.login, login);
     }
 
     #[test]

@@ -8,7 +8,7 @@ use ropewalk_core::settings::{
     Settings,
 };
 use ropewalk_core::tree::{Id, Tree};
-use ropewalk_core::vault::{Vault, VaultError};
+use ropewalk_core::vault::{Secret, Vault, VaultError};
 
 use crate::safe::Safe;
 
@@ -28,6 +28,10 @@ pub const COMMANDS_ARE_READABLE: &str = "These lines are stored unencrypted. Do 
 pub const WEAK_IS_RISKY: &str = "With weak or insecure methods, somebody on the network may be \
                                  able to read or change a session. Allow them only for servers \
                                  that support nothing better.";
+pub const OWN_LOGIN: &str = "Only this entry and what inherits from it can use this login. It is \
+                             kept encrypted in the vault.";
+pub const NO_OWN_LOGIN: &str = "own login that is not in the vault";
+pub const LOCKED_OWN_LOGIN: &str = "own login (vault locked)";
 pub const LOCKED_CREDENTIAL: &str = "saved credential (vault locked)";
 
 /// The names of credentials are secret too, so they need an open vault.
@@ -39,6 +43,14 @@ pub fn login(login: &Login, vault: &Vault) -> String {
             Ok(credential) => format!("credential {} ({})", credential.name, credential.user),
             Err(VaultError::NoCredential) => NO_CREDENTIAL.into(),
             Err(_) => LOCKED_CREDENTIAL.into(),
+        },
+        Login::Own { id } => match vault.get(*id) {
+            Ok(own) => match &own.secret {
+                Secret::Password(_) => format!("{}, saved password", own.user),
+                Secret::KeyFile { path, .. } => format!("{}, key file {path}", own.user),
+            },
+            Err(VaultError::NoCredential) => NO_OWN_LOGIN.into(),
+            Err(_) => LOCKED_OWN_LOGIN.into(),
         },
         Login::Agent { user, key: None } => format!("{user}, SSH agent"),
         Login::Agent { user, key: Some(_) } => format!("{user}, SSH agent with a chosen key"),

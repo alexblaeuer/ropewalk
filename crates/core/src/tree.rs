@@ -96,6 +96,10 @@ pub enum TreeError {
     Address(#[from] AddressError),
     #[error("Choose a credential.")]
     NoCredential,
+    #[error("Enter the login.")]
+    NoOwnLogin,
+    #[error("A template cannot have a login of its own. Choose a saved credential instead.")]
+    OwnLoginInTemplate,
     #[error("Choose a jump host.")]
     NoJump,
     #[error("Enter the commands, at most 100 lines without special characters.")]

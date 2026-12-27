@@ -372,7 +372,16 @@ fn compare(contents: &Contents, current: &Current) -> Vec<Entry> {
         let mine = secrets.credentials.get(id);
         let changes = mine.map(|mine| compare_credentials(mine, credential));
         let key = Key::Credential(*id);
-        entries.push(entry(key, credential.name.clone(), changes));
+        let name = if credential.is_own {
+            match &new.users_of(*id)[..] {
+                [] => "Own login that nothing uses".into(),
+                [user] => format!("Own login of {user}"),
+                [user, others @ ..] => format!("Own login of {user} and {} more", others.len()),
+            }
+        } else {
+            credential.name.clone()
+        };
+        entries.push(entry(key, name, changes));
     }
     for server in new.servers.iter().flatten() {
         let mine = my_server(current, server.id);
@@ -708,7 +717,7 @@ impl Merge<'_> {
         place: CommandsPlace,
         name: &str,
     ) {
-        if let Some(Login::Credential { id }) = &mut settings.login {
+        if let Some(Login::Credential { id } | Login::Own { id }) = &mut settings.login {
             *id = self.id(Key::Credential(*id), *id);
         }
         if let Some(Highlight::Set(id)) = &mut settings.highlight {
@@ -908,7 +917,9 @@ impl Merge<'_> {
         };
         let mut all = mine.clone();
         if self.replace && !new.credentials.is_empty() {
-            all.credentials.clear();
+            // Entries that the import does not replace keep their own logins.
+            // What nothing uses is removed after the next start.
+            all.credentials.retain(|_, credential| credential.is_own);
         }
         for (id, credential) in &new.credentials {
             match self.take(Key::Credential(*id)) {
@@ -918,7 +929,9 @@ impl Merge<'_> {
                 }
                 Take::Copy(new_id) => {
                     let mut copy = Credential::clone(credential);
-                    copy.name = free_name(&copy.name, &HashSet::new(), name_key);
+                    if !copy.is_own {
+                        copy.name = free_name(&copy.name, &HashSet::new(), name_key);
+                    }
                     all.credentials.insert(new_id, Arc::new(copy));
                 }
             }

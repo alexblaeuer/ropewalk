@@ -330,6 +330,8 @@ async fn change_password(safe: &Rc<Safe>) {
 struct Fields {
     dialog: adw::AlertDialog,
     old: Option<Arc<Credential>>,
+    /// It belongs to one entry and has no name.
+    is_own: bool,
     name: gtk::Entry,
     user: gtk::Entry,
     kind: gtk::DropDown,
@@ -351,7 +353,22 @@ pub async fn edit(safe: &Rc<Safe>, id: Option<Id>) -> Option<Id> {
         Some(id) => Some(safe.vault.get(id).ok()?),
         None => None,
     };
-    let fields = Fields::new(old);
+    edit_with(safe, id, Fields::new(old, false)).await
+}
+
+/// The same for a login that belongs to one entry. The ID is a new one if
+/// something was changed. One that is not in the vault is entered again.
+pub async fn edit_own(safe: &Rc<Safe>, id: Option<Id>) -> Option<Id> {
+    if !safe.open(true).await {
+        return None;
+    }
+    let old = id.and_then(|id| safe.vault.get(id).ok());
+    let id = edit_with(safe, id, Fields::new(old, true)).await?;
+    safe.keep_login(id);
+    Some(id)
+}
+
+async fn edit_with(safe: &Rc<Safe>, id: Option<Id>, fields: Rc<Fields>) -> Option<Id> {
     let answer = safe.ask_while_open(fields.dialog.clone(), true).await;
     let credential = fields.read();
     fields.password.set_text("");
@@ -371,13 +388,13 @@ pub async fn edit(safe: &Rc<Safe>, id: Option<Id>) -> Option<Id> {
 }
 
 impl Fields {
-    fn new(old: Option<Arc<Credential>>) -> Rc<Self> {
-        let heading = if old.is_some() {
-            "Edit credential"
-        } else {
-            "New credential"
+    fn new(old: Option<Arc<Credential>>, is_own: bool) -> Rc<Self> {
+        let (heading, body) = match (is_own, &old) {
+            (true, _) => ("Own login", Some(words::OWN_LOGIN)),
+            (false, Some(_)) => ("Edit credential", None),
+            (false, None) => ("New credential", None),
         };
-        let dialog = adw::AlertDialog::new(Some(heading), None);
+        let dialog = adw::AlertDialog::new(Some(heading), body);
         dialog.add_responses(&[(CANCEL, "Cancel"), (CONTINUE, "Save")]);
         dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some(CONTINUE));
@@ -419,6 +436,7 @@ impl Fields {
             passphrase: secret_entry(has_passphrase),
             error: note(""),
             touched: Cell::default(),
+            is_own,
             old,
         });
         fields.kind.set_selected(kind);
@@ -475,7 +493,9 @@ impl Fields {
                 .build();
         }
         self.dialog.set_extra_child(Some(&grid));
-        self.dialog.set_focus(Some(&self.name));
+        self.name.set_visible(!self.is_own);
+        let first = if self.is_own { &self.user } else { &self.name };
+        self.dialog.set_focus(Some(first));
     }
 
     fn follow_changes(self: &Rc<Self>) {
@@ -574,6 +594,7 @@ impl Fields {
             name: self.name.text().trim().to_owned(),
             user: self.user.text().trim().to_owned(),
             secret,
+            is_own: self.is_own,
         };
         credential.check()?;
         Ok(credential)

@@ -23,6 +23,10 @@ pub enum Login {
     },
     /// User name and password or key from the vault. Only the ID is stored here.
     Credential { id: Id },
+    /// The same, but entered for this entry only and offered nowhere else.
+    /// Whoever changes it gets a new ID, so copies of the entry and undone
+    /// changes can refer to the old one.
+    Own { id: Id },
     /// A key from the SSH agent.
     Agent {
         user: String,
@@ -42,7 +46,7 @@ impl Login {
     pub fn check(&self) -> Result<(), AddressError> {
         match self {
             Self::Ask { user: Some(user) } => check_user(user),
-            Self::Ask { user: None } | Self::Credential { .. } => Ok(()),
+            Self::Ask { user: None } | Self::Credential { .. } | Self::Own { .. } => Ok(()),
             Self::Agent { user, key } => {
                 check_user(user)?;
                 match key {
@@ -58,14 +62,15 @@ impl Login {
         match self {
             Self::Ask { user } => user.as_deref(),
             Self::Agent { user, .. } => Some(user),
-            Self::Credential { .. } => None,
+            Self::Credential { .. } | Self::Own { .. } => None,
         }
     }
 
+    /// What it needs from the vault.
     pub fn credential(&self) -> Option<Id> {
         match self {
             Self::Ask { .. } | Self::Agent { .. } => None,
-            Self::Credential { id } => Some(*id),
+            Self::Credential { id } | Self::Own { id } => Some(*id),
         }
     }
 }

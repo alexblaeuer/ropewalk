@@ -36,7 +36,7 @@ To remove it, run `sudo apt remove ropewalk`. Your connections, vault and logs s
 1. **New connection** above the tree (the screen with a plus sign), or Ctrl+Shift+Q to connect without saving anything.
 2. On the first connect, compare the fingerprint of the host key with that of the server before you accept it.
 3. To save a login, open **Vault > Credentials**. The first credential creates the vault. **The master password cannot be recovered.**
-4. Set the credential on a folder, and everything inside uses it.
+4. Set the credential on a folder, and everything inside uses it. For a login that is needed in one place only, choose **Own login** in the settings of that connection, folder or NetBox entry instead.
 
 From the command line:
 
@@ -68,7 +68,7 @@ If a permission has constraints, for example only one site, everything else is m
 | Place | Content |
 |---|---|
 | `~/.config/ropewalk/` | Connections, templates, highlight sets, NetBox servers and settings. No passwords or tokens |
-| `~/.local/share/ropewalk/vault.bin` | Credentials and NetBox tokens, encrypted |
+| `~/.local/share/ropewalk/vault.bin` | Credentials, own logins and NetBox tokens, encrypted |
 | `~/.local/share/ropewalk/logs/` | Session logs, not encrypted |
 | `~/.cache/ropewalk/` | Last state of the NetBox servers |
 | `~/.ssh/known_hosts` | Host keys, shared with OpenSSH |
