@@ -279,7 +279,9 @@ Settings: font, light/dark/system colours, scrollback lines (default 10,000).
 
 `design/main-window.png` (light) and `design/main-window-dark.png` are the reference for layout, spacing and colour. `design/netbox-server.png` shows the dialog for a NetBox server. Follow its structure with GTK widgets; it does not need to match to the pixel.
 
-Top row, in one line: logo and name, menu bar (`gtk::PopoverMenuBar`), then Command bar, theme and New connection.
+Top row, in one line: logo and name, menu bar (`gtk::PopoverMenuBar`), then Command bar and theme.
+
+Above the tree, in one row: the search field, then New connection and New folder as icon buttons of the same size. The pictures in `design/` still show New connection at the top right.
 
 | Menu | Entries |
 |---|---|
@@ -312,7 +314,7 @@ Status bar at the bottom, one line of small text: last message on the left; on t
 - The command bar uses the window background with a thin top line, one slim row of controls and the text box. The same yellow dot stands before "Send to".
 - Yellow has one meaning: this pane receives what the command bar sends. Do not use it for anything else except the logo and focus outline, and do not offer it as a label colour.
 - Fonts: the system interface font, and the system monospace font unless the user sets another.
-- Icons where the meaning is clear: split right, split down, close, lock, theme, new folder. Each has a tooltip and an accessible name. Text buttons for New connection and Command bar.
+- Icons where the meaning is clear: split right, split down, close, lock, theme, new connection, new folder. Each has a tooltip and an accessible name. Text button for Command bar.
 - State is never shown by colour alone: "active", "logging" and "disconnected" also appear as text in the pane header.
 
 ## 11. Inherited settings

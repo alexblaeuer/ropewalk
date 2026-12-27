@@ -27,17 +27,25 @@ fn use_color(area: &gtk::DrawingArea, cr: &gtk::cairo::Context) {
 pub fn draw_monitor(area: &gtk::DrawingArea, open: bool) {
     area.set_draw_func(move |area, cr, _, _| {
         use_color(area, cr);
-        cr.rectangle(1.5, 2.5, 13.0, 8.0);
+        screen_outline(cr);
         if open {
             // Drawing can only fail if the surface is gone.
             let _ = cr.fill_preserve();
         }
-        cr.move_to(8.0, 11.0);
-        cr.line_to(8.0, 13.5);
-        cr.move_to(4.5, 13.5);
-        cr.line_to(11.5, 13.5);
+        screen_foot(cr);
         let _ = cr.stroke();
     });
+}
+
+fn screen_outline(cr: &gtk::cairo::Context) {
+    cr.rectangle(1.5, 2.5, 13.0, 8.0);
+}
+
+fn screen_foot(cr: &gtk::cairo::Context) {
+    cr.move_to(8.0, 11.0);
+    cr.line_to(8.0, 13.5);
+    cr.move_to(4.5, 13.5);
+    cr.line_to(11.5, 13.5);
 }
 
 fn folder_outline(cr: &gtk::cairo::Context) {
@@ -107,6 +115,24 @@ pub fn bars(colors: &[gdk::RGBA]) -> gdk::MemoryTexture {
         &glib::Bytes::from_owned(pixels),
         SIZE * 4,
     )
+}
+
+/// A screen with a plus sign.
+pub fn new_connection() -> gtk::DrawingArea {
+    let area = gtk::DrawingArea::new();
+    prepare(&area);
+    area.set_draw_func(|area, cr, _, _| {
+        use_color(area, cr);
+        screen_outline(cr);
+        cr.move_to(8.0, 4.5);
+        cr.line_to(8.0, 8.5);
+        cr.move_to(6.0, 6.5);
+        cr.line_to(10.0, 6.5);
+        screen_foot(cr);
+        // Drawing can only fail if the surface is gone.
+        let _ = cr.stroke();
+    });
+    area
 }
 
 /// A folder with a plus sign.
