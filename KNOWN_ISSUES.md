@@ -6,9 +6,26 @@ Problems that are known, and what you can do about them. Something else is wrong
 
 Issue: [#4](https://github.com/alexblaeuer/ropewalk/issues/4)
 
-Some Cisco devices take the size of the terminal only when a session opens and ignore every later change (seen with IOS XE 17.15). After you split or close panes, show the command bar or resize the window, `--More--` then still appears at the old number of lines.
+**What happens:** `--More--` appears after too many or too few lines, and long lines wrap at the wrong place. This starts when the size of a pane changes while it is connected: after splitting or closing panes, moving a divider, showing the command bar or resizing the window.
 
-- **For one session:** type `terminal length 0` to switch paging off, or for example `terminal length 30` to set the number of lines. `terminal width` does the same for the columns.
-- **For every session:** add `terminal length 0` under "Commands after login" on the connection, or on a folder or group for everything in it. Other manufacturers use other commands.
+**Why:** the device takes the size of the terminal only when the session opens and ignores every later change. Ropewalk does send the new size, and a plain SSH client without Ropewalk shows the same problem. A new pane starts with the right size, but the pane that was split to make room for it keeps the old one.
 
-Switching paging off also helps with the command bar: it sends all lines without waiting, and a device that shows `--More--` can take them as answers.
+To check a device, run `show terminal`, change the size of the pane, and run it again. If length and width stay the same, the device is affected.
+
+**Which systems**
+
+| System | Follows size changes |
+|---|---|
+| Cisco IOS XE 17.15.1 | No |
+| Linux (Debian 13 with OpenSSH) | Yes |
+
+Others were not tested. Results for more systems are welcome in the issue.
+
+**What you can do**
+
+- **Switch paging off:** `terminal length 0`. It lasts until the session ends. To have it in every session, add it under "Commands after login" on the connection, or on a folder or group for everything in it. The command differs between manufacturers.
+- **Set the size by hand:** for example `terminal length 30` and `terminal width 100`.
+- **Connect again:** type `exit`, then press Enter. The new session uses the current size of the pane.
+- **For several panes:** arrange them first, and show the command bar if you need it. Then connect again in the panes that changed their size.
+
+Switching paging off does not correct the width. It does help with the command bar, which sends all lines without waiting: a device that shows `--More--` can take them as answers.
