@@ -17,6 +17,23 @@ pub const DIVIDER: i32 = 5;
 const REACH: f64 = 3.0;
 const KEY_STEP: i32 = 20;
 
+/// Shows a help text on the divider only, not on what is beside it.
+pub fn explain_divider(paned: &gtk::Paned, thickness: i32, reach: f64, help: &'static str) {
+    paned.set_has_tooltip(true);
+    paned.connect_query_tooltip(move |paned, x, y, by_keyboard, tooltip| {
+        let is_row = paned.orientation() == gtk::Orientation::Horizontal;
+        let along = f64::from(if is_row { x } else { y });
+        let start = f64::from(paned.position());
+        let end = start + f64::from(thickness);
+        tooltip.set_text(Some(help));
+        if by_keyboard {
+            paned.is_focus()
+        } else {
+            (start - reach..=end + reach).contains(&along)
+        }
+    });
+}
+
 /// What the user did with the divider.
 pub enum Change {
     Share(f64),
@@ -121,6 +138,12 @@ impl SplitView {
         paned.set_start_child(Some(first));
         paned.set_end_child(Some(second));
         paned.update_property(&[gtk::accessible::Property::Label("Divider between panes")]);
+        explain_divider(
+            paned,
+            DIVIDER,
+            REACH,
+            "Drag to change the size. Double-click to make both halves equal.",
+        );
         view.follow_drag();
         view.follow_clicks();
         view.follow_keys();

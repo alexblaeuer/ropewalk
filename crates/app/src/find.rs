@@ -6,6 +6,8 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 use vte4::prelude::*;
 
+use crate::shortcuts::with_key;
+
 /// From PCRE2, which VTE uses. It wants the second one for every search.
 const CASELESS: u32 = 0x0000_0008;
 const MULTILINE: u32 = 0x0000_0400;
@@ -28,6 +30,7 @@ impl Find {
     pub fn new(vte: &vte4::Terminal) -> Rc<Self> {
         let entry = gtk::Entry::builder()
             .placeholder_text("Find in scrollback")
+            .tooltip_text("Find text on the screen and in what has scrolled away")
             .hexpand(true)
             .max_width_chars(40)
             .build();
@@ -48,19 +51,24 @@ impl Find {
             vte: vte.clone(),
         });
         type Run = fn(&Find);
-        let buttons: [(&str, &str, Run); 3] = [
-            ("go-up-symbolic", "Older match (Enter)", |find| {
+        let buttons: [(&str, &str, &str, Run); 3] = [
+            ("go-up-symbolic", "Older match", "Return", |find| {
                 find.go(Direction::Older);
             }),
-            ("go-down-symbolic", "Newer match (Shift+Enter)", |find| {
+            ("go-down-symbolic", "Newer match", "<Shift>Return", |find| {
                 find.go(Direction::Newer);
             }),
-            ("window-close-symbolic", "Close search (Esc)", Find::close),
+            (
+                "window-close-symbolic",
+                "Close search",
+                "Escape",
+                Find::close,
+            ),
         ];
-        for (icon, name, run) in buttons {
+        for (icon, name, key, run) in buttons {
             let button = gtk::Button::builder()
                 .icon_name(icon)
-                .tooltip_text(name)
+                .tooltip_text(with_key(name, key))
                 .focus_on_click(false)
                 .css_classes(["flat"])
                 .build();

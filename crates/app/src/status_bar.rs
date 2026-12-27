@@ -19,8 +19,13 @@ impl StatusBar {
             .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
-        let logging = gtk::Label::builder().visible(false).build();
-        let connected = gtk::Label::new(None);
+        let logging = gtk::Label::builder()
+            .visible(false)
+            .tooltip_text("Sessions that are writing a log file")
+            .build();
+        let connected = gtk::Label::builder()
+            .tooltip_text("How many of the open sessions are connected")
+            .build();
         let root = gtk::Box::builder()
             .spacing(16)
             .css_classes(["status-bar", "secondary"])

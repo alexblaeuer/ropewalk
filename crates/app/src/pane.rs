@@ -26,7 +26,7 @@ use crate::library::{Library, Look, Route, agent_socket};
 use crate::safe::{Found, Safe};
 use crate::term_view::TermView;
 use crate::tree_view::DraggedItems;
-use crate::{dialogs, icons, style};
+use crate::{dialogs, icons, shortcuts, style};
 
 const RECEIVES: &str = "Receives commands";
 /// After this much output the window gets time to draw and react.
@@ -102,10 +102,11 @@ pub enum Source {
 #[boxed_type(name = "RopewalkDraggedPane")]
 pub struct DraggedPane(pub PaneId);
 
-fn header_button(icon: &impl IsA<gtk::Widget>, name: &str) -> gtk::Button {
+/// The name is read out, the help text is shown.
+fn header_button(icon: &impl IsA<gtk::Widget>, name: &str, help: &str) -> gtk::Button {
     let button = gtk::Button::builder()
         .child(icon)
-        .tooltip_text(name)
+        .tooltip_text(help)
         .focus_on_click(false)
         .valign(gtk::Align::Center)
         .css_classes(["flat"])
@@ -183,6 +184,7 @@ impl Pane {
         let save_button = header_button(
             &gtk::Image::from_icon_name("document-save-symbolic"),
             "Save as connection",
+            "Save this address as a connection",
         );
         save_button.set_visible(matches!(source, Source::Address { .. }));
         let name_label = gtk::Label::builder()
@@ -205,6 +207,7 @@ impl Pane {
         receives_dot.update_property(&[gtk::accessible::Property::Label(RECEIVES)]);
         let header = gtk::Box::builder()
             .spacing(8)
+            .tooltip_text("Drag to move this session to another pane or tab")
             .css_classes(["pane-header"])
             .build();
         header.append(&receives_dot);
@@ -436,17 +439,20 @@ impl Pane {
         });
         self.header.append(&self.save_button);
         let close = gtk::Image::from_icon_name("window-close-symbolic");
-        let buttons: [(gtk::Widget, &str, MakeRequest); 3] = [
-            (icons::split(Axis::Row).upcast(), "Split right", || {
+        let (right, down) = (icons::split(Axis::Row), icons::split(Axis::Column));
+        let buttons: [(gtk::Widget, &str, &str, MakeRequest); 3] = [
+            (right.upcast(), "Split right", "split-right", || {
                 Request::Split(Side::Right)
             }),
-            (icons::split(Axis::Column).upcast(), "Split down", || {
+            (down.upcast(), "Split down", "split-down", || {
                 Request::Split(Side::Bottom)
             }),
-            (close.upcast(), "Close pane", || Request::Close),
+            (close.upcast(), "Close pane", "close-pane", || {
+                Request::Close
+            }),
         ];
-        for (icon, name, request) in buttons {
-            let button = header_button(&icon, name);
+        for (icon, name, action, request) in buttons {
+            let button = header_button(&icon, name, &shortcuts::with_keys(name, action));
             let weak = Rc::downgrade(self);
             button.connect_clicked(move |_| {
                 if let Some(pane) = weak.upgrade() {

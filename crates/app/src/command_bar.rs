@@ -11,7 +11,7 @@ use ropewalk_core::broadcast::{Candidate, Choice, History, Lines, Targets, butto
 use ropewalk_core::layout::PaneId;
 
 use crate::bar_split::BarSplit;
-use crate::shortcuts::key_text;
+use crate::shortcuts::{key_text, with_key};
 
 const LINES_AT_FIRST: i32 = 4;
 /// Space above and below the text, inside the box.
@@ -115,6 +115,7 @@ impl CommandBar {
             .child(&content)
             .popover(&popover)
             .direction(gtk::ArrowType::Up)
+            .tooltip_text("Choose which sessions receive the text")
             .css_classes(["flat"])
             .build();
         let not_connected = gtk::Label::builder()
@@ -125,7 +126,6 @@ impl CommandBar {
             .build();
         let button = gtk::Button::builder()
             .focus_on_click(false)
-            .tooltip_text("Ctrl+Enter")
             .css_classes(["send"])
             .build();
         let row = gtk::Box::builder()
@@ -365,6 +365,12 @@ impl CommandBar {
         let count = self.targets.borrow().receiving.len();
         self.button.set_label(&button_text(&self.lines(), count));
         self.button.set_sensitive(count > 0);
+        let help = if count > 0 {
+            with_key("Send to the marked panes", "<Control>Return")
+        } else {
+            "No connected session is chosen to receive this".to_owned()
+        };
+        self.button.set_tooltip_text(Some(&help));
     }
 
     fn choose(&self, choice: Choice) {
@@ -381,6 +387,9 @@ impl CommandBar {
         let all = gtk::CheckButton::with_label("All sessions");
         let tab = gtk::CheckButton::with_label("Panes in this tab");
         let chosen = gtk::CheckButton::with_label("Chosen sessions");
+        tab.set_tooltip_text(Some("The sessions in the tab that is shown"));
+        all.set_tooltip_text(Some("The sessions in all tabs"));
+        chosen.set_tooltip_text(Some("Only the sessions that you tick here"));
         // The arrow keys choose each one they pass, and choosing sessions starts
         // with the current targets. So "all" must not come in between.
         for button in [&tab, &chosen, &all] {
@@ -439,6 +448,7 @@ impl CommandBar {
                 let button = gtk::CheckButton::builder()
                     .label(label)
                     .active(chosen.contains(&candidate.pane))
+                    .tooltip_text("Tick to send to this session")
                     .margin_start(24)
                     .build();
                 let (weak, pane) = (Rc::downgrade(self), candidate.pane);

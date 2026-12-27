@@ -23,7 +23,7 @@ use crate::safe::Safe;
 use crate::split::{Change, DIVIDER, SplitView};
 use crate::status_bar::StatusBar;
 use crate::tree_view::DraggedItems;
-use crate::{dialogs, icons, quick_connect, style};
+use crate::{dialogs, icons, quick_connect, shortcuts, style};
 
 const DELETED: &str = "This connection no longer exists, so it cannot be opened again.";
 /// More sessions than this at once are opened only after asking.
@@ -255,7 +255,10 @@ impl Workspace {
         tabs.append(&view);
         let hint = adw::StatusPage::builder()
             .title("No session")
-            .description("Open a connection from the list on the left, or connect to an address with Ctrl+Shift+Q")
+            .description(shortcuts::with_keys(
+                "Open a connection from the list on the left, or use Quick connect",
+                "quick-connect",
+            ))
             .build();
         let root = gtk::Stack::builder().vexpand(true).build();
         root.add_named(&hint, Some("hint"));

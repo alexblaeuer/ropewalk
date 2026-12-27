@@ -13,7 +13,7 @@ use ropewalk_core::rows::{ConnectionId, Row, RowId};
 use ropewalk_core::settings::Label;
 use ropewalk_core::tree::{Id, Place, Tree};
 
-use crate::{icons, style, words};
+use crate::{icons, shortcuts, style, words};
 
 pub const ROW_HEIGHT: i32 = 24;
 /// Above the heading of an inventory server.
@@ -243,6 +243,14 @@ impl TreeRow {
         }));
         imp.arrow
             .set_opacity(if open.is_some() { 1.0 } else { 0.0 });
+        let help = open.map(|open| {
+            if open {
+                shortcuts::with_key("Hide what is inside", "Left")
+            } else {
+                shortcuts::with_key("Show what is inside", "Right")
+            }
+        });
+        imp.arrow.set_tooltip_text(help.as_deref());
         for class in ["section", "folder", "open"] {
             self.remove_css_class(class);
         }
@@ -603,17 +611,7 @@ impl TreeView {
             };
             let modifiers = modifiers & gtk::accelerator_get_default_mod_mask();
             let shift = modifiers == gdk::ModifierType::SHIFT_MASK;
-            let control = modifiers == gdk::ModifierType::CONTROL_MASK;
-            let both = modifiers == gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK;
-            // Only here, because in a terminal they belong to the program inside.
-            let action = match key.to_lower() {
-                Key::z if control => Some("undo"),
-                Key::d if control => Some("duplicate"),
-                Key::n if control => Some("new-connection"),
-                Key::n if both => Some("new-folder"),
-                _ => None,
-            };
-            if let Some(action) = action {
+            if let Some(action) = shortcuts::tree_action(key, modifiers) {
                 view.request(Request::Action(action));
                 return glib::Propagation::Stop;
             }
@@ -625,8 +623,6 @@ impl TreeView {
                 return glib::Propagation::Proceed;
             }
             match key {
-                Key::Delete | Key::KP_Delete => view.request(Request::Action("delete")),
-                Key::F2 => view.request(Request::Action("edit-selected")),
                 Key::Left | Key::KP_Left => view.step_out(),
                 Key::Right | Key::KP_Right => view.step_in(),
                 _ => return glib::Propagation::Proceed,

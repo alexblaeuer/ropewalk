@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gdk, glib};
 
 use crate::dialogs::CANCEL;
 use crate::safe::Safe;
@@ -28,10 +28,23 @@ pub const OF_THE_WINDOW: [(&str, &str, &str); 7] = [
     ),
 ];
 
+/// The same for keys that work only while the tree has the keyboard. In a
+/// terminal they belong to the program inside.
+const OF_THE_TREE: [(&str, &str, &str); 6] = [
+    ("new-connection", "<Control>n", "New connection"),
+    ("new-folder", "<Control><Shift>n", "New folder"),
+    ("edit-selected", "F2", "Edit"),
+    ("duplicate", "<Control>d", "Duplicate"),
+    ("delete", "Delete", "Delete"),
+    ("undo", "<Control>z", "Undo"),
+];
+
 type Group = (
     &'static str,
     &'static [(&'static [&'static str], &'static str)],
 );
+
+const TREE: &str = "In the tree";
 
 /// Keys that work only in one place. The widgets there handle them.
 const ELSEWHERE: [Group; 6] = [
@@ -64,15 +77,9 @@ const ELSEWHERE: [Group; 6] = [
         ],
     ),
     (
-        "In the tree",
+        TREE,
         &[
             (&["Return"], "Open in a new tab"),
-            (&["<Control>n"], "New connection"),
-            (&["<Control><Shift>n"], "New folder"),
-            (&["F2"], "Edit"),
-            (&["<Control>d"], "Duplicate"),
-            (&["Delete"], "Delete"),
-            (&["<Control>z"], "Undo"),
             (&["Left", "Right"], "Close or open a folder"),
             (&["<Shift>F10"], "Menu of the entry"),
         ],
@@ -98,7 +105,7 @@ const ELSEWHERE: [Group; 6] = [
     ),
 ];
 
-/// For example "Ctrl+Shift+T", in the words of the menus.
+/// For example "Shift+Ctrl+T", written as in the menus.
 pub fn key_text(key: &str) -> String {
     match gtk::accelerator_parse(key) {
         Some((key, modifiers)) => {
@@ -149,6 +156,11 @@ pub fn show(safe: &Rc<Safe>) {
     }
     for (place, keys) in ELSEWHERE {
         heading(place, &mut row);
+        if place == TREE {
+            for (_, key, what) in OF_THE_TREE {
+                add(&[key], what, &mut row);
+            }
+        }
         for (keys, what) in keys {
             add(keys, what, &mut row);
         }
@@ -174,12 +186,40 @@ pub fn show(safe: &Rc<Safe>) {
     });
 }
 
-/// A help text followed by the keys of an action of the window, if it has any.
+fn find(list: &[(&str, &'static str, &str)], action: &str) -> Option<&'static str> {
+    let found = list.iter().find(|(name, _, _)| *name == action);
+    found.map(|(_, key, _)| *key)
+}
+
+/// The key that an action has in the tree.
+pub fn tree_key(action: &str) -> Option<&'static str> {
+    find(&OF_THE_TREE, action)
+}
+
+/// The action that a key pressed in the tree stands for.
+pub fn tree_action(key: gdk::Key, modifiers: gdk::ModifierType) -> Option<&'static str> {
+    let key = match key {
+        gdk::Key::KP_Delete => gdk::Key::Delete,
+        // As with Shift or Caps Lock.
+        key => key.to_lower(),
+    };
+    let pressed = Some((key, modifiers));
+    let mut all = OF_THE_TREE.iter();
+    all.find(|(_, key, _)| gtk::accelerator_parse(*key) == pressed)
+        .map(|(action, _, _)| *action)
+}
+
+/// A help text followed by the keys of an action, if it has any.
 pub fn with_keys(text: &str, action: &str) -> String {
-    match OF_THE_WINDOW.iter().find(|(name, _, _)| *name == action) {
-        Some((_, key, _)) => format!("{text} ({})", key_text(key)),
+    match find(&OF_THE_WINDOW, action).or_else(|| tree_key(action)) {
+        Some(key) => with_key(text, key),
         None => text.to_owned(),
     }
+}
+
+/// The same for a key that belongs to no action.
+pub fn with_key(text: &str, key: &str) -> String {
+    format!("{text} ({})", key_text(key))
 }
 
 #[cfg(test)]
@@ -192,6 +232,9 @@ mod tests {
         for (place, keys) in ELSEWHERE {
             let here = keys.iter().flat_map(|(keys, _)| keys.iter().copied());
             let mut all: Vec<_> = window.iter().copied().chain(here).collect();
+            if place == TREE {
+                all.extend(OF_THE_TREE.map(|(_, key, _)| key));
+            }
             for key in &all {
                 // `accelerator_parse` would need a display.
                 let name = key.rsplit('>').next().unwrap();
@@ -205,5 +248,17 @@ mod tests {
             all.dedup();
             assert_eq!(all.len(), count, "{place}");
         }
+    }
+
+    #[test]
+    fn finds_the_key_of_an_action() {
+        assert_eq!(tree_key("new-folder"), Some("<Control><Shift>n"));
+        assert_eq!(tree_key("quick-connect"), None);
+        assert_eq!(
+            find(&OF_THE_WINDOW, "quick-connect"),
+            Some("<Control><Shift>q")
+        );
+        let window = OF_THE_WINDOW.map(|(action, _, _)| action);
+        assert!(window.iter().all(|action| tree_key(action).is_none()));
     }
 }
