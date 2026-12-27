@@ -149,6 +149,10 @@ pub enum End {
 pub enum Event {
     Connecting,
     WaitingForUser,
+    /// The server accepted the login of this user, whose name may have been typed.
+    LoggedIn {
+        user: String,
+    },
     Connected,
     /// Bytes for the terminal.
     Output(Vec<u8>),
@@ -584,7 +588,8 @@ async fn open_target<'a>(
     let (handle, _) = context.limit(options.connect_timeout, connect).await?;
     let handle = connection.insert(handle);
     let target = options.target.clone();
-    login::login(handle, target, auth, &options.algorithms, ended, context).await?;
+    let user = login::login(handle, target, auth, &options.algorithms, ended, context).await?;
+    context.emit(Event::LoggedIn { user }).await;
     Ok(handle)
 }
 

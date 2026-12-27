@@ -298,7 +298,7 @@ Above the tree, in one row: the search field, then New connection and New folder
 | File | New connection, New folder, Quick connect, Open selected, Close pane, Import, Export, Undo import |
 | Edit | Undo, Edit selected, Templates, Highlight sets, Settings |
 | View | Light or dark theme, command bar, expand all folders, collapse all folders |
-| Session | Split right, Split down, Find in scrollback |
+| Session | Split right, Split down, Find in scrollback, Save as connection |
 | Inventory | Add NetBox server, Sync now, Manage servers |
 | Vault | Credentials, Lock now or Unlock |
 | Help | Keyboard shortcuts, Check for updates, About Ropewalk |
@@ -344,7 +344,7 @@ Test: several levels, override, "none" below a value, after a move, top-level it
 - A small dialog for `user@host:port`, also with IPv6 in brackets, plus the login to use: ask (default), SSH agent, or a credential. Nothing is saved. With a credential, its user name is used and the dialog says so. The user name can be left out, except with the agent.
 - `ropewalk user@host` on the command line does the same.
 - Several hosts can be given on the command line. Each opens in its own tab and connects when that tab is first shown. A key file given with `-i` applies to all of them.
-- The session's header offers "Save as connection". A key file given with `-i` is not taken over; the dialog says that it needs a credential.
+- A session that belongs to no connection yet can be saved as one: with the button in its header, a screen with a plus and the text "Save" (only the icon in a narrow pane), with "Save as connection" in the Session menu for the active session, and in the menu of a tab for the active session of that tab. For other sessions the button is hidden and the entries are greyed out. The dialog contains host, port, login and the user name, also if it was typed at login. A typed password is never taken over. The session stays open and belongs to the new connection. A key file given with `-i` is not taken over; the dialog says that it needs a credential.
 
 ### SSH agent
 - Uses the agent at `SSH_AUTH_SOCK`. If there is none, say so clearly.

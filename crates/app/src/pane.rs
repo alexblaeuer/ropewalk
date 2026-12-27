@@ -29,6 +29,8 @@ use crate::tree_view::DraggedItems;
 use crate::{dialogs, icons, shortcuts, style};
 
 const RECEIVES: &str = "Receives commands";
+/// In a pane narrower than this, the button to save has no text.
+const ROOM_FOR_TEXT: i32 = 400;
 /// After this much output the window gets time to draw and react.
 const FEED_BEFORE_PAUSE: usize = 256 * 1024;
 
@@ -137,6 +139,10 @@ pub struct Pane {
     source: RefCell<Source>,
     /// Offered as long as the session belongs to no saved connection.
     save_button: gtk::Button,
+    /// "Save", if there is room for it.
+    save_text: gtk::Label,
+    /// Who logged in last. The name may have been typed in the login dialog.
+    user: RefCell<Option<String>>,
     /// As used last. For a saved connection that has been deleted, it stays.
     route: RefCell<Route>,
     look: RefCell<Look>,
@@ -181,11 +187,16 @@ impl Pane {
             },
             Source::Saved(id) => library.route(id)?,
         };
+        let save_text = gtk::Label::builder().label("Save").visible(false).build();
+        let save_content = gtk::Box::builder().spacing(5).build();
+        save_content.append(&icons::new_connection());
+        save_content.append(&save_text);
         let save_button = header_button(
-            &gtk::Image::from_icon_name("document-save-symbolic"),
+            &save_content,
             "Save as connection",
             "Save this address as a connection",
         );
+        save_button.add_css_class("save");
         save_button.set_visible(matches!(source, Source::Address { .. }));
         let name_label = gtk::Label::builder()
             .ellipsize(gtk::pango::EllipsizeMode::Middle)
@@ -265,6 +276,8 @@ impl Pane {
             find,
             source: RefCell::new(source),
             save_button,
+            save_text,
+            user: RefCell::default(),
             route: RefCell::new(route),
             look: RefCell::default(),
             library: library.clone(),
@@ -371,6 +384,11 @@ impl Pane {
 
     pub fn source(&self) -> Source {
         self.source.borrow().clone()
+    }
+
+    /// Who logged in last, if that has worked before.
+    pub fn user(&self) -> Option<String> {
+        self.user.borrow().clone()
     }
 
     /// From now on, the session belongs to this connection. Its settings apply
@@ -596,6 +614,14 @@ impl Pane {
         self.view.on_size(move |size| {
             let Some(pane) = weak.upgrade() else { return };
             pane.size.set(Some(size));
+            // Not while the sizes are being given out.
+            let weak = Rc::downgrade(&pane);
+            glib::idle_add_local_once(move || {
+                if let Some(pane) = weak.upgrade() {
+                    let has_room = pane.root.width() >= ROOM_FOR_TEXT;
+                    pane.save_text.set_visible(has_room);
+                }
+            });
             if pane.state.get() == State::New {
                 pane.start(size);
             } else if let Some(session) = &*pane.session.borrow() {
@@ -745,6 +771,9 @@ impl Pane {
         match event {
             Event::Connecting => self.set_state(State::Connecting),
             Event::WaitingForUser => self.set_state(State::Waiting),
+            Event::LoggedIn { user } => {
+                self.user.replace(Some(user));
+            }
             Event::Connected => {
                 self.set_state(State::Connected);
                 self.request(Request::Message(format!("{}: connected.", self.name())));

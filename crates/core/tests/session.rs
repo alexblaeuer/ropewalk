@@ -37,6 +37,8 @@ struct User {
     host_key_problems: Vec<HostKeyProblem>,
     notes: Vec<Option<String>>,
     notices: Vec<String>,
+    /// Who logged in.
+    names: Vec<String>,
     /// How often a log was started, and why one failed.
     logs: usize,
     log_problems: Vec<String>,
@@ -91,6 +93,7 @@ impl User {
             host_key_problems: Vec::new(),
             notes: Vec::new(),
             notices: Vec::new(),
+            names: Vec::new(),
             logs: 0,
             log_problems: Vec::new(),
             output: Vec::new(),
@@ -113,6 +116,7 @@ impl User {
             .expect("no event in time")
             .expect("events ended without a reason");
         match event {
+            Event::LoggedIn { user } => self.names.push(user),
             Event::Connected => return Some(Ok(())),
             Event::Disconnected(end) => return Some(Err(end)),
             Event::Output(bytes) => self.output.extend(bytes),
@@ -705,6 +709,8 @@ async fn asks_for_a_missing_user_name_together_with_the_password() {
     assert!(user.notes[3].as_ref().unwrap().contains("Attempt 2"));
     assert_eq!(server.logins.load(Ordering::SeqCst), 2);
     assert_eq!(*server.user.lock().unwrap(), "tester");
+    // Only the one that worked, so that it can be saved.
+    assert_eq!(user.names, ["tester"]);
 }
 
 #[tokio::test]
