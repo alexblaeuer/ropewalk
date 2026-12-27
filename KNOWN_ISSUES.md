@@ -23,9 +23,9 @@ Others were not tested. Results for more systems are welcome in the issue.
 
 **What you can do**
 
+- **Connect again:** click the round arrow at the top right of the pane, or choose Session > Reconnect. The new session uses the current size of the pane, so length and width are right again. Programs that are running in the old one may be stopped.
+- **For several panes:** arrange them first, and show the command bar if you need it. Then choose Session > Reconnect all in tab (Ctrl+Shift+R).
 - **Switch paging off:** `terminal length 0`. It lasts until the session ends. To have it in every session, add it under "Commands after login" on the connection, or on a folder or group for everything in it. The command differs between manufacturers.
 - **Set the size by hand:** for example `terminal length 30` and `terminal width 100`.
-- **Connect again:** choose Session > Reconnect. The new session uses the current size of the pane. Programs that are running in the old one may be stopped.
-- **For several panes:** arrange them first, and show the command bar if you need it. Then choose Session > Reconnect all in tab (Ctrl+Shift+R).
 
 Switching paging off does not correct the width. It does help with the command bar, which sends all lines without waiting: a device that shows `--More--` can take them as answers.
