@@ -255,6 +255,7 @@ Settings: font, light/dark/system colours, scrollback lines (default 10,000).
 
 - A bar at the bottom, hidden by default, with a multi-line text box. It shows 4 lines at first, can be resized by dragging its top edge, and remembers its height.
 - Enter starts a new line. Ctrl+Enter or the Send button sends. Holding the keys sends again and again. Alt+Up in the box brings back the previous command.
+- While the box is empty, a short help text in it names the most important keys. It is never sent, and screen readers get it as well.
 - Lines are sent in order, each followed by Enter, without waiting for the previous command to finish. The text is sent exactly as it is in the box, with blank lines at the start, in the middle and at the end: "show clock" and one line break send the command and one more Enter.
 - An empty box is one blank line and sends one Enter, one line break sends two, and so on. Blank lines alone are not kept in the history.
 - While the bar is open, Ctrl+Space sends a single space without Enter, wherever the keyboard is, for example for the next page at `--More--`. With the bar hidden, or a dialog open, the key works as usual. It goes to the same targets with the same confirmation, and the text in the box stays.

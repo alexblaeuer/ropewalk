@@ -11,10 +11,14 @@ use ropewalk_core::broadcast::{Candidate, Choice, History, Lines, Targets, butto
 use ropewalk_core::layout::PaneId;
 
 use crate::bar_split::BarSplit;
+use crate::shortcuts::key_text;
 
 const LINES_AT_FIRST: i32 = 4;
 /// Space above and below the text, inside the box.
 const MARGIN: i32 = 8;
+const MARGIN_SIDE: i32 = 10;
+/// The border of the box.
+const BORDER: i32 = 1;
 const TALLEST: i32 = 4000;
 
 pub enum Request {
@@ -41,6 +45,8 @@ pub struct CommandBar {
     grip: gtk::Box,
     scrolled: gtk::ScrolledWindow,
     text: gtk::TextView,
+    /// Shown while the box is empty.
+    help: gtk::Label,
     button: gtk::Button,
     target_menu: gtk::MenuButton,
     target_name: gtk::Label,
@@ -53,6 +59,17 @@ pub struct CommandBar {
     tabs: RefCell<Vec<TabChoice>>,
     targets: RefCell<Targets>,
     callback: Box<dyn Fn(Request)>,
+}
+
+/// The most important keys, first the one that is needed most.
+fn help_text() -> String {
+    format!(
+        "{} to send, {} for a space, {} and {} for the command history",
+        key_text("<Control>Return"),
+        key_text("<Control>space"),
+        key_text("<Alt>Up"),
+        key_text("<Alt>Down"),
+    )
 }
 
 impl CommandBar {
@@ -128,17 +145,42 @@ impl CommandBar {
             .input_hints(gtk::InputHints::NO_SPELLCHECK | gtk::InputHints::PRIVATE)
             .top_margin(MARGIN)
             .bottom_margin(MARGIN)
-            .left_margin(10)
-            .right_margin(10)
+            .left_margin(MARGIN_SIDE)
+            .right_margin(MARGIN_SIDE)
             .build();
         text.buffer().set_enable_undo(false);
-        text.update_property(&[gtk::accessible::Property::Label("Lines to send")]);
+        let help_text = help_text();
+        text.update_property(&[
+            gtk::accessible::Property::Label("Lines to send"),
+            gtk::accessible::Property::Placeholder(&help_text),
+        ]);
         let scrolled = gtk::ScrolledWindow::builder()
             .child(&text)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
             .css_classes(["lines"])
             .build();
+        // Lies on top of the box and is never part of the text. Screen readers
+        // get it from the box.
+        let help = gtk::Label::builder()
+            .label(&help_text)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .can_target(false)
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .xalign(0.0)
+            .wrap(true)
+            .margin_top(MARGIN + BORDER)
+            .margin_start(MARGIN_SIDE + BORDER)
+            .margin_end(MARGIN_SIDE + BORDER)
+            .css_classes(["help", "secondary"])
+            .build();
+        // With little height, what does not fit is cut off.
+        let lines = gtk::Overlay::builder()
+            .child(&scrolled)
+            .overflow(gtk::Overflow::Hidden)
+            .build();
+        lines.add_overlay(&help);
         let root = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .visible(false)
@@ -146,7 +188,7 @@ impl CommandBar {
             .build();
         root.append(&grip);
         root.append(&row);
-        root.append(&scrolled);
+        root.append(&lines);
 
         let bar = Rc::new(Self {
             root,
@@ -154,6 +196,7 @@ impl CommandBar {
             grip,
             scrolled,
             text,
+            help,
             button,
             target_menu,
             target_name,
@@ -232,7 +275,16 @@ impl CommandBar {
         let weak = Rc::downgrade(self);
         self.text.buffer().connect_changed(move |_| {
             if let Some(bar) = weak.upgrade() {
+                bar.help.set_visible(bar.text.buffer().char_count() == 0);
                 bar.show_button();
+            }
+        });
+        // An input method shows its text before it is in the box.
+        let weak = Rc::downgrade(self);
+        self.text.connect_preedit_changed(move |_, text| {
+            if let Some(bar) = weak.upgrade() {
+                let empty = text.is_empty() && bar.text.buffer().char_count() == 0;
+                bar.help.set_visible(empty);
             }
         });
         let keys = gtk::EventControllerKey::new();
@@ -427,8 +479,7 @@ impl CommandBar {
     }
 
     fn apply_height(&self) {
-        // The border of the box takes one pixel on each side.
-        let around = 2 * MARGIN + 2;
+        let around = 2 * (MARGIN + BORDER);
         self.scrolled
             .set_min_content_height(self.line_height() + 2 * MARGIN);
         let usual = LINES_AT_FIRST * self.line_height() + around;

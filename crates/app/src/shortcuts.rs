@@ -96,7 +96,7 @@ const ELSEWHERE: [Group; 6] = [
 ];
 
 /// For example "Ctrl+Shift+T", in the words of the menus.
-fn key_text(key: &str) -> String {
+pub fn key_text(key: &str) -> String {
     match gtk::accelerator_parse(key) {
         Some((key, modifiers)) => {
             // As it is called everywhere else in the app.
