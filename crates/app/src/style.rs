@@ -48,12 +48,12 @@ const ROPEWALK_LIGHT: Terminal = Terminal {
 
 const BLACK_AND_WHITE: Terminal = Terminal {
     background: "#000000",
-    text: "#E5E5E5",
+    text: "#F2F2F2",
     palette: [
-        "#2E2E2E", "#F0605A", "#4EC95A", "#D9C04A", "#6A9DF5", "#D57BDD", "#4CC8CE", "#CCCCCC",
-        "#7F7F7F", "#FF8A84", "#7FE58A", "#F2DE7E", "#94BAFF", "#EBA3F0", "#84E3E8", "#FFFFFF",
+        "#2E2E2E", "#F0605A", "#4EC95A", "#D9C04A", "#6A9DF5", "#D57BDD", "#4CC8CE", "#D9D9D9",
+        "#8A8A8A", "#FF8A84", "#7FE58A", "#F2DE7E", "#94BAFF", "#EBA3F0", "#84E3E8", "#FFFFFF",
     ],
-    muted: "#B8B8B8",
+    muted: "#C4C4C4",
     bright: "#FFFFFF",
     raised: "#333333",
     entry: "#1A1A1A",
@@ -63,15 +63,15 @@ const BLACK_AND_WHITE: Terminal = Terminal {
 /// so that errors stay red.
 const BLACK_AND_GREEN: Terminal = Terminal {
     background: "#000000",
-    text: "#33E65C",
+    text: "#00FF41",
     palette: [
-        "#0F3319", "#F0605A", "#4EC95A", "#D9C04A", "#6A9DF5", "#D57BDD", "#4CC8CE", "#A6DDB2",
-        "#4F8A5E", "#FF8A84", "#7DFF9A", "#F2DE7E", "#94BAFF", "#EBA3F0", "#84E3E8", "#DDFFE5",
+        "#0A3316", "#F0605A", "#4EC95A", "#D9C04A", "#6A9DF5", "#D57BDD", "#4CC8CE", "#A0DEB0",
+        "#458A57", "#FF8A84", "#7DFF9A", "#F2DE7E", "#94BAFF", "#EBA3F0", "#84E3E8", "#DDFFE5",
     ],
-    muted: "#2DB84D",
-    bright: "#9DFFB3",
-    raised: "#12381D",
-    entry: "#0A1F10",
+    muted: "#00C935",
+    bright: "#A8FFBC",
+    raised: "#0B3B18",
+    entry: "#06200D",
 };
 
 /// Only the text and the greys are yellow, as in the green scheme.
