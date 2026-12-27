@@ -29,7 +29,7 @@ const GOODBYE: Duration = Duration::from_secs(3);
 type Run<T> = fn(&Rc<T>);
 
 /// Actions that need a pane to act on.
-const PANE_ACTIONS: [(&str, Run<Workspace>); 4] = [
+const PANE_ACTIONS: [(&str, Run<Workspace>); 6] = [
     ("find", Workspace::find),
     ("close-pane", Workspace::close_active),
     ("split-right", |workspace| {
@@ -38,6 +38,8 @@ const PANE_ACTIONS: [(&str, Run<Workspace>); 4] = [
     ("split-down", |workspace| {
         workspace.split_active(Side::Bottom);
     }),
+    ("next-tab", |workspace| workspace.next_tab()),
+    ("previous-tab", |workspace| workspace.previous_tab()),
 ];
 
 const TAB_ACTIONS: [(&str, Run<Workspace>); 3] = [
