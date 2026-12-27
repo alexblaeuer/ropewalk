@@ -794,15 +794,15 @@ impl TreePanel {
             model.append_section(
                 None,
                 &window::menu(&[
-                    ("New connection…", "win.new-connection", ""),
-                    ("New folder…", "win.new-folder", ""),
+                    ("New connection…", "win.new-connection", "<Control>n"),
+                    ("New folder…", "win.new-folder", "<Control><Shift>n"),
                 ]),
             );
         }
         if !local.is_empty() {
             let mut entries = vec![
                 ("Edit…", "win.edit-selected", "F2"),
-                ("Duplicate", "win.duplicate", ""),
+                ("Duplicate", "win.duplicate", "<Control>d"),
                 ("Delete", "win.delete", "Delete"),
             ];
             if only_connections && local.len() == 1 {

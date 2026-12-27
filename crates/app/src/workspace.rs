@@ -255,7 +255,7 @@ impl Workspace {
         tabs.append(&view);
         let hint = adw::StatusPage::builder()
             .title("No session")
-            .description("Open a connection from the list on the left, or connect to an address with Ctrl+Shift+N")
+            .description("Open a connection from the list on the left, or connect to an address with Ctrl+Shift+Q")
             .build();
         let root = gtk::Stack::builder().vexpand(true).build();
         root.add_named(&hint, Some("hint"));
