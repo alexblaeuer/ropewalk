@@ -602,11 +602,21 @@ impl TreeView {
                 return glib::Propagation::Proceed;
             };
             let modifiers = modifiers & gtk::accelerator_get_default_mod_mask();
-            if modifiers == gdk::ModifierType::CONTROL_MASK && matches!(key, Key::z | Key::Z) {
-                view.request(Request::Action("undo"));
+            let shift = modifiers == gdk::ModifierType::SHIFT_MASK;
+            let control = modifiers == gdk::ModifierType::CONTROL_MASK;
+            let both = modifiers == gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK;
+            // Only here, because in a terminal they belong to the program inside.
+            let action = match key.to_lower() {
+                Key::z if control => Some("undo"),
+                Key::d if control => Some("duplicate"),
+                Key::n if control => Some("new-connection"),
+                Key::n if both => Some("new-folder"),
+                _ => None,
+            };
+            if let Some(action) = action {
+                view.request(Request::Action(action));
                 return glib::Propagation::Stop;
             }
-            let shift = modifiers == gdk::ModifierType::SHIFT_MASK;
             if key == Key::Menu || (shift && key == Key::F10) {
                 view.menu_at_focus();
                 return glib::Propagation::Stop;

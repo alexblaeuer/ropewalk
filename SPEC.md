@@ -234,7 +234,9 @@ Default shortcuts **[assumed]**:
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V |
 | Find in scrollback | Ctrl+Shift+F |
 | Command bar | Ctrl+Shift+B |
-| Quick connect | Ctrl+Shift+N |
+| Quick connect | Ctrl+Shift+Q |
+| New connection / New folder (tree focused) | Ctrl+N / Ctrl+Shift+N |
+| Duplicate (tree focused) | Ctrl+D |
 
 Settings: font, light/dark/system colours, scrollback lines (default 10,000).
 

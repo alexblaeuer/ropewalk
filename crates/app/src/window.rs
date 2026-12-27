@@ -200,8 +200,8 @@ fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
         (
             "File",
             &[
-                ("New connection…", "win.new-connection", ""),
-                ("New folder…", "win.new-folder", ""),
+                ("New connection…", "win.new-connection", "<Control>n"),
+                ("New folder…", "win.new-folder", "<Control><Shift>n"),
                 ("Quick connect…", "win.quick-connect", ""),
                 ("Open selected", "win.open-selected", ""),
                 ("Close pane", "win.close-pane", ""),
