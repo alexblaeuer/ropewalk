@@ -352,6 +352,11 @@ impl server::Handler for Shell {
         if line == "exit" {
             session.exit_status_request(channel, 7)?;
             session.close(channel)?;
+        } else if line == "leave" {
+            session.close(channel)?;
+        } else if line == "kill" {
+            session.exit_signal_request(channel, russh::Sig::HUP, false, "", "")?;
+            session.close(channel)?;
         } else if line == "drop" {
             return Err(russh::Error::HUP);
         } else if let Some(total) = line.strip_prefix("flood ") {

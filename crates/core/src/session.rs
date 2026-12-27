@@ -142,7 +142,25 @@ pub enum End {
     Finished {
         exit_status: Option<u32>,
     },
+    /// The shell was stopped by a signal, for example when the server shuts down.
+    Killed,
     Failed(SessionError),
+}
+
+/// How soon after the last input the end counts as wanted by the user. Without
+/// this, a pane would disappear when a device logs out an idle user, or when a
+/// server refuses the user with a message right after the login.
+const LEFT_BY_USER: Duration = Duration::from_secs(30);
+
+impl End {
+    /// Whether the pane can close, because the user left and nothing in it has to
+    /// be read. `since_input` is the time since something was typed or sent.
+    pub fn closes_pane(&self, since_input: Option<Duration>, log_is_complete: bool) -> bool {
+        // Any status: a shell returns that of its last command.
+        matches!(self, Self::Finished { .. })
+            && log_is_complete
+            && since_input.is_some_and(|time| time <= LEFT_BY_USER)
+    }
 }
 
 /// What the window gets to know. No `Debug`: output and prompts are private.
@@ -670,6 +688,11 @@ async fn wait_for_reply(
 async fn read_output(reader: &mut ChannelReadHalf, context: &Context) -> Option<End> {
     let mut exit_status = None;
     let mut finished = false;
+    let mut killed = false;
+    let end = |killed, exit_status| match killed {
+        true => End::Killed,
+        false => End::Finished { exit_status },
+    };
     // Until when the start of a word may be held back.
     let mut hold = None;
     loop {
@@ -695,10 +718,14 @@ async fn read_output(reader: &mut ChannelReadHalf, context: &Context) -> Option<
                 exit_status = Some(status);
                 finished = true;
             }
-            Some(ChannelMsg::ExitSignal { .. } | ChannelMsg::Eof) => finished = true,
-            Some(ChannelMsg::Close) => return Some(End::Finished { exit_status }),
+            Some(ChannelMsg::ExitSignal { .. }) => {
+                killed = true;
+                finished = true;
+            }
+            Some(ChannelMsg::Eof) => finished = true,
+            Some(ChannelMsg::Close) => return Some(end(killed, exit_status)),
             Some(_) => {}
-            None if finished => return Some(End::Finished { exit_status }),
+            None if finished => return Some(end(killed, exit_status)),
             None => return None,
         }
     }
@@ -750,7 +777,7 @@ async fn send_input(
 
 /// Whether this is what a terminal says when it is asked about itself, for
 /// example where the cursor is. No key looks like that.
-fn is_answer(bytes: &[u8]) -> bool {
+pub fn is_answer(bytes: &[u8]) -> bool {
     match bytes {
         [0x1b, b'P' | b']', ..] => bytes.len() > 2,
         [0x1b, b'[', rest @ .., last] => {
@@ -786,7 +813,23 @@ async fn send_sizes(
 
 #[cfg(test)]
 mod tests {
-    use super::is_answer;
+    use super::*;
+
+    #[test]
+    fn a_pane_closes_only_if_the_user_left() {
+        let seconds = |seconds| Some(Duration::from_secs(seconds));
+        for exit_status in [None, Some(0), Some(130)] {
+            let end = End::Finished { exit_status };
+            assert!(end.closes_pane(seconds(0), true));
+            assert!(end.closes_pane(seconds(30), true));
+            assert!(!end.closes_pane(seconds(31), true));
+            assert!(!end.closes_pane(None, true));
+            assert!(!end.closes_pane(seconds(0), false));
+        }
+        for end in [End::Killed, End::Failed(SessionError::ConnectionLost)] {
+            assert!(!end.closes_pane(seconds(0), true));
+        }
+    }
 
     #[test]
     fn tells_answers_of_the_terminal_from_keys() {

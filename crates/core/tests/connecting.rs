@@ -156,7 +156,7 @@ impl User {
             match self.step().await {
                 Some(Ok(())) => return Ok(()),
                 Some(Err(End::Failed(error))) => return Err(error),
-                Some(Err(End::Finished { .. })) => panic!("ended"),
+                Some(Err(End::Finished { .. } | End::Killed)) => panic!("ended"),
                 None => {}
             }
         }

@@ -74,7 +74,10 @@ const ELSEWHERE: [Group; 6] = [
             (&["<Control><Shift>c"], "Copy"),
             (&["<Control><Shift>v"], "Paste"),
             (&["<Shift>Insert"], "Paste the text selected last"),
-            (&["Return"], "Connect again after a disconnect"),
+            (
+                &["Return"],
+                "Connect again, if the pane is still open after the session",
+            ),
         ],
     ),
     (
