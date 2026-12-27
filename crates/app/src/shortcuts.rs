@@ -46,6 +46,17 @@ type Group = (
 
 const TREE: &str = "In the tree";
 
+// Keys of single widgets that are also named outside of the overview.
+pub const SEND: &str = "<Control>Return";
+pub const SEND_SPACE: &str = "<Control>space";
+pub const OLDER_COMMAND: &str = "<Alt>Up";
+pub const NEWER_COMMAND: &str = "<Alt>Down";
+pub const OLDER_MATCH: &str = "Return";
+pub const NEWER_MATCH: &str = "<Shift>Return";
+pub const CLOSE_SEARCH: &str = "Escape";
+pub const CLOSE_FOLDER: &str = "Left";
+pub const OPEN_FOLDER: &str = "Right";
+
 /// Keys that work only in one place. The widgets there handle them.
 const ELSEWHERE: [Group; 6] = [
     (
@@ -71,35 +82,32 @@ const ELSEWHERE: [Group; 6] = [
     (
         "While finding",
         &[
-            (&["Return"], "Older match"),
-            (&["<Shift>Return"], "Newer match"),
-            (&["Escape"], "Close the search"),
+            (&[OLDER_MATCH], "Older match"),
+            (&[NEWER_MATCH], "Newer match"),
+            (&[CLOSE_SEARCH], "Close the search"),
         ],
     ),
     (
         TREE,
         &[
             (&["Return"], "Open in a new tab"),
-            (&["Left", "Right"], "Close or open a folder"),
+            (&[CLOSE_FOLDER, OPEN_FOLDER], "Close or open a folder"),
             (&["<Shift>F10"], "Menu of the entry"),
         ],
     ),
     (
         "While the command bar is open",
         &[(
-            &["<Control>space"],
+            &[SEND_SPACE],
             "Send a space to its targets, for example at --More--",
         )],
     ),
     (
         "In the command bar",
         &[
-            (
-                &["<Control>Return"],
-                "Send, or only Enter if the box is empty",
-            ),
-            (&["<Alt>Up"], "Previous command"),
-            (&["<Alt>Down"], "Next command"),
+            (&[SEND], "Send, or only Enter if the box is empty"),
+            (&[OLDER_COMMAND], "Previous command"),
+            (&[NEWER_COMMAND], "Next command"),
             (&["Escape"], "Back to the terminal"),
         ],
     ),
@@ -194,6 +202,12 @@ fn find(list: &[(&str, &'static str, &str)], action: &str) -> Option<&'static st
 /// The key that an action has in the tree.
 pub fn tree_key(action: &str) -> Option<&'static str> {
     find(&OF_THE_TREE, action)
+}
+
+/// "Ctrl+Z in the tree", for messages about a change that can be undone.
+pub fn undo_in_tree() -> String {
+    let key = tree_key("undo").map(key_text);
+    format!("{} in the tree", key.as_deref().unwrap_or("Undo"))
 }
 
 /// The action that a key pressed in the tree stands for.

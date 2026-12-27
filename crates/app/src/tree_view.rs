@@ -240,9 +240,9 @@ impl TreeRow {
             .set_opacity(if open.is_some() { 1.0 } else { 0.0 });
         let help = open.map(|open| {
             if open {
-                shortcuts::with_key("Hide what is inside", "Left")
+                shortcuts::with_key("Hide what is inside", shortcuts::CLOSE_FOLDER)
             } else {
-                shortcuts::with_key("Show what is inside", "Right")
+                shortcuts::with_key("Show what is inside", shortcuts::OPEN_FOLDER)
             }
         });
         imp.arrow.set_tooltip_text(help.as_deref());

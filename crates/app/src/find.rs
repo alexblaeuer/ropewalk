@@ -6,7 +6,7 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 use vte4::prelude::*;
 
-use crate::shortcuts::with_key;
+use crate::shortcuts::{CLOSE_SEARCH, NEWER_MATCH, OLDER_MATCH, with_key};
 
 /// From PCRE2, which VTE uses. It wants the second one for every search.
 const CASELESS: u32 = 0x0000_0008;
@@ -51,16 +51,16 @@ impl Find {
         });
         type Run = fn(&Find);
         let buttons: [(&str, &str, &str, Run); 3] = [
-            ("go-up-symbolic", "Older match", "Return", |find| {
+            ("go-up-symbolic", "Older match", OLDER_MATCH, |find| {
                 find.go(Direction::Older);
             }),
-            ("go-down-symbolic", "Newer match", "<Shift>Return", |find| {
+            ("go-down-symbolic", "Newer match", NEWER_MATCH, |find| {
                 find.go(Direction::Newer);
             }),
             (
                 "window-close-symbolic",
                 "Close search",
-                "Escape",
+                CLOSE_SEARCH,
                 Find::close,
             ),
         ];

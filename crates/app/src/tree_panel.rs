@@ -1025,7 +1025,8 @@ impl TreePanel {
                 self.reveal(&copied.items);
                 let count = words::count(copied.connections, "device");
                 self.show_result(&format!(
-                    "Copied {count}. Ctrl+Z in the tree takes it back."
+                    "Copied {count}. {} takes it back.",
+                    shortcuts::undo_in_tree()
                 ));
             }
             Err(error) => self.show_result(&error.to_string()),
@@ -1193,7 +1194,8 @@ impl TreePanel {
                     }
                     let count = words::count(outcome.items, "item");
                     panel.show_result(&format!(
-                        "Changed {count}. Ctrl+Z in the tree takes it back."
+                        "Changed {count}. {} takes it back.",
+                        shortcuts::undo_in_tree()
                     ));
                 }
                 Err(error) => panel.show_result(&error.to_string()),
@@ -1295,7 +1297,8 @@ impl TreePanel {
         });
         if result.is_ok() {
             self.show_result(&format!(
-                "Deleted {name}. Ctrl+Z in the tree brings it back."
+                "Deleted {name}. {} brings it back.",
+                shortcuts::undo_in_tree()
             ));
         }
     }
