@@ -129,6 +129,12 @@ fn full() -> (Contents, BTreeMap<&'static str, Id>) {
         ..Settings::default()
     };
     inventory.set_group("site", "3", "Zurich", group);
+    let device = Settings {
+        login: Some(Login::Credential { id: login }),
+        commands: Some(vec!["show clock".to_owned()].into()),
+        ..Settings::default()
+    };
+    inventory.set_device("device", "7", "sw-07", device);
     let package = Package {
         tree: Some(tree),
         templates: Some(vec![Template {
@@ -271,7 +277,7 @@ async fn an_encrypted_export_works_on_another_computer() {
     );
     second.vault.create("another master".into()).await.unwrap();
     let mut merged = second.import(opened, &Decisions::default()).await;
-    assert_eq!(merged.commands.len(), 2);
+    assert_eq!(merged.commands.len(), 3);
 
     // Everything is there after a restart. Only the commands are off.
     let second = Computer::at(second.folder);

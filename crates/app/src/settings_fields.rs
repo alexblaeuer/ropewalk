@@ -7,6 +7,7 @@ use std::sync::Arc;
 use gtk::glib;
 use gtk::prelude::*;
 use ropewalk_core::algorithms::{Algorithms, Strength};
+use ropewalk_core::inventory::Remote;
 use ropewalk_core::settings::{
     Commands, Field, Highlight, Jump, Label, LabelColor, Logging, Login, MAX_LABEL_CHARS, Origin,
     Scheme, Settings,
@@ -36,6 +37,10 @@ const OWN_METHODS: u32 = Strength::ALL.len() as u32 + 1;
 const NO_LABEL: u32 = 1;
 const OWN_LABEL: u32 = 2;
 
+const NOT_SET: &str = "Not set";
+/// A longer name would make the dialog too wide.
+const MAX_ORIGIN_CHARS: usize = 30;
+
 const LOGGING: [(Logging, &str); 3] = [
     (Logging::Off, "Off"),
     (Logging::Plain, "Plain text"),
@@ -48,7 +53,7 @@ pub enum Purpose {
     /// One item, or `None` for a new one.
     Item(Option<Id>),
     Template,
-    /// An inventory server or one of its groups.
+    /// An inventory server, or one of its groups or devices.
     Inventory,
     /// Every list starts with "Leave unchanged".
     Several,
@@ -58,10 +63,37 @@ pub enum Purpose {
 #[derive(Clone)]
 pub enum Above {
     Folder(Option<Id>),
-    /// What a group inherits, or `None` for the server itself.
-    Inventory(Option<Settings>),
+    /// An inventory server, or one of its groups or devices.
+    Inventory(Inherited),
     /// Not known yet, or not the same for all.
     Unknown,
+}
+
+/// What a group or device on an inventory server inherits. Nothing for the
+/// server itself.
+#[derive(Clone, Default)]
+pub struct Inherited {
+    settings: Settings,
+    /// The names of the groups or the server that the values come from.
+    from: Vec<(Field, String)>,
+}
+
+impl Inherited {
+    pub fn new(remote: &Remote, at: usize) -> Self {
+        let from = |field| Some((field, remote.inherited_from(at, field)?));
+        Self {
+            settings: remote.inherited(at),
+            from: Field::ALL.into_iter().filter_map(from).collect(),
+        }
+    }
+
+    /// "From Zurich"
+    fn origin(&self, field: Field) -> String {
+        match self.from.iter().find(|(other, _)| *other == field) {
+            Some((_, name)) => format!("From {}", words::shortened(name, MAX_ORIGIN_CHARS)),
+            None => NOT_SET.into(),
+        }
+    }
 }
 
 pub struct SettingsFields {
@@ -415,7 +447,7 @@ impl SettingsFields {
         Ok(settings)
     }
 
-    /// For an inventory server or a group with this name: also refuses a jump
+    /// For an inventory server, or a group or device with this name: also refuses a jump
     /// host with too many others before it. One that is gone can stay, and is
     /// reported when connecting.
     pub fn read_for_inventory(&self, name: &str) -> Result<Settings, TreeError> {
@@ -501,23 +533,22 @@ impl SettingsFields {
 
     /// Shows what is inherited, and only the fields that are needed.
     pub fn refresh(&self, above: Above) {
-        let from = match above {
-            Above::Folder(None) | Above::Inventory(None) => "Not set",
-            Above::Folder(Some(_)) | Above::Unknown => "From folder",
-            Above::Inventory(Some(_)) => "From above",
-        };
         for field in Field::ALL {
+            let from = match &above {
+                Above::Folder(None) => NOT_SET.into(),
+                Above::Folder(Some(_)) | Above::Unknown => "From folder".into(),
+                Above::Inventory(inherited) => inherited.origin(field),
+            };
             let value = match &above {
                 Above::Unknown => None,
                 Above::Folder(parent) => Some(self.inherited(field, *parent)),
-                Above::Inventory(settings) => {
-                    let settings = settings.clone().unwrap_or_default();
-                    Some(self.or_default(field, settings))
+                Above::Inventory(inherited) => {
+                    Some(self.or_default(field, inherited.settings.clone()))
                 }
             };
             let text = match value {
                 Some(value) => format!("{from} ({value})"),
-                None => from.into(),
+                None => from,
             };
             rename(self.list(field), self.before, &text);
         }
@@ -549,10 +580,7 @@ impl SettingsFields {
         self.lines_on
             .set_visible(own_lines && self.imported_lines.get());
         let logging = self.settings().logging.unwrap_or_else(|| match &above {
-            Above::Inventory(settings) => {
-                let above = settings.as_ref().and_then(|settings| settings.logging);
-                above.unwrap_or_default()
-            }
+            Above::Inventory(inherited) => inherited.settings.logging.unwrap_or_default(),
             Above::Folder(parent) if self.purpose != Purpose::Several => {
                 self.tree.inherited(*parent, |s| &s.logging).value
             }

@@ -347,6 +347,11 @@ impl Field {
         Self::Highlight,
     ];
 
+    /// Whether it has a value of its own, also "none" or "off".
+    pub(crate) fn is_set(self, settings: &Settings) -> bool {
+        self.copy(settings, &mut Settings::default())
+    }
+
     /// Copies only this setting. Returns whether it was different.
     pub(crate) fn copy(self, from: &Settings, to: &mut Settings) -> bool {
         fn set<T: Clone + PartialEq>(from: &T, to: &mut T) -> bool {

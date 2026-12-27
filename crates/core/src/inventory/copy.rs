@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use super::{Content, Remote};
 use crate::rows::RowId;
-use crate::settings::Settings;
 use crate::tree::{Id, Item, Kind, Place, Tree, TreeError};
 
 /// What was chosen to be copied.
@@ -56,8 +55,8 @@ impl CopyPlan {
         plan
     }
 
-    /// Adds the copies. All their settings are "from folder". Groups become
-    /// folders if that is wanted, except those without anything to copy.
+    /// Adds the copies. They keep the settings of the device itself, and all
+    /// others are "from folder". Groups become folders if that is wanted, except those without anything to copy.
     pub fn apply(
         &self,
         tree: &mut Tree,
@@ -95,10 +94,14 @@ impl CopyPlan {
                     around.retain(|(depth, _)| *depth < item.depth);
                     let inside = around.last().map(|(_, id)| *id);
                     let is_folder = kind == Kind::Folder;
+                    let own = remote.own_settings(at).filter(|_| !is_folder);
+                    let settings = own.cloned().unwrap_or_default();
+                    // Names the device if its jump host is gone.
+                    tree.jumps_for_device(&remote.name(at), settings.jump.unwrap_or_default())?;
                     let id = tree.add(Item {
                         name: remote.name(at),
                         parent: inside.or(to.parent),
-                        settings: Settings::default(),
+                        settings,
                         kind,
                     })?;
                     if is_folder {
@@ -122,7 +125,7 @@ mod tests {
     use super::super::Server;
     use super::super::view::tests::{sample, server};
     use super::*;
-    use crate::settings::Logging;
+    use crate::settings::{Commands, Jump, Logging, Settings};
     use crate::tree::tests::sample as local;
 
     fn remote(server: Server) -> Arc<Remote> {
@@ -192,9 +195,58 @@ mod tests {
         assert_eq!((&**host, *port), ("10.0.0.1", 2222));
         let origin = origin.as_ref().unwrap();
         assert_eq!((&*origin.kind, &*origin.id), ("device", "1"));
+        // Settings of groups and of the server are not taken along.
+        assert_eq!(
+            tree.effective(copied.items[1], |s| &s.logging).value,
+            Logging::Off
+        );
         // Now they are known to be there.
         let plan = CopyPlan::new(&[remote], &chosen, &tree);
         assert_eq!((plan.devices, plan.in_local), (2, 2));
+    }
+
+    #[test]
+    fn copies_keep_the_settings_of_the_device() {
+        let (mut tree, ids) = local();
+        let mut server = server(&["site"]);
+        let group = Settings {
+            logging: Some(Logging::Raw),
+            ..Settings::default()
+        };
+        let own = Settings {
+            jump: Some(Jump::Via(ids["top"])),
+            commands: Some(Commands {
+                lines: vec!["uptime".into()],
+                off: true,
+            }),
+            ..Settings::default()
+        };
+        server.set_group("site", "1", "Zurich", group);
+        server.set_device("device", "1", "sw", own.clone());
+        let to = Place {
+            parent: None,
+            before: None,
+        };
+        let copy = |server: &Server, tree: &mut Tree| {
+            let remote = remote(server.clone());
+            let chosen = [row(&remote, "Zurich")];
+            CopyPlan::new(&[remote], &chosen, tree).apply(tree, to, true)
+        };
+        let copied = copy(&server, &mut tree).unwrap();
+        let settings = |name: &str| {
+            let all = tree.walk(Some(copied.items[0])).into_iter();
+            let mut all = all.filter_map(|(id, _)| tree.get(id));
+            all.find(|item| item.name == name).unwrap().settings.clone()
+        };
+        // Lines that were not confirmed stay off.
+        assert_eq!(settings("sw"), own);
+        assert_eq!(settings("vm"), Settings::default());
+        let folder = tree.get(copied.items[0]).unwrap();
+        assert_eq!(folder.settings, Settings::default());
+        // It must not connect directly instead.
+        server.devices[0].settings.jump = Some(Jump::Via(Id::new_v4()));
+        let lost = TreeError::LostInventoryJump("sw".into());
+        assert_eq!(copy(&server, &mut tree), Err(lost));
     }
 
     #[test]

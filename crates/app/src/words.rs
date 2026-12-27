@@ -237,6 +237,15 @@ pub fn origin<T>(tree: &Tree, setting: &Effective<T>) -> String {
     }
 }
 
+/// Cuts off the end if it is longer.
+pub fn shortened(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let start: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    format!("{}…", start.trim_end())
+}
+
 /// "10.0.0.1:22" or "[2001:db8::1]:22"
 pub fn address(host: &str, port: u16) -> String {
     if host.contains(':') {
@@ -333,6 +342,12 @@ mod tests {
         assert_eq!(of(3, 1, 2).as_deref(), Some("3 new, 1 removed, 2 changed"));
         assert_eq!(of(0, 1, 0).as_deref(), Some("1 removed"));
         assert_eq!(of(0, 0, 0), None);
+    }
+
+    #[test]
+    fn long_names_are_cut() {
+        assert_eq!(shortened("Zürich", 6), "Zürich");
+        assert_eq!(shortened("Zürich HB", 8), "Zürich…");
     }
 
     #[test]

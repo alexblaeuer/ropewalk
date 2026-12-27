@@ -21,8 +21,9 @@ use crate::pane::{Pane, Source};
 use crate::side_split::SideSplit;
 use crate::tree_view::{Entry, ROW_HEIGHT, Request, SECTION_SPACE, Section, TreeView};
 use crate::workspace::Workspace;
+use crate::wrap::wrap_box;
 use crate::{
-    bulk_dialog, copy_dialog, dialogs, edit_dialog, group_dialog, icons, inventories, shortcuts,
+    bulk_dialog, copy_dialog, dialogs, edit_dialog, icons, inventories, remote_dialog, shortcuts,
     templates, window, words,
 };
 
@@ -478,7 +479,7 @@ impl TreePanel {
                 possible.push("copy-to-local");
             }
         }
-        if let [RowId::Section(Some(_)) | RowId::Group(_)] = selected[..] {
+        if let [RowId::Section(Some(_)) | RowId::Group(_) | RowId::Device(_)] = selected[..] {
             possible.push("edit-selected");
         }
         if !self.library.remotes().is_empty() {
@@ -537,7 +538,10 @@ impl TreePanel {
 
     /// The first one is the main one.
     fn add_buttons(&self, buttons: &[(&str, &str)]) {
-        let row = gtk::Box::builder().spacing(6).margin_top(4).build();
+        // In two lines if the tree is narrow.
+        let row = wrap_box();
+        row.set_margin_top(4);
+        let is_device = matches!(self.view.selected()[..], [RowId::Device(_)]);
         let nothing_to_open = self.selected_connections().0.is_empty();
         for (number, (label, action)) in buttons.iter().enumerate() {
             let name = action.trim_start_matches("win.");
@@ -545,7 +549,11 @@ impl TreePanel {
                 "open-selected" | "open-in-split" if nothing_to_open => {
                     "There is no connection with an address to open".to_owned()
                 }
-                // The group itself belongs to the server and cannot be changed.
+                // The device or group itself belongs to the server and cannot be
+                // changed.
+                "edit-selected" if is_device => {
+                    shortcuts::with_keys("Change the settings for this device in Ropewalk", name)
+                }
                 "edit-selected" if *label == "Settings" => {
                     shortcuts::with_keys("Change the settings for all devices inside", name)
                 }
@@ -701,6 +709,7 @@ impl TreePanel {
         self.add_buttons(&[
             ("Open", "win.open-selected"),
             ("Open in split", "win.open-in-split"),
+            ("Settings", "win.edit-selected"),
             ("Copy…", "win.copy-to-local"),
         ]);
     }
@@ -800,7 +809,9 @@ impl TreePanel {
                 entries.push(("Copy to local inventory…", "win.copy-to-local"));
             }
             match selected[..] {
-                [RowId::Group(_)] => entries.push(("Settings…", "win.edit-selected")),
+                [RowId::Group(_) | RowId::Device(_)] => {
+                    entries.push(("Settings…", "win.edit-selected"))
+                }
                 [RowId::Section(_)] => entries.push(("Edit server…", "win.edit-selected")),
                 _ => {}
             }
@@ -960,17 +971,24 @@ impl TreePanel {
         }
     }
 
-    fn edit_group(self: &Rc<Self>, remote: &Arc<Remote>, at: usize) {
-        let Content::Group { level, id } = remote.items()[at].content.clone() else {
-            return;
-        };
+    /// The settings of a group or device.
+    fn edit_remote(self: &Rc<Self>, remote: &Arc<Remote>, at: usize) {
+        let (content, device) = (remote.items()[at].content.clone(), remote.device_ref(at));
         let (weak, server, name) = (Rc::downgrade(self), remote.server.id, remote.name(at));
-        let dialog = group_dialog::new(&self.workspace.safe, remote, at, move |settings| {
+        let dialog = remote_dialog::new(&self.workspace.safe, remote, at, move |settings| {
             glib::spawn_future_local(async move {
                 let Some(panel) = weak.upgrade() else { return };
                 let change = |servers: &mut Vec<Server>| {
                     if let Some(server) = servers.iter_mut().find(|s| s.id == server) {
-                        server.set_group(&level, &id, &name, settings);
+                        match (&content, &device) {
+                            (Content::Group { level, id }, _) => {
+                                server.set_group(level, id, &name, settings);
+                            }
+                            (Content::Device(_), Some(device)) => {
+                                server.set_device(&device.kind, &device.id, &name, settings);
+                            }
+                            (Content::Device(_), None) => {}
+                        }
                     }
                 };
                 let result = panel.library.change_servers(change).await;
@@ -1149,7 +1167,7 @@ impl TreePanel {
             && let Some(remote) = id.server().and_then(|id| self.library.remote(id))
         {
             match id.find_in(&remote) {
-                Some(at) => self.edit_group(&remote, at),
+                Some(at) => self.edit_remote(&remote, at),
                 None => inventories::edit_server(&self.workspace.safe, remote.server.id),
             }
             return;

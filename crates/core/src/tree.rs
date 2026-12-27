@@ -112,8 +112,8 @@ pub enum TreeError {
     #[error("The jump host of “{0}” no longer exists. Edit the connection to choose another one.")]
     LostJump(String),
     #[error(
-        "The jump host for “{0}” no longer exists. Choose another one for its group or its \
-         inventory server."
+        "The jump host for “{0}” no longer exists. Choose another one for the device, its \
+         group or its inventory server."
     )]
     LostInventoryJump(String),
     #[error("The device that a connection was copied from is not given correctly.")]

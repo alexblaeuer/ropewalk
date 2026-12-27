@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::{Device, Inventory, Node, ObjectRef, Server, Summary};
-use crate::settings::{Effective, Origin, Settings, nearest};
+use crate::settings::{Effective, Field, Origin, Settings, nearest};
 use crate::tree::Id;
 
 /// Level and ID of a group.
@@ -224,10 +224,14 @@ impl Remote {
 
     // Settings
 
-    fn own(&self, at: usize) -> Option<&Settings> {
+    /// What is set on a group or device itself.
+    pub fn own_settings(&self, at: usize) -> Option<&Settings> {
         match &self.items[at].content {
             Content::Group { level, id } => self.server.group_settings(level, id),
-            Content::Device(_) => None,
+            Content::Device(_) => {
+                let device = self.device(at)?;
+                self.server.device_settings(&device.kind, &device.id)
+            }
         }
     }
 
@@ -240,7 +244,8 @@ impl Remote {
     ) -> Effective<T> {
         let line = at.into_iter().flat_map(|at| self.line(at));
         let groups = line.map(|above| {
-            let value = self.own(above).and_then(|own| setting(own).clone());
+            let value = self.own_settings(above);
+            let value = value.and_then(|own| setting(own).clone());
             let origin = if Some(above) == at {
                 Origin::Own
             } else if value.is_some() {
@@ -280,13 +285,22 @@ impl Remote {
             algorithms: get(self, above, |s| &s.algorithms),
         }
     }
+
+    /// The name of the group or server that an item inherits this setting from.
+    /// `None` if it is set nowhere above.
+    pub fn inherited_from(&self, at: usize, field: Field) -> Option<String> {
+        let is_set = |at: &usize| self.own_settings(*at).is_some_and(|s| field.is_set(s));
+        let group = self.line(at).skip(1).find(is_set).map(|at| self.name(at));
+        let server = || field.is_set(&self.server.settings);
+        group.or_else(|| server().then(|| self.server.name.clone()))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::view::tests::{sample, server};
     use super::*;
-    use crate::settings::Logging;
+    use crate::settings::{Jump, Logging};
 
     fn remote(server: Server) -> Remote {
         Remote::new(server, Some(sample().into()))
@@ -370,6 +384,69 @@ mod tests {
         // Nothing of its own left
         server.set_group("site", "1", "Zurich", Settings::default());
         assert_eq!(server.groups.len(), 1);
+    }
+
+    #[test]
+    fn settings_of_a_device_win() {
+        let mut server = server(&["region", "site", "location"]);
+        server.name = "HQ".into();
+        server.settings = logging(Logging::Plain);
+        server.set_group("site", "1", "Zurich", logging(Logging::Raw));
+        // The device "sw" and the virtual machine "vm" may share an ID.
+        let kind_and_id = |remote: &Remote, name: &str| {
+            let device = remote.device_ref(at(remote, name)).unwrap();
+            (device.kind, device.id)
+        };
+        let before = remote(server.clone());
+        let (kind, id) = kind_and_id(&before, "sw");
+        let own = Settings {
+            jump: Some(Jump::None),
+            ..logging(Logging::Off)
+        };
+        server.set_device(&kind, &id, "sw", own.clone());
+        // The same ID, but of a kind that is not there.
+        server.set_device("other", &id, "other", logging(Logging::Raw));
+        let all = remote(server.clone());
+        assert_eq!(found(&all, "sw"), (Logging::Off, Origin::Own));
+        let from_zurich = Origin::Inventory("Zurich".into());
+        assert_eq!(found(&all, "vm"), (Logging::Raw, from_zurich));
+        let sw = at(&all, "sw");
+        assert_eq!(all.own_settings(sw), Some(&own));
+        // What it would have without its own ones, and from where.
+        assert_eq!(all.inherited(sw), logging(Logging::Raw));
+        let from = |name: &str, field| all.inherited_from(at(&all, name), field);
+        assert_eq!(from("sw", Field::Logging).as_deref(), Some("Zurich"));
+        assert_eq!(from("Zurich", Field::Logging).as_deref(), Some("HQ"));
+        assert_eq!(from("sw", Field::Jump), None);
+        // In another place they stay.
+        server.levels.clear();
+        assert_eq!(found(&remote(server.clone()), "sw").1, Origin::Own);
+        server.set_device(&kind, &id, "sw", Settings::default());
+        assert_eq!(server.devices.len(), 1);
+    }
+
+    #[test]
+    fn settings_follow_a_device() {
+        const DAY: u64 = 24 * 60 * 60;
+        let mut server = server(&["site"]);
+        let mut state = sample();
+        let device = state.devices[0].clone();
+        let (kind, id) = (&*device.kind, &*device.id);
+        server.set_device(kind, id, "old name", logging(Logging::Raw));
+        server.set_device("other", id, "Gone", logging(Logging::Raw));
+        // A new name and another place.
+        state.devices[0].name = "renamed".into();
+        state.devices[0].places.clear();
+        server.follow_devices(&state.devices, 1000);
+        assert_eq!(server.devices[0].name, "renamed");
+        assert_eq!(server.devices[0].gone_since, None);
+        assert_eq!(server.devices[1].gone_since, Some(1000));
+        let moved = Remote::new(server.clone(), Some(state.clone().into()));
+        assert_eq!(found(&moved, "renamed"), (Logging::Raw, Origin::Own));
+        server.follow_devices(&state.devices, 1000 + 89 * DAY);
+        assert_eq!(server.devices.len(), 2);
+        server.follow_devices(&state.devices, 1000 + 90 * DAY);
+        assert_eq!(server.devices.len(), 1);
     }
 
     #[test]

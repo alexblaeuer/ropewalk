@@ -92,7 +92,7 @@ Every file has a `version` number. If the version is newer than the app knows, r
 
 **Connection**: id, name, parent folder id, sort position, host, port (default 22), connection settings, notes, optional origin (server id, object type, object id as text).
 
-**Connection settings**, the same set on folders, connections, NetBox servers and NetBox groups. Each is `inherit` unless set (section 11):
+**Connection settings**, the same set on folders, connections, NetBox servers, NetBox groups and NetBox devices. Each is `inherit` unless set (section 11):
 
 | Setting | Values | If set nowhere |
 |---|---|---|
@@ -111,7 +111,7 @@ If `connections.toml` was changed by something else since it was read (for examp
 
 **Credential** (in the vault): id, name, user name, and either a password or a key file path with an optional passphrase. The private key itself stays in its file.
 
-Deleting a credential that is in use shows where it is used and asks first. Affected entries change to `ask`, and undo does not bring the credential back. A connection whose credential does not exist says so and asks for the login. The same applies to deleting a connection used as a jump host (changes to none) and a highlight set in use (changes to none), except that undo brings a jump host back together with its uses. Inventory servers and their groups keep a deleted jump host (section 15).
+Deleting a credential that is in use shows where it is used and asks first. Affected entries change to `ask`, and undo does not bring the credential back. A connection whose credential does not exist says so and asks for the login. The same applies to deleting a connection used as a jump host (changes to none) and a highlight set in use (changes to none), except that undo brings a jump host back together with its uses. Inventory servers, their groups and devices keep a deleted jump host (section 15).
 
 ## 4. Connection tree
 
@@ -324,7 +324,7 @@ Status bar at the bottom, one line of small text: last message on the left; on t
 
 - For each setting on its own, the nearest value wins: first the item itself, then the folder above it, and so on. Values are never merged.
 - "None" and "off" are real values: they stop inheritance.
-- Edit dialogs show "From folder" with the inherited value in brackets, then the other choices.
+- Edit dialogs show "From folder" with the inherited value in brackets, then the other choices. On inventory servers they name the group or server that the value comes from, for example "From Zurich", or say "Not set".
 - Changes apply the next time a session connects. Open sessions keep what they started with. Label, colours and highlighting are the exception: they change at once.
 - Write this once in `core`, generic over the setting, and use it everywhere.
 
@@ -461,20 +461,21 @@ What is synced can be limited by: device type, manufacturer, role, platform, reg
 ### Devices
 - Name: device name, otherwise device type with its ID. Address: primary IP without the prefix length; can be switched to the device name (for DNS) per server. Port 22 unless set on the server.
 - Names, folders and addresses from NetBox cannot be edited, moved or deleted. Those actions are absent, and the selected item's panel says "Managed in NetBox" with a link that opens the device there.
-- Connection settings (login, logging, jump host and so on) can be set on the server and on each of its groups. They are stored locally, next to the NetBox ID, and are never sent to NetBox. The dialog says this.
-- A deleted jump host stays in the settings of a server or group, because undo does not cover them. Its devices refuse to connect, with a clear message, until the deletion is undone or another jump host is chosen. They never connect directly instead.
-- A single device that needs its own settings is copied to the local inventory.
+- Connection settings (login, logging, jump host and so on) can be set on the server, on each of its groups and on single devices and virtual machines. They are stored locally, next to the NetBox ID (for devices also the object type), and are never sent to NetBox. The dialog says this.
+- Settings on a device win over those of its groups and the server. They stay when the device gets another name or place in NetBox.
+- A deleted jump host stays in the settings of a server, group or device, because undo does not cover them. Its devices refuse to connect, with a clear message, until the deletion is undone or another jump host is chosen. They never connect directly instead.
+- Settings are changed on one device at a time. "Edit selected" does not include NetBox devices (section 14).
 
 ### Copy to the local inventory
 - "Copy to local inventory" in the context menu, or drag the device onto a local folder. Works for several devices and for whole groups; for a group, the dialog asks whether to create its folders too.
-- The copy is an ordinary local connection: fully editable and not changed by later syncs. Its login and other settings are "from folder", so they come from the target folder.
+- The copy is an ordinary local connection: fully editable and not changed by later syncs. It keeps the settings made on the device itself. Login and all other settings are "from folder", so they come from the target folder. Settings of its NetBox groups and server are not copied. If the jump host set on a device no longer exists, nothing is copied and the message names the device.
 - The copy remembers its origin. In NetBox sections, copied devices are marked "in local", and copying again asks first.
 
 ### Sync
 - By hand, and at start when the vault is unlocked. Optionally every 15 minutes to 24 hours (off by default). Runs in the background.
 - Use `limit=500` and follow the pages. Request only the needed fields with `fields=`. Retry with growing pauses on 429 and 5xx, at most 3 times.
 - Replace the stored state only after a complete sync. After a failure the last state stays visible, with its age and the reason.
-- Devices removed from NetBox disappear after the next complete sync. Open sessions and local copies are not affected. Settings on groups that disappeared are kept for 90 days in case they return.
+- Devices removed from NetBox disappear after the next complete sync. Open sessions and local copies are not affected. Settings on groups and devices that disappeared are kept for 90 days in case they return.
 - After a sync, show "3 new, 1 removed, 2 changed".
 - Without a network the last state still works for connecting.
 

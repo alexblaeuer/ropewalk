@@ -8,7 +8,7 @@ mod remote;
 mod source;
 mod view;
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
@@ -28,8 +28,8 @@ pub use view::{Changes, Device, Group, Groups, Inventory, Node, Summary, View};
 
 pub(crate) const MAX_NAME: usize = 200;
 const MAX_CHOICES: usize = 500;
-/// So long the settings of a group are kept that the server no longer has, in
-/// case it returns.
+/// So long the settings of a group or device are kept that the server no longer
+/// has, in case it returns.
 const KEEP_SETTINGS_SECONDS: u64 = 90 * 24 * 60 * 60;
 
 /// How often a server can be read by itself.
@@ -206,12 +206,14 @@ pub struct Server {
     pub sync_minutes: Option<u32>,
     #[serde(default)]
     pub filters: Filters,
-    /// Apply to all of its devices. Like those of the groups, they are only
-    /// stored here and never sent anywhere.
+    /// Apply to all of its devices. Like those of the groups and of single
+    /// devices, they are only stored here and never sent anywhere.
     #[serde(default, skip_serializing_if = "Settings::is_empty")]
     pub settings: Settings,
     #[serde(default, rename = "group", skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<GroupSettings>,
+    #[serde(default, rename = "device", skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<DeviceSettings>,
 }
 
 /// The settings of a group on a server. They apply wherever it appears.
@@ -226,6 +228,39 @@ pub struct GroupSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gone_since: Option<u64>,
     pub settings: Settings,
+}
+
+/// The settings of a single device. They win over those of its groups.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceSettings {
+    /// Devices of different kinds can have the same ID.
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: String,
+    /// As it was called last, to show it while the state is not known.
+    pub name: String,
+    /// Since when the server no longer has it, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone_since: Option<u64>,
+    pub settings: Settings,
+}
+
+/// After a complete sync. `now_called` is the name that the server has for it,
+/// if it is still there. Returns whether its settings are kept.
+fn follow(
+    name: &mut String,
+    gone_since: &mut Option<u64>,
+    now_called: Option<&String>,
+    now: u64,
+) -> bool {
+    if let Some(now_called) = now_called {
+        name.clone_from(now_called);
+        *gone_since = None;
+        return true;
+    }
+    let since = *gone_since.get_or_insert(now);
+    now.saturating_sub(since) < KEEP_SETTINGS_SECONDS
 }
 
 fn default_port() -> u16 {
@@ -272,6 +307,8 @@ pub enum ServerError {
     BadInterval,
     #[error("Two groups have the same ID.")]
     SameGroup,
+    #[error("Two devices have the same ID.")]
+    SameDevice,
     #[error("{0}")]
     Settings(#[from] TreeError),
 }
@@ -296,6 +333,7 @@ impl Server {
             filters: Filters::default(),
             settings: Settings::default(),
             groups: Vec::new(),
+            devices: Vec::new(),
         }
     }
 
@@ -354,6 +392,19 @@ impl Server {
             }
             group.settings.check()?;
         }
+        let mut seen = HashSet::new();
+        for device in &self.devices {
+            if !is_key(&device.kind) || !is_key(&device.id) {
+                return Err(ServerError::BadKey);
+            }
+            if !is_plain(&device.name) {
+                return Err(ServerError::BadName);
+            }
+            if !seen.insert((&device.kind, &device.id)) {
+                return Err(ServerError::SameDevice);
+            }
+            device.settings.check()?;
+        }
         Ok(())
     }
 
@@ -405,33 +456,74 @@ impl Server {
     /// groups that have been gone for a long time.
     pub fn follow_groups(&mut self, groups: &Groups, now: u64) {
         self.groups.retain_mut(|own| {
-            if let Some(group) = groups.get(&own.level, &own.id) {
-                own.name.clone_from(&group.name);
-                own.gone_since = None;
-                return true;
-            }
-            let since = *own.gone_since.get_or_insert(now);
-            now.saturating_sub(since) < KEEP_SETTINGS_SECONDS
+            let name = groups.get(&own.level, &own.id).map(|group| &group.name);
+            follow(&mut own.name, &mut own.gone_since, name, now)
         });
     }
 
-    /// Itself and its groups, as far as their own settings match. In words like
-    /// "HQ / Zurich".
+    pub fn device_settings(&self, kind: &str, id: &str) -> Option<&Settings> {
+        let mut devices = self.devices.iter();
+        let device = devices.find(|device| device.kind == kind && device.id == id)?;
+        Some(&device.settings)
+    }
+
+    pub fn set_device(&mut self, kind: &str, id: &str, name: &str, settings: Settings) {
+        self.devices
+            .retain(|device| device.kind != kind || device.id != id);
+        if !settings.is_empty() {
+            self.devices.push(DeviceSettings {
+                kind: kind.to_owned(),
+                id: id.to_owned(),
+                name: name.to_owned(),
+                gone_since: None,
+                settings,
+            });
+        }
+    }
+
+    /// The same as [`Self::follow_groups`] for single devices.
+    pub fn follow_devices(&mut self, devices: &[Device], now: u64) {
+        if self.devices.is_empty() {
+            return;
+        }
+        let names = devices.iter().map(|d| ((&*d.kind, &*d.id), &d.name));
+        let names: HashMap<_, _> = names.collect();
+        self.devices.retain_mut(|own| {
+            let name = names.get(&(&*own.kind, &*own.id)).copied();
+            follow(&mut own.name, &mut own.gone_since, name, now)
+        });
+    }
+
+    /// Itself, its groups and its devices, as far as their own settings match.
+    /// In words like "HQ / Zurich".
     pub fn uses(&self, matches: impl Fn(&Settings) -> bool) -> Vec<String> {
         let own = matches(&self.settings).then(|| self.name.clone());
         let groups = self.groups.iter().filter(|group| matches(&group.settings));
-        let groups = groups.map(|group| format!("{} / {}", self.name, group.name));
-        own.into_iter().chain(groups).collect()
+        let groups = groups.map(|group| &group.name);
+        let devices = self.devices.iter().filter(|d| matches(&d.settings));
+        let inside = groups.chain(devices.map(|device| &device.name));
+        let inside = inside.map(|name| format!("{} / {name}", self.name));
+        own.into_iter().chain(inside).collect()
     }
 
-    fn all_settings(&mut self) -> impl Iterator<Item = &mut Settings> {
+    /// Its own ones and those of its groups and devices.
+    pub(crate) fn all_settings(&self) -> impl Iterator<Item = &Settings> {
+        let groups = self.groups.iter().map(|group| &group.settings);
+        let devices = self.devices.iter().map(|device| &device.settings);
+        std::iter::once(&self.settings).chain(groups).chain(devices)
+    }
+
+    fn all_settings_mut(&mut self) -> impl Iterator<Item = &mut Settings> {
         let groups = self.groups.iter_mut().map(|group| &mut group.settings);
-        std::iter::once(&mut self.settings).chain(groups)
+        let devices = self.devices.iter_mut().map(|device| &mut device.settings);
+        std::iter::once(&mut self.settings)
+            .chain(groups)
+            .chain(devices)
     }
 
     /// Whatever uses this credential asks for the login instead.
     pub fn forget_credential(&mut self, credential: Id) {
-        for settings in self.all_settings() {
+        for settings in self.all_settings_mut() {
             if settings.uses_credential(credential) {
                 settings.login = Some(Login::default());
             }
@@ -440,7 +532,7 @@ impl Server {
 
     /// Whatever uses this highlight set has none from now on.
     pub fn forget_highlight(&mut self, set: Id) {
-        for settings in self.all_settings() {
+        for settings in self.all_settings_mut() {
             if settings.uses_highlight(set) {
                 settings.highlight = Some(Highlight::None);
             }
@@ -573,15 +665,45 @@ pub(crate) mod tests {
         let mut server = server(&["site"]);
         server.name = "HQ".into();
         server.settings = settings.clone();
-        server.set_group("site", "1", "Zurich", settings);
+        server.set_group("site", "1", "Zurich", settings.clone());
+        server.set_device("device", "1", "sw", settings);
         assert!(server.uses(|s| s.uses_credential(other)).is_empty());
-        let both = ["HQ", "HQ / Zurich"];
-        assert_eq!(server.uses(|s| s.uses_credential(id)), both);
-        assert_eq!(server.uses(|s| s.uses_highlight(id)), both);
+        let all = ["HQ", "HQ / Zurich", "HQ / sw"];
+        assert_eq!(server.uses(|s| s.uses_credential(id)), all);
+        assert_eq!(server.uses(|s| s.uses_highlight(id)), all);
         server.forget_credential(id);
         server.forget_highlight(id);
         assert!(server.uses(|s| s.uses_credential(id)).is_empty());
         assert_eq!(server.settings.login, Some(Login::default()));
         assert_eq!(server.groups[0].settings.highlight, Some(Highlight::None));
+        assert_eq!(server.devices[0].settings.login, Some(Login::default()));
+        assert_eq!(server.devices[0].settings.highlight, Some(Highlight::None));
+    }
+
+    #[test]
+    fn settings_of_devices_are_checked() {
+        let settings = Settings {
+            login: Some(Login::default()),
+            ..Settings::default()
+        };
+        let mut server = server(&["site"]);
+        server.name = "HQ".into();
+        server.address = "https://n.example".into();
+        server.set_device("device", "1", "sw", settings.clone());
+        // Another kind with the same ID is another device.
+        server.set_device("vm", "1", "vm", settings);
+        assert_eq!(server.check(), Ok(()));
+        let mut twice = server.clone();
+        twice.devices.push(twice.devices[0].clone());
+        assert_eq!(twice.check(), Err(ServerError::SameDevice));
+        let mut bad = server.clone();
+        bad.devices[0].name = "a\nb".into();
+        assert_eq!(bad.check(), Err(ServerError::BadName));
+        bad = server.clone();
+        bad.devices[0].id.clear();
+        assert_eq!(bad.check(), Err(ServerError::BadKey));
+        bad = server.clone();
+        bad.devices[1].settings.commands = Some(vec!["a\nb".to_owned()].into());
+        assert!(matches!(bad.check(), Err(ServerError::Settings(_))));
     }
 }
