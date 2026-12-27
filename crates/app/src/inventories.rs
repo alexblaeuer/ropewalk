@@ -115,6 +115,7 @@ async fn save(safe: &Rc<Safe>, draft: &Draft, is_new: bool) -> Result<(), String
         Some(old) => {
             // The dialog does not show these, and a sync may have changed them.
             server.groups.clone_from(&old.groups);
+            server.devices.clone_from(&old.devices);
             *old = server;
         }
         None => all.push(server),
@@ -236,7 +237,9 @@ async fn read(safe: &Rc<Safe>, server: &Server) -> Result<String, String> {
     library.set_state(id, state.clone());
     let follow = |servers: &mut Vec<Server>| {
         if let Some(server) = servers.iter_mut().find(|server| server.id == id) {
-            server.follow_groups(&state.groups, library::now());
+            let now = library::now();
+            server.follow_groups(&state.groups, now);
+            server.follow_devices(&state.devices, now);
         }
     };
     let followed = library.change_servers(follow).await;

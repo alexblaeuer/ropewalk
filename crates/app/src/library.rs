@@ -525,7 +525,7 @@ impl Library {
         true
     }
 
-    /// The servers and groups whose own settings match, in words.
+    /// The servers, groups and devices whose own settings match, in words.
     pub fn servers_where(&self, matches: impl Fn(&Settings) -> bool) -> Vec<String> {
         let servers = self.servers.borrow();
         servers

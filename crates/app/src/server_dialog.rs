@@ -18,7 +18,7 @@ use crate::dialogs::{self, CANCEL, CONTINUE};
 use crate::edit_dialog::{drop_down, entry, error_label, grid_row, note, read_port};
 use crate::inventories::needs_sync;
 use crate::safe::Safe;
-use crate::settings_fields::{Above, Purpose, SettingsFields};
+use crate::settings_fields::{Above, Inherited, Purpose, SettingsFields};
 use crate::tag_picker::TagPicker;
 use crate::words;
 use crate::wrap::wrap_box;
@@ -527,6 +527,7 @@ impl ServerDialog {
             filters: self.filters(),
             settings: settings.unwrap_or_else(|_| self.shown.settings.clone()),
             groups: self.start.groups.clone(),
+            devices: self.start.devices.clone(),
         }
     }
 
@@ -605,7 +606,8 @@ impl ServerDialog {
         self.error.set_visible(!text.is_empty());
         self.error.set_label(&text);
 
-        self.settings.refresh(Above::Inventory(None));
+        self.settings
+            .refresh(Above::Inventory(Inherited::default()));
         let server = self.server();
         let button = if needs_sync(&self.safe.library, &server, self.is_token_typed()) {
             "Save and sync"

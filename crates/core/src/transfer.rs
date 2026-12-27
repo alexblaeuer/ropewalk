@@ -122,10 +122,8 @@ impl Package {
             ids.filter_map(|(id, _)| Some(&tree.get(id)?.settings))
         });
         let templates = self.templates.iter().flatten().map(|t| &t.settings);
-        let servers = self.servers.iter().flatten().flat_map(|server| {
-            let groups = server.groups.iter().map(|group| &group.settings);
-            std::iter::once(&server.settings).chain(groups)
-        });
+        let servers = self.servers.iter().flatten();
+        let servers = servers.flat_map(Server::all_settings);
         tree.chain(templates).chain(servers)
     }
 

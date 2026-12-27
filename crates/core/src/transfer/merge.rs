@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::{Contents, Package, TransferError};
 use crate::highlight::{HighlightSet, compile_sets};
-use crate::inventory::{self, Server, is_same_server};
+use crate::inventory::{self, ObjectRef, Server, is_same_server};
 use crate::settings::{Field, Highlight, Jump, Login, Settings};
 use crate::template::{self, Template};
 use crate::tree::{Id, Item, Kind, Tree, TreeError};
@@ -121,6 +121,7 @@ pub enum CommandsPlace {
         level: String,
         id: String,
     },
+    Device(ObjectRef),
 }
 
 /// Imported commands that are switched off until they are confirmed.
@@ -167,6 +168,15 @@ impl Merged {
                         let mut groups = server.groups.iter_mut();
                         let group = groups.find(|g| g.level == *level && g.id == *id);
                         group.map(|group| &mut group.settings)
+                    })
+                }
+                CommandsPlace::Device(device) => {
+                    let mut servers = self.package.servers.iter_mut().flatten();
+                    let server = servers.find(|s| s.id == device.server);
+                    server.and_then(|server| {
+                        let mut devices = server.devices.iter_mut();
+                        let own = devices.find(|d| d.kind == device.kind && d.id == device.id);
+                        own.map(|own| &mut own.settings)
                     })
                 }
             };
@@ -279,7 +289,7 @@ fn compare_servers(mine: &Server, imported: &Server) -> Vec<Change> {
     let options = |s: &Server| (s.port, s.connect_by_name, s.hide_empty, s.sync_minutes);
     what("options", options(mine) != options(imported), &mut changes);
     compare_settings(&mine.settings, &imported.settings, &mut changes);
-    // Names of groups, and since when one is gone, follow the server.
+    // Names of groups and devices, and since when one is gone, follow the server.
     let groups = |server: &Server| -> HashMap<_, _> {
         let groups = server.groups.iter();
         groups
@@ -288,6 +298,14 @@ fn compare_servers(mine: &Server, imported: &Server) -> Vec<Change> {
     };
     let is_other = groups(mine) != groups(imported);
     what("settings of groups", is_other, &mut changes);
+    let devices = |server: &Server| -> HashMap<_, _> {
+        let devices = server.devices.iter();
+        devices
+            .map(|d| ((d.kind.clone(), d.id.clone()), plain(&d.settings)))
+            .collect()
+    };
+    let is_other = devices(mine) != devices(imported);
+    what("settings of devices", is_other, &mut changes);
     changes
 }
 
@@ -527,8 +545,7 @@ impl Plan {
         let templates = templates.filter(|template| is_weak(&template.settings));
         names.extend(templates.map(|template| template.name.clone()));
         for server in package.servers.iter().flatten() {
-            let mut groups = server.groups.iter();
-            if is_weak(&server.settings) || groups.any(|group| is_weak(&group.settings)) {
+            if server.all_settings().any(is_weak) {
                 names.push(server.name.clone());
             }
         }
@@ -846,6 +863,16 @@ impl Merge<'_> {
                 };
                 let name = format!("{name} / {}", group.name);
                 self.adapt(&mut group.settings, old, place, &name);
+            }
+            for device in &mut server.devices {
+                let old = old.and_then(|old| old.device_settings(&device.kind, &device.id));
+                let place = CommandsPlace::Device(ObjectRef {
+                    server: id,
+                    kind: device.kind.clone(),
+                    id: device.id.clone(),
+                });
+                let name = format!("{name} / {}", device.name);
+                self.adapt(&mut device.settings, old, place, &name);
             }
             new.push((server, is_copy));
         }

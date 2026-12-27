@@ -23,9 +23,10 @@ pub fn new(
     done: impl FnOnce(Place, bool) + 'static,
 ) -> adw::AlertDialog {
     let what = words::count(plan.devices, "device");
-    let mut body = "The copies are ordinary connections. They take their login and other settings \
-                    from the folder, and later syncs do not change them."
-        .to_owned();
+    let mut body =
+        "The copies are ordinary connections. They keep the settings made on the device \
+                    itself and take all others from the folder. Later syncs do not change them."
+            .to_owned();
     if is_fixed {
         let folder = start.parent.map(|id| words::full_path(tree, id));
         let folder = folder.map_or("the top level".into(), |path| format!("“{path}”"));
