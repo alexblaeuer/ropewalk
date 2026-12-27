@@ -11,7 +11,7 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write(path, bytes, mode)
 }
 
-/// The same, but afterwards only the user can read it, also if the file was
+/// The same, but afterward only the user can read it, also if the file was
 /// there before.
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write(path, bytes, 0o600)

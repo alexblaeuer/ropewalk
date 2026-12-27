@@ -1,4 +1,4 @@
-//! What Ropewalk is, its version, licence and website.
+//! What Ropewalk is, its version, license and website.
 
 use std::rc::Rc;
 
@@ -44,7 +44,7 @@ pub fn show(safe: &Rc<Safe>) {
     );
     terms.add_css_class("secondary");
     content.append(&terms);
-    content.append(&link(LICENSE, "Read the licence"));
+    content.append(&link(LICENSE, "Read the license"));
 
     let dialog = adw::AlertDialog::new(Some("Ropewalk"), None);
     dialog.add_responses(&[(CANCEL, "Close")]);

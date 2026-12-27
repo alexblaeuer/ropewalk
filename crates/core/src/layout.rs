@@ -26,7 +26,7 @@ pub enum Axis {
     Column,
 }
 
-/// A side of a pane, or the way to its neighbour.
+/// A side of a pane, or the way to its neighbor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Left,
@@ -297,7 +297,7 @@ impl Layout {
 
     /// The pane next to this one. With several, the one with the longest
     /// common border.
-    pub fn neighbour(&self, pane: PaneId, side: Side) -> Option<PaneId> {
+    pub fn neighbor(&self, pane: PaneId, side: Side) -> Option<PaneId> {
         let areas = self.areas();
         let own = areas.iter().find(|(id, _)| *id == pane)?.1;
         let mut best = None;
@@ -371,7 +371,7 @@ mod tests {
         let mut layout = three();
         layout.remove(1);
         assert_eq!(layout.panes(), [2, 3]);
-        assert_eq!(layout.neighbour(2, Side::Bottom), Some(3));
+        assert_eq!(layout.neighbor(2, Side::Bottom), Some(3));
         layout.remove(9);
         layout.remove(3);
         assert_eq!(layout.root(), Some(&Node::Pane(2)));
@@ -410,14 +410,14 @@ mod tests {
     }
 
     #[test]
-    fn finds_neighbours() {
+    fn finds_neighbors() {
         let mut layout = three();
-        assert_eq!(layout.neighbour(1, Side::Right), Some(2));
-        assert_eq!(layout.neighbour(2, Side::Left), Some(1));
-        assert_eq!(layout.neighbour(1, Side::Bottom), Some(3));
-        assert_eq!(layout.neighbour(1, Side::Left), None);
-        assert_eq!(layout.neighbour(1, Side::Top), None);
-        assert_eq!(layout.neighbour(9, Side::Top), None);
+        assert_eq!(layout.neighbor(1, Side::Right), Some(2));
+        assert_eq!(layout.neighbor(2, Side::Left), Some(1));
+        assert_eq!(layout.neighbor(1, Side::Bottom), Some(3));
+        assert_eq!(layout.neighbor(1, Side::Left), None);
+        assert_eq!(layout.neighbor(1, Side::Top), None);
+        assert_eq!(layout.neighbor(9, Side::Top), None);
         // The longer border decides.
         let Some(Node::Split { first, .. }) = layout.root() else {
             panic!("no split");
@@ -426,9 +426,9 @@ mod tests {
             panic!("no inner split");
         };
         layout.set_share(id, 0.2);
-        assert_eq!(layout.neighbour(3, Side::Top), Some(2));
+        assert_eq!(layout.neighbor(3, Side::Top), Some(2));
         layout.set_share(id, 0.8);
-        assert_eq!(layout.neighbour(3, Side::Top), Some(1));
+        assert_eq!(layout.neighbor(3, Side::Top), Some(1));
     }
 
     #[test]

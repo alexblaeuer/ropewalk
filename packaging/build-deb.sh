@@ -51,7 +51,7 @@ cat > "$ROOT/$DOC/copyright" <<END
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Ropewalk
 Source: $WEBSITE
-Comment: The program contains Rust crates under other licences. They are listed
+Comment: The program contains Rust crates under other licenses. They are listed
  in third-party-licenses.gz and rust-standard-library.html.gz in this folder.
 
 Files: *

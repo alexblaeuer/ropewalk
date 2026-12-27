@@ -111,7 +111,7 @@ fn shown(
         found.push(!searching || line.matches || parents[at].is_some_and(|p| found[p]));
     }
     let mut counts = vec![0; lines.len()];
-    // Backwards, each folder comes after everything inside it.
+    // Backward, each folder comes after everything inside it.
     for (at, line) in lines.iter().enumerate().rev() {
         if !line.is_folder {
             counts[at] = 1;

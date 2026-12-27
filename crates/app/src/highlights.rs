@@ -62,7 +62,7 @@ async fn manage(safe: &Rc<Safe>) {
     let dialog = adw::AlertDialog::new(
         Some("Highlight sets"),
         Some(
-            "A highlight set colours words in the output of a session. Choose one in the settings \
+            "A highlight set colors words in the output of a session. Choose one in the settings \
              of a folder or connection.",
         ),
     );
@@ -556,14 +556,14 @@ impl Editor {
         }
         let colors = gtk::Box::builder().spacing(8).build();
         self.background
-            .update_property(&[gtk::accessible::Property::Label("Background colour")]);
+            .update_property(&[gtk::accessible::Property::Label("Background color")]);
         colors.append(&self.text);
         colors.append(&gtk::Label::new(Some("on")));
         colors.append(&self.background);
         colors.append(&self.bold);
         grid_row(&self.fields, 0, "Look for", self.pattern.upcast_ref());
         grid_row(&self.fields, 1, "", how.upcast_ref());
-        grid_row(&self.fields, 2, "Colour", colors.upcast_ref());
+        grid_row(&self.fields, 2, "Color", colors.upcast_ref());
 
         let sample = gtk::ScrolledWindow::builder()
             .child(&self.sample)
@@ -729,7 +729,7 @@ impl Editor {
         style::color(self.look.palette[usize::from(ink.number())])
     }
 
-    /// Shows the rules in their colours, the sample, and what is wrong.
+    /// Shows the rules in their colors, the sample, and what is wrong.
     fn refresh(&self) {
         let set = self.set();
         let selected = self.selected();

@@ -16,7 +16,7 @@ Items marked **[assumed]** were not confirmed by the user. They are sensible def
 | Automatic session logging | 7 |
 | Warning before pasting several lines | 6 |
 | Quick connect, jump hosts, commands after login | 12 |
-| Colours per folder or connection, keyword highlighting | 13 |
+| Colors per folder or connection, keyword highlighting | 13 |
 | Templates, editing many connections at once | 14 |
 | Remote inventory from one or more NetBox servers, read-only | 15 |
 | Encrypted import and export of the configuration | 16 |
@@ -27,15 +27,15 @@ Items marked **[assumed]** were not confirmed by the user. They are sensible def
 Do not build these in v1 and add no code for them. Only keep the data model open to them (stable IDs, a file version number).
 
 - **Connecting:** port forwarding, proxy support, smart cards, X11 forwarding, serial console, Telnet, local shell in a tab, RDP and VNC, SSH agent forwarding, SSH certificates, console server as a second way to a device, automatic reconnect
-- **Terminal:** copy on select, clickable links, own keyboard shortcuts, session lock, own colour schemes, cursor style and line height, number of matches in the search, saving the scrollback to a file, details on hover (manufacturer of a MAC address, NetBox entry of an IP address)
+- **Terminal:** copy on select, clickable links, own keyboard shortcuts, session lock, own color schemes, cursor style and line height, number of matches in the search, saving the scrollback to a file, details on hover (manufacturer of a MAC address, NetBox entry of an IP address)
 - **Pasting:** clean-up rules (for example remove comments or prompts), pause between lines for slow devices, clipboard history
-- **Organising:** favourites and recent, import from CSV or SecureCRT, reopen last sessions, move a tab to its own window, online check, import from `~/.ssh/config`, PuTTY, MobaXterm, Termius and Excel, tags on connections, command palette, pinned tabs, "close other tabs", desktop notification when a session drops, restoring deleted items after a restart
+- **Organizing:** favorites and recent, import from CSV or SecureCRT, reopen last sessions, move a tab to its own window, online check, import from `~/.ssh/config`, PuTTY, MobaXterm, Termius and Excel, tags on connections, command palette, pinned tabs, "close other tabs", desktop notification when a session drops, restoring deleted items after a restart
 - **Automation:** saved commands as buttons, scripting, daily log files and log headers, saved command sets that run on many devices and keep the output of each, live typing to several sessions
 - **Logs:** search in all logs, compare two logs or outputs side by side, start and stop by hand, hide known secrets, encrypted logs, session recording with playback
 - **Files:** SFTP file browser, Zmodem transfer, SCP for devices without SFTP
 - **Network devices:** detect the manufacturer and choose a highlight set for it, command output as a table (TextFSM), search collected tables for a MAC or IP address, checks with expected values or against an earlier state, export of results as CSV or PDF
 - **Changes:** change plans with checks before and after, approval for each device and a way back, use of the device's own rollback (for example `commit confirmed`), history of changes, warning before dangerous commands, configurations from a template (Jinja) and a table of values
-- **Monitoring:** reachability, latency and packet loss of many hosts, also during a change, interface state and load over SNMP, network map from neighbour data, packet capture and a viewer for it
+- **Monitoring:** reachability, latency and packet loss of many hosts, also during a change, interface state and load over SNMP, network map from neighbor data, packet capture and a viewer for it
 - **Notes:** history of problems and solutions for each device, runbooks in Markdown
 - **AI assistant (optional):** explain output and suggest commands, with an own key or a local model, access for external assistants over MCP
 - **Integration:** KeePass logins, device lists from a script, other remote inventories than NetBox (section 15 has the interface for them), updating copied devices from NetBox, team sharing, Proxmox, VMware and Hyper-V, unlocking the vault through the keyring of the desktop, encrypted sync between own computers, shared terminals, requests to the REST API of a device, central server with roles and audit log
@@ -69,7 +69,7 @@ These crates compile together with a single `gtk4` version.
 
 `russh` had many security fixes in 2026. Keep it current, commit `Cargo.lock`, and run `cargo audit` before each release.
 
-Why VTE: it is the terminal engine behind GNOME Terminal, so colours, Unicode, selection, scrollback and full-screen programs already work.
+Why VTE: it is the terminal engine behind GNOME Terminal, so colors, Unicode, selection, scrollback and full-screen programs already work.
 
 ## 3. Data and storage
 
@@ -101,8 +101,8 @@ Every file has a `version` number. If the version is newer than the app knows, r
 | Jump host | none, or a local connection | none |
 | Algorithms | strong only; strong and acceptable; also weak; all, also insecure; or an own selection of SSH methods (section 12) | strong and acceptable |
 | Commands after login | none, or a list of lines. Lines from an import can be switched off (section 16) | none |
-| Label | none, or text and colour | none |
-| Terminal colours | name of a colour scheme | the scheme from the settings |
+| Label | none, or text and color | none |
+| Terminal colors | name of a color scheme | the scheme from the settings |
 | Highlight set | none, or a set | none |
 
 With "ask" and a user name, only the password is asked for. Without one, the dialog asks for both.
@@ -254,7 +254,7 @@ Default shortcuts **[assumed]**:
 | Duplicate (tree focused) | Ctrl+D |
 | Undo / redo (tree focused) | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y |
 
-Settings: font, light/dark/system colours, scrollback lines (default 10,000), audio bell (default off).
+Settings: font, light/dark/system colors, scrollback lines (default 10,000), audio bell (default off).
 
 - The audio bell is one setting for the whole app: text fields, dialogs and terminals. When it is off, Ropewalk makes no sound. A change applies at once, also to open sessions.
 
@@ -283,9 +283,9 @@ Settings: font, light/dark/system colours, scrollback lines (default 10,000), au
 - Targets, in the "Send to" menu: "Active session", "Sessions in active tab" and "All sessions". The active session is the active pane of the selected tab. It changes at once with the pane or the tab, and stays the same while the keyboard is in the command bar.
 - The bar always shows the exact count. Target panes are marked, and so are the tabs that contain one, including the selected tab.
 - Default is "Active session". The choice resets when the app restarts.
-- Sending to more than 5 sessions asks first, and shows the targets and the full text, which can be edited there. Exactly the text that is shown gets sent, by the same rules as from the box, and the history keeps it. Cancelling sends nothing and leaves the box as it was. Only connected sessions count.
+- Sending to more than 5 sessions asks first, and shows the targets and the full text, which can be edited there. Exactly the text that is shown gets sent, by the same rules as from the box, and the history keeps it. Canceling sends nothing and leaves the box as it was. Only connected sessions count.
 - In the questions before pasting and sending, the keyboard starts on a button: Enter pastes, but cancels sending. In the text, Enter starts a new line.
-- Only connected sessions receive the text. Afterwards the status bar reports "Sent to 7 of 8" and names those skipped.
+- Only connected sessions receive the text. Afterward the status bar reports "Sent to 7 of 8" and names those skipped.
 - History is kept in memory only, because commands may contain secrets.
 - Mirroring every keystroke live is not in v1.
 
@@ -298,9 +298,9 @@ Settings: font, light/dark/system colours, scrollback lines (default 10,000), au
 
 ## 10. Design
 
-`design/main-window.png` (light) and `design/main-window-dark.png` are the reference for layout, spacing and colour. `design/netbox-server.png` shows the dialog for a NetBox server. Follow its structure with GTK widgets; it does not need to match to the pixel.
+`design/main-window.png` (light) and `design/main-window-dark.png` are the reference for layout, spacing and color. `design/netbox-server.png` shows the dialog for a NetBox server. Follow its structure with GTK widgets; it does not need to match to the pixel.
 
-Top row, in one line: logo and name, menu bar (`gtk::PopoverMenuBar`), then Command bar, Quick connect and theme. Quick connect has the colour of the main button, and its tooltip explains it and shows its keys.
+Top row, in one line: logo and name, menu bar (`gtk::PopoverMenuBar`), then Command bar, Quick connect and theme. Quick connect has the color of the main button, and its tooltip explains it and shows its keys.
 
 Above the tree, in one row: the search field, then New connection and New folder as icon buttons of the same size. The pictures in `design/` still show New connection at the top right.
 
@@ -314,7 +314,7 @@ Above the tree, in one row: the search field, then New connection and New folder
 | Vault | Credentials, Lock now or Unlock |
 | Help | Keyboard shortcuts, Check for updates, About Ropewalk |
 
-Menus show the keyboard shortcut next to each entry. Entries that cannot be used right now are greyed out.
+Menus show the keyboard shortcut next to each entry. Entries that cannot be used right now are grayed out.
 
 Status bar at the bottom, one line of small text: last message on the left; on the right the number of sessions logging (hidden at zero), "5 of 6 connected", and the vault state, which locks or unlocks the vault when clicked.
 
@@ -331,25 +331,25 @@ Status bar at the bottom, one line of small text: last message on the left; on t
 | Receives commands (line and dots) | #F0B429 | #F0B429 |
 
 - The terminal is dark in both themes: background #0E1B1E, text #D7E2E1.
-- The tabs have round corners and stand 4 px above the panes. The colour of the selected tab depends on the app theme only, whatever the colour scheme of its sessions. The pictures in `design/` still show it attached to the pane and in the colour of the terminal.
+- The tabs have round corners and stand 4 px above the panes. The color of the selected tab depends on the app theme only, whatever the color scheme of its sessions. The pictures in `design/` still show it attached to the pane and in the color of the terminal.
 - Pane headers are light: 28 px high, same background as the terminal, small text, muted icons. The active pane has a brighter name.
 - The buttons in a pane header are save (if the session belongs to no connection), reconnect, split right, split down and close. In a pane narrower than 260 px, reconnect is only in the menu.
 - A pane that receives commands has a 2 px yellow line on top and a yellow dot before its name (tooltip "Receives commands"). Never fill the header with yellow.
 - A tab with a pane that receives commands has the same yellow dot before its name, and its tooltip says "receives commands" after the name of each such pane.
 - A tab with new output that was not seen yet has a small round dot (#2A8A85 in both themes) before its name, and its tooltip says "new output" after the name of the pane. A tab that waits for an answer looks different: a line at its lower edge and "waiting for you" in its title. With both dots, the yellow one comes first.
 - The command bar uses the window background with a thin top line, one slim row of controls and the text box. The same yellow dot stands before "Send to".
-- Yellow has one meaning: this pane, or a pane in this tab, receives what the command bar sends. Do not use it for anything else except the logo and focus outline, and do not offer it as a label colour.
+- Yellow has one meaning: this pane, or a pane in this tab, receives what the command bar sends. Do not use it for anything else except the logo and focus outline, and do not offer it as a label color.
 - Fonts: the system interface font, and the system monospace font unless the user sets another.
 - Icons where the meaning is clear: split right, split down, reconnect, close, lock, theme, new connection, new folder. Each has a tooltip and an accessible name. Text buttons for Command bar and Quick connect.
-- Controls in the main window have a short help text when hovering over them if it adds something to what is already visible: what an icon means, a key, an effect that is not obvious, a gesture such as a double-click, why a button is greyed out, or a text that is cut off. A text that only repeats the label is left out. Menu entries and the text of a terminal have none. The text fits the current state. If there is a key, it follows in brackets, written as in the menus: "Split right (Shift+Ctrl+E)". Menus, help texts and the shortcut overview take the keys from one list, `shortcuts.rs`. Security notes stay visible and are never only in a help text, and help texts never contain secrets.
-- State is never shown by colour alone: "active", "logging" and "disconnected" also appear as text in the pane header.
+- Controls in the main window have a short help text when hovering over them if it adds something to what is already visible: what an icon means, a key, an effect that is not obvious, a gesture such as a double-click, why a button is grayed out, or a text that is cut off. A text that only repeats the label is left out. Menu entries and the text of a terminal have none. The text fits the current state. If there is a key, it follows in brackets, written as in the menus: "Split right (Shift+Ctrl+E)". Menus, help texts and the shortcut overview take the keys from one list, `shortcuts.rs`. Security notes stay visible and are never only in a help text, and help texts never contain secrets.
+- State is never shown by color alone: "active", "logging" and "disconnected" also appear as text in the pane header.
 
 ## 11. Inherited settings
 
 - For each setting on its own, the nearest value wins: first the item itself, then the folder above it, and so on. Values are never merged.
 - "None" and "off" are real values: they stop inheritance.
 - Edit dialogs show "From folder" with the inherited value in brackets, then the other choices. On inventory servers they name the group or server that the value comes from, for example "From Zurich", or say "Not set".
-- Changes apply the next time a session connects. Open sessions keep what they started with. Label, colours and highlighting are the exception: they change at once.
+- Changes apply the next time a session connects. Open sessions keep what they started with. Label, colors and highlighting are the exception: they change at once.
 - Write this once in `core`, generic over the setting, and use it everywhere.
 
 Test: several levels, override, "none" below a value, after a move, top-level items, NetBox groups.
@@ -360,7 +360,7 @@ Test: several levels, override, "none" below a value, after a move, top-level it
 - A small dialog for `user@host:port`, also with IPv6 in brackets, plus the login to use: ask (default), SSH agent, or a credential. Nothing is saved. With a credential, its user name is used and the dialog says so. The user name can be left out, except with the agent.
 - `ropewalk user@host` on the command line does the same.
 - Several hosts can be given on the command line. Each opens in its own tab and connects at once, like connections from the tree (section 6). A key file given with `-i` applies to all of them.
-- A session that belongs to no connection yet can be saved as one: with the button in its header, a screen with a plus and the text "Save" (only the icon in a narrow pane), with "Save as connection" in the Session menu for the active session, and in the menu of a tab for the active session of that tab. For other sessions the button is hidden and the entries are greyed out. The dialog contains host, port, login and the user name, also if it was typed at login. A typed password is never taken over. The session stays open and belongs to the new connection. A key file given with `-i` is not taken over; the dialog says that it needs a credential.
+- A session that belongs to no connection yet can be saved as one: with the button in its header, a screen with a plus and the text "Save" (only the icon in a narrow pane), with "Save as connection" in the Session menu for the active session, and in the menu of a tab for the active session of that tab. For other sessions the button is hidden and the entries are grayed out. The dialog contains host, port, login and the user name, also if it was typed at login. A typed password is never taken over. The session stays open and belongs to the new connection. A key file given with `-i` is not taken over; the dialog says that it needs a credential.
 
 ### SSH agent
 - Uses the agent at `SSH_AUTH_SOCK`. If there is none, say so clearly.
@@ -379,7 +379,7 @@ Test: several levels, override, "none" below a value, after a move, top-level it
 
 ### Algorithms
 - Key exchange, host key types, encryption and integrity checks. Ropewalk lists every method that its build of `russh` supports, except "none", and each can be allowed on its own.
-- Each has one of four levels, shown as text and not only by colour, with a short reason where needed:
+- Each has one of four levels, shown as text and not only by color, with a short reason where needed:
   - **strong**: state of the art
   - **acceptable**: no practical attack is known, but it is older or has less margin: 2048-bit group 14 and group exchange with SHA-256, RSA host keys with SHA-2, HMAC-SHA2 without `etm`
   - **weak**: outdated, such as SHA-1 and CBC mode
@@ -399,27 +399,27 @@ Test: every algorithm on its own against the test server, allowed and not allowe
 
 ## 13. Appearance
 
-### Labels and colours
-- A label is a short text with a colour, for example "PRODUCTION" in red. It appears in the pane header and as a thin mark on the tab and in the tree. The text is required, so the meaning never depends on colour alone.
-- Label colours: red, orange, green, teal, blue, purple, grey.
-- Terminal colour schemes: Ropewalk dark (default), Ropewalk light, black and white, black and green, and black and yellow. The last three are named after the background and the text; the other terminal colours stay distinct, so red is still red. The former high-contrast scheme is read as black and white. Own schemes are not in v1.
+### Labels and colors
+- A label is a short text with a color, for example "PRODUCTION" in red. It appears in the pane header and as a thin mark on the tab and in the tree. The text is required, so the meaning never depends on color alone.
+- Label colors: red, orange, green, teal, blue, purple, gray.
+- Terminal color schemes: Ropewalk dark (default), Ropewalk light, black and white, black and green, and black and yellow. The last three are named after the background and the text; the other terminal colors stay distinct, so red is still red. The former high-contrast scheme is read as black and white. Own schemes are not in v1.
 
 ### Keyword highlighting
-- A highlight set is a named list of rules: text or regular expression, whole word, match case, text colour, background colour, bold. The first matching rule wins.
-- One set called "Cisco IOS XE" is included: port and neighbour states, log messages by level, counters that are not 0, power and temperature, answers to wrong commands, and the prompt in a different colour for user, privileged and configuration mode. It is not assigned to anything by default.
+- A highlight set is a named list of rules: text or regular expression, whole word, match case, text color, background color, bold. The first matching rule wins.
+- One set called "Cisco IOS XE" is included: port and neighbor states, log messages by level, counters that are not 0, power and temperature, answers to wrong commands, and the prompt in a different color for user, privileged and configuration mode. It is not assigned to anything by default.
 - The included set is there as long as there is no `highlights.toml`. Existing files are never changed by a new version.
 - A button in the list of highlight sets restores the included set as it is in the installed version. A deleted set is added again. For a changed or renamed one, the user chooses: replace it, so that everything using it keeps it, or add the original as a copy. Other sets are never changed. If the name is taken, the restored set gets a number after its name.
-- A rule without colours is allowed. Placed first, it keeps others from colouring harmless uses of a word, for example "directly connected".
+- A rule without colors is allowed. Placed first, it keeps others from coloring harmless uses of a word, for example "directly connected".
 - The rule editor shows the result on sample text and rejects invalid expressions.
-- VTE cannot colour matches permanently, so colour codes are inserted into the output before `feed()`:
-  - Parse the output with `vte_parser` to know the current colours, the cursor movement and whether a full-screen program is active.
-  - After a match, restore exactly the colours that were active before.
+- VTE cannot color matches permanently, so color codes are inserted into the output before `feed()`:
+  - Parse the output with `vte_parser` to know the current colors, the cursor movement and whether a full-screen program is active.
+  - After a match, restore exactly the colors that were active before.
   - Do nothing in the alternate screen (`vim`, `htop`) and on lines where the cursor was moved.
   - Text can arrive in pieces. Hold back an unfinished word for at most 20 ms, then show it as it is.
 - Only the display changes. Logs and copied text stay untouched.
 - Use the `regex` crate, which cannot hang on a bad expression. Limit the size of compiled expressions.
 
-Test: match across two chunks, match inside coloured text, alternate screen untouched, output without a match is byte-identical, 200 MB of output stays fluent.
+Test: match across two chunks, match inside colored text, alternate screen untouched, output without a match is byte-identical, 200 MB of output stays fluent.
 
 ## 14. Templates and editing many
 

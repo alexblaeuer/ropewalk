@@ -183,7 +183,7 @@ impl Page {
             (
                 "Appearance and sound",
                 vec![
-                    ("Colours", self.theme.clone().upcast()),
+                    ("Colors", self.theme.clone().upcast()),
                     ("", self.audio_bell.clone().upcast()),
                     (
                         "",
@@ -200,7 +200,7 @@ impl Page {
                 vec![
                     ("Font", self.system_font.clone().upcast()),
                     ("", self.font.clone().upcast()),
-                    ("Colour scheme", self.scheme.clone().upcast()),
+                    ("Color scheme", self.scheme.clone().upcast()),
                     (
                         "",
                         note("For sessions where neither the connection nor a folder sets one.")

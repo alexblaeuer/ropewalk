@@ -18,7 +18,7 @@ pub struct BulkEdit {
     pub values: Settings,
 }
 
-/// How many items are different afterwards.
+/// How many items are different afterward.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Outcome {
     pub folder: usize,

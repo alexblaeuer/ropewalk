@@ -552,7 +552,7 @@ fn host_key(prompt: &HostKeyPrompt) -> adw::AlertDialog {
     dialog
 }
 
-/// A dialog with labelled text fields.
+/// A dialog with labeled text fields.
 pub struct Form {
     pub dialog: adw::AlertDialog,
     fields: gtk::Box,

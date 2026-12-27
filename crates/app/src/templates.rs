@@ -355,7 +355,7 @@ impl Editor {
         editor
     }
 
-    /// All templates as they are afterwards, and this one.
+    /// All templates as they are afterward, and this one.
     fn read(&self) -> Result<(Vec<Template>, Template), TemplateError> {
         let template = Template {
             id: self.id,

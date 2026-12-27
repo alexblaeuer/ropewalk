@@ -41,7 +41,7 @@ vte4 = { version = "0.10.0", features = ["v0_76"] }
 wiremock = "0.6"
 zeroize = "1.9"
 
-# Unlocking a key or the vault takes many seconds without optimisation, and
+# Unlocking a key or the vault takes many seconds without optimization, and
 # highlighting slows down large output.
 [profile.dev.package]
 aho-corasick.opt-level = 3

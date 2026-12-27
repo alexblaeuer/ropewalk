@@ -42,7 +42,7 @@ const FEED_BEFORE_PAUSE: usize = 256 * 1024;
 const AFTER_DISCONNECT: &[u8] =
     b"\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?25h";
 /// Before a new session writes into the same terminal: leave the screen of a
-/// full-screen program, and reset scroll area, colours, character set and keys.
+/// full-screen program, and reset scroll area, colors, character set and keys.
 /// Setting the scroll area moves the cursor, so its place is kept around that.
 const BEFORE_RECONNECT: &[u8] = b"\x1b[?1047l\x1b7\x1b[r\x1b8\x1b[0m\x1b(B\x0f\x1b[?1l\x1b>\r\n";
 
@@ -374,7 +374,7 @@ impl Pane {
             });
     }
 
-    /// Label, colours and highlighting follow the settings at once, unlike
+    /// Label, colors and highlighting follow the settings at once, unlike
     /// everything else.
     pub fn refresh_look(&self) {
         self.view.use_settings(self.library.terminal());
@@ -1154,7 +1154,7 @@ mod tests {
     fn a_new_session_is_marked() {
         let mark = session_mark(Some("2026-12-27 19:31:18"));
         assert!(mark.contains("──── New session · 2026-12-27 19:31:18 ────"));
-        // Lines of its own, and the colours are normal again afterwards.
+        // Lines of its own, and the colors are normal again afterward.
         assert!(mark.starts_with("\r\n") && mark.ends_with("\x1b[0m\r\n\r\n"));
         assert!(session_mark(None).contains("──── New session ────"));
     }

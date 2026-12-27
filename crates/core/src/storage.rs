@@ -610,7 +610,7 @@ impl AppSettings {
     }
 }
 
-/// Which colours the window has.
+/// Which colors the window has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Theme {
@@ -1345,7 +1345,7 @@ mod tests {
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(matches!(result, Err(StorageError::Unwritable { .. })));
         assert_eq!(fixture.file().load(), Ok(tree.clone()));
-        // And works again afterwards.
+        // And works again afterward.
         file.save(&Tree::default()).unwrap();
     }
 

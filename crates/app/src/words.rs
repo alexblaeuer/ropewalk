@@ -120,7 +120,7 @@ pub fn label_color(color: LabelColor) -> &'static str {
         LabelColor::Teal => "Teal",
         LabelColor::Blue => "Blue",
         LabelColor::Purple => "Purple",
-        LabelColor::Grey => "Grey",
+        LabelColor::Gray => "Gray",
     }
 }
 
@@ -192,7 +192,7 @@ pub fn field(field: Field) -> &'static str {
         Field::Logging => "Logging",
         Field::Commands => "After login",
         Field::Label => "Label",
-        Field::Colors => "Colours",
+        Field::Colors => "Colors",
         Field::Highlight => "Highlighting",
     }
 }

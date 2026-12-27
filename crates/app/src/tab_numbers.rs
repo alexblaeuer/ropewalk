@@ -60,7 +60,7 @@ fn place(tab: f32, close: (f32, f32), number: f32) -> (f32, f32) {
 fn margin(tab: f32, title: Title, number: f32, button: f32, button_shown: bool) -> f32 {
     let least = number + 2.0 * GAP;
     let most = least + button;
-    // The title is centred, so it moves by half of what the margin changes.
+    // The title is centered, so it moves by half of what the margin changes.
     let start = title.start + (title.margin - least).max(0.0) / 2.0;
     if button_shown || start + title.text <= tab - most {
         least

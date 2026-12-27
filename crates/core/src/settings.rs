@@ -201,7 +201,7 @@ pub enum LabelColor {
     Teal,
     Blue,
     Purple,
-    Grey,
+    Gray,
 }
 
 impl LabelColor {
@@ -212,7 +212,7 @@ impl LabelColor {
         Self::Teal,
         Self::Blue,
         Self::Purple,
-        Self::Grey,
+        Self::Gray,
     ];
 }
 
@@ -229,7 +229,7 @@ pub enum Label {
 }
 
 impl Label {
-    /// The text is required, so that the meaning never depends on the colour.
+    /// The text is required, so that the meaning never depends on the color.
     fn is_valid(&self) -> bool {
         match self {
             Self::None => true,
@@ -240,7 +240,7 @@ impl Label {
     }
 }
 
-/// Colours of the terminal.
+/// Colors of the terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Scheme {
@@ -264,7 +264,7 @@ impl Scheme {
     ];
 }
 
-/// Which words are coloured in the output.
+/// Which words are colored in the output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Highlight {

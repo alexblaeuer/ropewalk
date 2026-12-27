@@ -567,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn removes_colours_titles_and_modes() {
+    fn removes_colors_titles_and_modes() {
         let output = "\x1b]0;web: ~\x07\x1b[?2004h\x1b[1;32mweb\x1b[0m:~$ ls\r\n\
                       \x1b[?2004l\r\x1b(B\x1b[34mdir\x1b[0m  Zürich\r\n\r\nend\x07";
         assert_eq!(clean(output), "web:~$ ls\ndir  Zürich\n\nend\n");

@@ -81,7 +81,7 @@ pub fn draw_lock(area: &gtk::DrawingArea) {
     });
 }
 
-/// Upright bars side by side, one for each colour. For places that take only
+/// Upright bars side by side, one for each color. For places that take only
 /// an icon and no widget.
 pub fn bars(colors: &[gdk::RGBA]) -> gdk::MemoryTexture {
     // Twice the size it is shown in, for sharp screens.

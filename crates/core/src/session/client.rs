@@ -196,7 +196,7 @@ async fn blocking<T: Send + 'static>(
     match tokio::task::spawn_blocking(work).await {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error)) => Err(SessionError::KnownHosts(error.to_string())),
-        Err(_) => Err(SessionError::Cancelled),
+        Err(_) => Err(SessionError::Canceled),
     }
 }
 

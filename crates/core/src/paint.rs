@@ -1,9 +1,9 @@
-//! Puts colour codes for highlighted words into the output of a server.
+//! Puts color codes for highlighted words into the output of a server.
 //!
-//! VTE cannot colour matches itself. So the output is followed here just far
-//! enough to know the current colours, whether a full-screen program runs, and
+//! VTE cannot color matches itself. So the output is followed here just far
+//! enough to know the current colors, whether a full-screen program runs, and
 //! whether the cursor has been moved within the line. Only text that is simply
-//! added to a line is coloured. Everything else passes through unchanged, and
+//! added to a line is colored. Everything else passes through unchanged, and
 //! without a match the output is the same byte for byte.
 
 use std::sync::Arc;
@@ -22,7 +22,7 @@ const MAX_LINE: usize = 8 * 1024;
 /// Longer sequences, for example pictures, are not kept together.
 const MAX_SEQUENCE: usize = 4 * 1024;
 
-/// A colour as the server has set it. The three ways are kept apart, because
+/// A color as the server has set it. The three ways are kept apart, because
 /// the terminal may show them differently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Color {
@@ -82,8 +82,8 @@ struct Style {
     background: Color,
     bold: bool,
     dim: bool,
-    /// A colour was set in a way that we do not understand. Until the next
-    /// reset, nothing is coloured, because it could not be restored.
+    /// A color was set in a way that we do not understand. Until the next
+    /// reset, nothing is colored, because it could not be restored.
     unknown: bool,
 }
 
@@ -139,7 +139,7 @@ impl Style {
                 49 => self.background = Color::Default,
                 n @ 90..=97 => self.text = Color::Basic(n as u8 - 90 + 8),
                 n @ 100..=107 => self.background = Color::Basic(n as u8 - 100 + 8),
-                // 58 is the colour of the underline, which we do not change.
+                // 58 is the color of the underline, which we do not change.
                 n @ (38 | 48 | 58) => {
                     let color = if param.len() > 1 {
                         color(&param[1..])
@@ -329,7 +329,7 @@ pub(crate) struct Painter {
     state: State,
     /// Outside of any sequence. Then text does not need the parser.
     ground: bool,
-    /// Text can be coloured. Ends when the cursor is moved, until the next line.
+    /// Text can be colored. Ends when the cursor is moved, until the next line.
     clean: bool,
     /// Nothing has arrived for this line.
     fresh: bool,
@@ -579,7 +579,7 @@ impl Painter {
         self.style = self.state.style;
     }
 
-    /// From here on, nothing is coloured until the next line.
+    /// From here on, nothing is colored until the next line.
     fn leave_line(&mut self) {
         if self.clean {
             let matches = self.matches();
@@ -619,13 +619,13 @@ impl Painter {
         self.show(to, &matches);
     }
 
-    /// Shows the line up to `to`, with colours.
+    /// Shows the line up to `to`, with colors.
     fn show(&mut self, to: usize, matches: &[Match]) {
         let Some(highlighter) = self.highlighter.clone() else {
             return;
         };
         let (from, open) = (self.shown, self.open);
-        // Half a word is not coloured, unless its start is.
+        // Half a word is not colored, unless its start is.
         let useful = |m: &&Match| {
             m.range.end > from
                 && m.range.start < to
@@ -756,13 +756,13 @@ mod tests {
     }
 
     #[test]
-    fn colours_a_prompt_that_waits_for_input() {
+    fn colors_a_prompt_that_waits_for_input() {
         let set = HighlightSet::cisco_ios_xe().compile().unwrap();
         let mut painter = Painter::new();
         painter.set(Some(Arc::new(set)));
         let mut out = painter.paint(b"\r\nsw1(config)#");
         out.extend(painter.release());
-        // The echo of what is typed keeps its colours.
+        // The echo of what is typed keeps its colors.
         for key in [b"e", b"n", b"d"] {
             out.extend(painter.paint(key));
             out.extend(painter.release());
@@ -776,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn colours_a_match_and_restores_the_default() {
+    fn colors_a_match_and_restores_the_default() {
         assert_eq!(whole("an error here\r\n"), "an ^[31merror^[39m here\r\n");
         assert_eq!(whole("link down\n"), "^[44;22;1mlink down^[49;22m\n");
         // Also at the end, without a line feed
@@ -784,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn restores_the_colours_that_were_active() {
+    fn restores_the_colors_that_were_active() {
         for (before, after) in [
             ("32", "32"),
             ("1;93", "93"),
@@ -807,7 +807,7 @@ mod tests {
     }
 
     #[test]
-    fn does_nothing_where_the_colours_are_not_known() {
+    fn does_nothing_where_the_colors_are_not_known() {
         for input in ["\x1b[38;7merror\n", "\x1b[38;5;999merror\n"] {
             assert_eq!(whole(input), input.replace('\x1b', "^"));
         }
@@ -818,7 +818,7 @@ mod tests {
     }
 
     #[test]
-    fn a_match_can_contain_colour_changes() {
+    fn a_match_can_contain_color_changes() {
         assert_eq!(whole("er\x1b[32mror\n"), "^[31mer^[39m^[32m^[31mror^[32m\n");
         // As `grep` does it
         assert_eq!(
@@ -838,7 +838,7 @@ mod tests {
         assert_eq!(text(painter.paint(b"er")), "");
         assert_eq!(text(painter.release()), "er");
         assert_eq!(text(painter.paint(b"ror ")), "ror ");
-        // Goes on in the same colour
+        // Goes on in the same color
         assert_eq!(text(painter.paint(b"xab")), "");
         assert_eq!(text(painter.release()), "^[96mxab^[39m");
         assert_eq!(text(painter.paint(b"cd ef")), "^[96mcd^[39m ");
@@ -864,7 +864,7 @@ mod tests {
     }
 
     #[test]
-    fn colours_come_back_after_a_full_screen_program() {
+    fn colors_come_back_after_a_full_screen_program() {
         let out = whole("\x1b[32m\x1b[?1049h\x1b[35mx\n\x1b[?1049l\nerror\n");
         assert!(out.ends_with("\n^[31merror^[32m\n"), "{out}");
         let out = whole("\x1b[32m\x1b7\x1b[35m\x1b8\nerror\n");
@@ -886,12 +886,12 @@ mod tests {
             let moved = moved.replace('\x1b', "^");
             assert_eq!(out, format!("{moved} error\n^[31merror^[39m\n"));
         }
-        // What came before the movement is coloured
+        // What came before the movement is colored
         assert_eq!(whole("error\x1b[5Gerror"), "^[31merror^[39m^[5Gerror");
     }
 
     #[test]
-    fn the_first_line_of_a_command_is_coloured() {
+    fn the_first_line_of_a_command_is_colored() {
         // What bash sends when Enter is pressed
         assert_eq!(
             whole("$ ls\r\n\x1b[?2004l\rerror\r\n"),
@@ -925,7 +925,7 @@ mod tests {
             text(painter.paint(b"ror\nerror\n\x1b[32m")),
             "ror\nerror\n^[32m"
         );
-        // The current line is not known, but the colour is
+        // The current line is not known, but the color is
         assert_eq!(text(painter.set(set)), "");
         assert_eq!(
             text(painter.paint(b"error\nerror\n")),
@@ -934,7 +934,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_line_is_coloured_in_parts() {
+    fn a_long_line_is_colored_in_parts() {
         let line = "an error ".repeat(20_000);
         let out = whole(&line);
         let count = out.matches("^[31merror^[39m").count();
@@ -1020,7 +1020,7 @@ mod tests {
     }
 
     #[test]
-    fn everything_around_a_match_keeps_its_colours() {
+    fn everything_around_a_match_keeps_its_colors() {
         let parts = [
             "error",
             "link down",
@@ -1053,9 +1053,9 @@ mod tests {
             for (before, after) in before.iter().zip(&after) {
                 assert_eq!(before.0, after.0);
                 let colors = [Color::Basic(1), Color::Basic(14)];
-                let coloured =
+                let colored =
                     colors.contains(&after.1.text) || after.1.background == Color::Basic(4);
-                assert!(before.1 == after.1 || coloured, "{input:?}");
+                assert!(before.1 == after.1 || colored, "{input:?}");
             }
         }
     }

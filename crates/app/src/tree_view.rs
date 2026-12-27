@@ -156,7 +156,7 @@ mod imp {
         pub arrow: gtk::Image,
         pub icon: gtk::DrawingArea,
         pub name: gtk::Label,
-        /// Thin bar in the colour of the label.
+        /// Thin bar in the color of the label.
         pub mark: gtk::Box,
         /// For sections that can only be read.
         pub lock: gtk::DrawingArea,

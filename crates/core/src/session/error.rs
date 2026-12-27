@@ -15,8 +15,8 @@ const MAX_METHOD_CHARS: usize = 64;
 /// user as they are and never contain a secret.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SessionError {
-    #[error("Cancelled.")]
-    Cancelled,
+    #[error("Canceled.")]
+    Canceled,
     #[error("The host “{host}” was not found. Check the name and your network.")]
     NameNotFound { host: String },
     #[error("{address} refused the connection. Check the port and whether SSH is running there.")]
@@ -120,7 +120,7 @@ impl SessionError {
     /// Says where it happened, unless that is known already.
     pub(super) fn at(self, place: &str) -> Self {
         match self {
-            Self::Cancelled | Self::At { .. } => self,
+            Self::Canceled | Self::At { .. } => self,
             reason => Self::At {
                 place: place.to_owned(),
                 reason: Box::new(reason),
