@@ -330,7 +330,7 @@ Status bar at the bottom, one line of small text: last message on the left; on t
 | Receives commands (line and dots) | #F0B429 | #F0B429 |
 
 - The terminal is dark in both themes: background #0E1B1E, text #D7E2E1.
-- The colour of the selected tab depends on the app theme only, whatever the colour scheme of its sessions. The pictures in `design/` still show it in the colour of the terminal.
+- The tabs have round corners and stand 4 px above the panes. The colour of the selected tab depends on the app theme only, whatever the colour scheme of its sessions. The pictures in `design/` still show it attached to the pane and in the colour of the terminal.
 - Pane headers are light: 28 px high, same background as the terminal, small text, muted icons. The active pane has a brighter name.
 - The buttons in a pane header are save (if the session belongs to no connection), reconnect, split right, split down and close. In a pane narrower than 260 px, reconnect is only in the menu.
 - A pane that receives commands has a 2 px yellow line on top and a yellow dot before its name (tooltip "Receives commands"). Never fill the header with yellow.

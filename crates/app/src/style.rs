@@ -418,9 +418,9 @@ listview.tree > row:focus-visible {{ outline: 2px solid #F0B429; outline-offset:
 .details button.inline {{ min-height: 0; padding: 0 4px; font-size: 0.9em; font-weight: normal; }}
 .details button:not(.suggested-action):not(.inline) {{ background: {panel}; border: 1px solid {line}; }}
 .problem-box {{ background: {panel}; color: {warning}; padding: 10px; border-bottom: 1px solid {line}; }}
-tabbar .box {{ background: {window}; box-shadow: none; border-bottom: none; padding: 6px 4px 0 4px; }}
+tabbar .box {{ background: {window}; box-shadow: none; border-bottom: none; padding: 6px 4px 4px 4px; }}
 tabbar tabbox {{ padding-bottom: 0; }}
-tabbar tab {{ border-radius: 6px 6px 0 0; margin-bottom: 0; }}
+tabbar tab {{ border-radius: 6px; margin-bottom: 0; }}
 tabbar tab:selected {{ background: {tab}; color: {text}; }}
 menubar {{ background: none; box-shadow: none; }}
 .status-bar {{
