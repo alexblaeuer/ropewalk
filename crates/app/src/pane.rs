@@ -16,7 +16,7 @@ use ropewalk_core::rows::ConnectionId;
 use ropewalk_core::session::{
     AgentLogin, End, Event, Options, Prompt, Session, Sessions, TerminalSize, is_answer,
 };
-use ropewalk_core::settings::{Label, Login, Scheme};
+use ropewalk_core::settings::{Label, Login};
 use ropewalk_core::tree::Id;
 use ropewalk_core::vault::{Credential, Status};
 use vte4::prelude::*;
@@ -409,10 +409,6 @@ impl Pane {
 
     pub fn label(&self) -> Label {
         self.look.borrow().label.clone()
-    }
-
-    pub fn scheme(&self) -> Scheme {
-        self.look.borrow().scheme
     }
 
     /// The connection in the tree, if this session belongs to one.

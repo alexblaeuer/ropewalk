@@ -49,7 +49,6 @@ pub struct Workspace {
     pub dialogs: Rc<dialogs::Queue>,
     pub safe: Rc<Safe>,
     view: adw::TabView,
-    bar: adw::TabBar,
     sessions: Sessions,
     library: Rc<Library>,
     /// Gives the keyboard back to the tree.
@@ -344,7 +343,6 @@ impl Workspace {
                 dialogs,
                 safe,
                 view,
-                bar: bar.clone(),
                 sessions: sessions.clone(),
                 library: library.clone(),
                 focus_tree: RefCell::default(),
@@ -586,10 +584,6 @@ impl Workspace {
             connected += tab.connected().len();
             all += tab.panes.borrow().len();
             logging += tab.panes.borrow().iter().filter(|p| p.is_logging()).count();
-        }
-        // The selected tab and the pane below it look like one piece.
-        if let Some(pane) = self.active_pane() {
-            style::set_scheme(&self.bar, pane.scheme());
         }
         self.status.set_connected(connected, all);
         self.status.set_logging(logging);

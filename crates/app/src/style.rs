@@ -98,7 +98,7 @@ pub fn terminal(scheme: Scheme) -> &'static Terminal {
     }
 }
 
-/// For a pane or the tab bar.
+/// For a pane or a sample.
 pub fn scheme_class(scheme: Scheme) -> &'static str {
     match scheme {
         Scheme::RopewalkDark => "ropewalk-dark",
@@ -188,6 +188,8 @@ struct Colors {
     main_button: &'static str,
     main_button_text: &'static str,
     selection: &'static str,
+    /// The selected tab.
+    tab: &'static str,
     warning: &'static str,
     warning_text: &'static str,
 }
@@ -201,6 +203,7 @@ const LIGHT: Colors = Colors {
     main_button: "#0D5F63",
     main_button_text: "#FFFFFF",
     selection: "#CADDDE",
+    tab: "#B5CFD1",
     warning: "#A3271B",
     warning_text: "#FFFFFF",
 };
@@ -214,6 +217,7 @@ const DARK: Colors = Colors {
     main_button: "#74CBC3",
     main_button_text: "#142124",
     selection: "#2B454A",
+    tab: "#2B454A",
     warning: "#FF9C8C",
     warning_text: "#142124",
 };
@@ -283,7 +287,6 @@ fn terminal_css() -> String {
 .{class} .find {{ border-top: 1px solid {raised}; border-bottom: 1px solid {raised}; }}
 .{class} .find entry {{ background: {entry}; color: {text}; }}
 .{class} .find button {{ color: {muted}; }}
-tabbar.{class} tab:selected {{ background: {background}; color: {bright}; }}
 .sample.{class}, .sample.{class} > text {{ background: {background}; color: {text}; }}
 list.sample.{class} > row:selected {{ background: {raised}; color: {text}; }}
 "
@@ -418,6 +421,7 @@ listview.tree > row:focus-visible {{ outline: 2px solid #F0B429; outline-offset:
 tabbar .box {{ background: {window}; box-shadow: none; border-bottom: none; padding: 6px 4px 0 4px; }}
 tabbar tabbox {{ padding-bottom: 0; }}
 tabbar tab {{ border-radius: 6px 6px 0 0; margin-bottom: 0; }}
+tabbar tab:selected {{ background: {tab}; color: {text}; }}
 menubar {{ background: none; box-shadow: none; }}
 .status-bar {{
     background: {window};
@@ -456,6 +460,7 @@ list.credentials .secondary {{ font-size: 0.87em; }}
         divider = crate::split::DIVIDER,
         side_line = crate::side_split::LINE,
         selection = c.selection,
+        tab = c.tab,
         window = c.window,
         panel = c.panel,
         text = c.text,
@@ -508,6 +513,14 @@ mod tests {
     }
 
     #[test]
+    fn the_selected_tab_is_readable() {
+        for colors in [LIGHT, DARK] {
+            let contrast = contrast(colors.text, colors.tab);
+            assert!(contrast >= 4.5, "on {}: {contrast}", colors.tab);
+        }
+    }
+
+    #[test]
     fn the_dot_for_new_output_is_visible() {
         for behind in [LIGHT.window, DARK.window] {
             let contrast = contrast(NEW_OUTPUT, behind);
@@ -523,7 +536,14 @@ mod tests {
                 let contrast = contrast(label.on(scheme), terminal(scheme).background);
                 assert!(contrast >= 4.5, "{color:?} on {scheme:?}: {contrast}");
             }
-            for behind in [LIGHT.window, LIGHT.selection, DARK.window, DARK.selection] {
+            for behind in [
+                LIGHT.window,
+                LIGHT.selection,
+                LIGHT.tab,
+                DARK.window,
+                DARK.selection,
+                DARK.tab,
+            ] {
                 let contrast = contrast(label.mark, behind);
                 assert!(contrast >= 2.0, "{color:?} on {behind}: {contrast}");
             }
