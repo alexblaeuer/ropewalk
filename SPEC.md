@@ -223,6 +223,7 @@ SSH output goes in through `feed()`. Input comes out through `connect_commit`, w
 
 ### Tabs and panes
 - `adw::TabView` for tabs: reorder, close, rename. Nested `gtk::Paned` for splits: right or down, any depth.
+- The title of a tab is the name of its active session. With several panes, the number of the others follows, like "web-01 +2". A tab renamed by the user shows that name and the number of all its panes, like "Web servers (3)". Disconnected panes count too. With one pane there is no number, and the number is never part of the name when renaming. The state, if there is one to show, comes before the title. If the space is too small, the text is cut off and the number stays, like "3 disconnected: web… +2".
 - Every split is resizable by dragging the divider. A pane cannot be made smaller than 170 x 85 px; in a window too small for that, the panes share the space. Double-click on a divider makes both halves equal. With the divider focused, the arrow keys move it.
 - When the window changes size, panes keep their share of the space.
 - While dragging a divider, limit size messages to the server to about 10 per second and always send the final size.
