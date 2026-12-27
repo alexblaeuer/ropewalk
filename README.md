@@ -90,6 +90,10 @@ Found a security problem? Please report it privately, as described in [SECURITY.
 
 Ropewalk does not read `~/.ssh/config` and does not look for key files by itself. This version has no port forwarding, file transfer, agent forwarding or SSH certificates.
 
+## Known issues
+
+Known problems and what to do about them are in [KNOWN_ISSUES.md](KNOWN_ISSUES.md), for example `--More--` at the wrong place on Cisco devices.
+
 ## Build
 
 Rust 1.92 or newer, and on Ubuntu 24.04:
