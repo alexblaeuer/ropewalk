@@ -185,7 +185,17 @@ pub fn set_theme(theme: Theme) {
     });
 }
 
+/// For everything that beeps. GTK asks this setting for its own widgets, and
+/// each terminal follows it.
+pub fn set_audio_bell(is_on: bool) {
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_error_bell(is_on);
+    }
+}
+
 pub fn load() {
+    // Silent until the settings are read, and if they cannot be read.
+    set_audio_bell(false);
     let Some(display) = gdk::Display::default() else {
         return;
     };

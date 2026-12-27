@@ -629,6 +629,8 @@ impl Theme {
 #[serde(default, deny_unknown_fields)]
 pub struct AppearanceSettings {
     pub theme: Theme,
+    /// Whether anything may beep: text fields, dialogs and terminals.
+    pub audio_bell: bool,
 }
 
 /// How the window looked last time.
@@ -1417,14 +1419,17 @@ mod tests {
         let mut expected = storage.load_app_settings().await.unwrap();
         assert_eq!(expected.terminal.color_scheme, Scheme::HighContrast);
         assert_eq!(expected.appearance.theme, Theme::System);
+        assert!(!expected.appearance.audio_bell);
         let changed = storage
             .edit_app_settings(|settings| {
                 settings.appearance.theme = Theme::Dark;
+                settings.appearance.audio_bell = true;
                 settings.terminal.font = Some("Monospace 14".into());
                 settings.terminal.confirm_paste = false;
             })
             .await;
         expected.appearance.theme = Theme::Dark;
+        expected.appearance.audio_bell = true;
         expected.terminal.font = Some("Monospace 14".into());
         expected.terminal.confirm_paste = false;
         assert_eq!(changed, Ok(expected.clone()));

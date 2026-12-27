@@ -91,6 +91,13 @@ impl TermView {
         let vte = view.vte();
         vte.set_mouse_autohide(true);
         vte.set_audible_bell(false);
+        // See style::set_audio_bell.
+        if let Some(settings) = gtk::Settings::default() {
+            settings
+                .bind_property("gtk-error-bell", vte, "audible-bell")
+                .sync_create()
+                .build();
+        }
         view
     }
 
