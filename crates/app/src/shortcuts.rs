@@ -31,14 +31,17 @@ pub const OF_THE_WINDOW: [(&str, &str, &str); 9] = [
 ];
 
 /// The same for keys that work only while the tree has the keyboard. In a
-/// terminal they belong to the program inside.
-const OF_THE_TREE: [(&str, &str, &str); 6] = [
+/// terminal they belong to the program inside. If an action has several keys,
+/// they follow each other and the first one is shown in menus.
+const OF_THE_TREE: [(&str, &str, &str); 8] = [
     ("new-connection", "<Control>n", "New connection"),
     ("new-folder", "<Control><Shift>n", "New folder"),
     ("edit-selected", "F2", "Edit"),
     ("duplicate", "<Control>d", "Duplicate"),
     ("delete", "Delete", "Delete"),
     ("undo", "<Control>z", "Undo"),
+    ("redo", "<Control><Shift>z", "Redo"),
+    ("redo", "<Control>y", "Redo"),
 ];
 
 type Group = (
@@ -166,8 +169,9 @@ pub fn show(safe: &Rc<Safe>) {
     for (place, keys) in ELSEWHERE {
         heading(place, &mut row);
         if place == TREE {
-            for (_, key, what) in OF_THE_TREE {
-                add(&[key], what, &mut row);
+            for same in OF_THE_TREE.chunk_by(|a, b| a.0 == b.0) {
+                let keys: Vec<_> = same.iter().map(|(_, key, _)| *key).collect();
+                add(&keys, same[0].2, &mut row);
             }
         }
         for (keys, what) in keys {
@@ -268,6 +272,7 @@ mod tests {
     #[test]
     fn finds_the_key_of_an_action() {
         assert_eq!(tree_key("new-folder"), Some("<Control><Shift>n"));
+        assert_eq!(tree_key("redo"), Some("<Control><Shift>z"));
         assert_eq!(tree_key("quick-connect"), None);
         assert_eq!(
             find(&OF_THE_WINDOW, "quick-connect"),

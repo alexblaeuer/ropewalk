@@ -53,7 +53,7 @@ const TAB_ACTIONS: [(&str, Run<Workspace>); 3] = [
 ];
 
 /// What can be done in the tree. The panel says which of these are possible.
-const TREE_ACTIONS: [(&str, Run<TreePanel>); 15] = [
+const TREE_ACTIONS: [(&str, Run<TreePanel>); 16] = [
     ("new-connection", TreePanel::new_connection),
     ("new-folder", TreePanel::new_folder),
     ("open-selected", TreePanel::open_selected),
@@ -63,6 +63,7 @@ const TREE_ACTIONS: [(&str, Run<TreePanel>); 15] = [
     ("save-as-template", TreePanel::save_as_template),
     ("delete", TreePanel::delete),
     ("undo", TreePanel::undo),
+    ("redo", TreePanel::redo),
     ("expand-all", |panel| panel.open_all_folders(true)),
     ("collapse-all", |panel| panel.open_all_folders(false)),
     ("reload", TreePanel::reload),
@@ -217,6 +218,7 @@ fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
             "Edit",
             &[
                 ("Undo", "win.undo"),
+                ("Redo", "win.redo"),
                 ("Edit selected…", "win.edit-selected"),
                 ("Templates…", "win.templates"),
                 ("Highlight sets…", "win.highlight-sets"),

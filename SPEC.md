@@ -119,7 +119,7 @@ If `connections.toml` was changed by something else since it was read (for examp
 - Templates and "Edit selected" do not offer it. "Save as template" leaves it out and says so.
 - If it is not in the vault, for example after an import without credentials, the connection says so and asks for the login.
 
-Deleting a credential that is in use shows where it is used and asks first. Affected entries change to `ask`, and undo does not bring the credential back. A connection whose credential does not exist says so and asks for the login. The same applies to deleting a connection used as a jump host (changes to none) and a highlight set in use (changes to none), except that undo brings a jump host back together with its uses. Inventory servers, their groups and devices keep a deleted jump host (section 15).
+Deleting a credential that is in use shows where it is used and asks first. Affected entries change to `ask`, and neither undo nor redo brings the credential back. A connection whose credential does not exist says so and asks for the login. The same applies to deleting a connection used as a jump host (changes to none) and a highlight set in use (changes to none), except that undo brings a jump host back together with its uses. Inventory servers, their groups and devices keep a deleted jump host (section 15).
 
 ## 4. Connection tree
 
@@ -132,7 +132,7 @@ Deleting a credential that is in use shows where it is used and asks first. Affe
 - Deleting a folder that is not empty states how many connections go with it and asks first.
 - The tree has one section "Local" and one per NetBox server (section 15). Local folders and connections behave as described here.
 - Several items can be selected with Ctrl and Shift, to move, delete, open or edit them together (section 14).
-- Deleting, moving and editing can be undone with Ctrl+Z until the app closes.
+- Creating, editing, moving, duplicating and deleting can be undone with Ctrl+Z until the app closes, up to 100 steps. Ctrl+Shift+Z or Ctrl+Y redoes what was undone, step by step. A new change clears the steps that could be redone. These keys work only while the tree has the focus.
 - A search field filters by name and host in all sections and keeps parent folders visible.
 - Double-click or Enter opens a new tab. The context menu also offers "Open in split" and "Open all in folder" (asks first above 10 connections).
 - Each entry shows whether it has an open session: a monitor icon that is filled when open, plus the text "open" (or "2 open").
@@ -246,6 +246,7 @@ Default shortcuts **[assumed]**:
 | Quick connect | Ctrl+Shift+Q |
 | New connection / New folder (tree focused) | Ctrl+N / Ctrl+Shift+N |
 | Duplicate (tree focused) | Ctrl+D |
+| Undo / redo (tree focused) | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y |
 
 Settings: font, light/dark/system colours, scrollback lines (default 10,000).
 
@@ -297,7 +298,7 @@ Above the tree, in one row: the search field, then New connection and New folder
 | Menu | Entries |
 |---|---|
 | File | New connection, New folder, Quick connect, Open selected, Close pane, Import, Export, Undo import |
-| Edit | Undo, Edit selected, Templates, Highlight sets, Settings |
+| Edit | Undo, Redo, Edit selected, Templates, Highlight sets, Settings |
 | View | Light or dark theme, command bar, expand all folders, collapse all folders |
 | Session | Split right, Split down, Find in scrollback, Save as connection |
 | Inventory | Add NetBox server, Sync now, Manage servers |
