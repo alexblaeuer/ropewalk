@@ -22,6 +22,7 @@ use crate::pane::{DraggedPane, Pane, Request, Source, State};
 use crate::safe::Safe;
 use crate::split::{Change, DIVIDER, SplitView};
 use crate::status_bar::StatusBar;
+use crate::tab_numbers::{self, TabNumbers};
 use crate::tree_view::DraggedItems;
 use crate::{dialogs, icons, quick_connect, shortcuts, style};
 
@@ -49,6 +50,8 @@ pub struct Workspace {
     pub dialogs: Rc<dialogs::Queue>,
     pub safe: Rc<Safe>,
     view: adw::TabView,
+    /// How many panes the tabs have, above the tab bar.
+    numbers: TabNumbers,
     sessions: Sessions,
     library: Rc<Library>,
     /// Gives the keyboard back to the tree.
@@ -78,13 +81,9 @@ struct Tab {
     marks: RefCell<Vec<LabelColor>>,
     /// Which dots the tab shows: receives commands, new output.
     dots: Cell<(bool, bool)>,
-    /// The whole title, and the number that stays when it is cut off.
-    title: RefCell<(String, String)>,
-    /// Where the tab bar shows the title, what covers its end, and the space
-    /// that was left last time.
-    title_label: glib::WeakRef<gtk::Widget>,
-    close_button: glib::WeakRef<gtk::Widget>,
-    title_space: Cell<i32>,
+    /// The number of panes, if there are several.
+    number: RefCell<String>,
+    parts: tab_numbers::Parts,
 }
 
 impl Tab {
@@ -97,56 +96,13 @@ impl Tab {
     }
 
     /// The name given by the user, or that of the active pane, and the number
-    /// of panes that follows it.
+    /// of panes.
     fn title(&self) -> Option<(String, String)> {
         let count = self.panes.borrow().len();
         if let Some(given) = &*self.name.borrow() {
             return Some((given.clone(), count_of_all(count)));
         }
         Some((self.active_pane()?.name(), count_of_others(count)))
-    }
-
-    /// How wide the title can be, or 0 if that is not known. It is centred, so
-    /// the close button takes the same space on both sides. Other tabs show
-    /// the button under the pointer only, but there it must not hide anything.
-    fn space_for_title(&self) -> i32 {
-        let Some(label) = self.title_label.upgrade() else {
-            return 0;
-        };
-        let width = label.width();
-        let covered = self
-            .close_button
-            .upgrade()
-            .and_then(|button| button.compute_bounds(&label))
-            .map_or(0, |button| {
-                let (left, right) = (button.x() as i32, (button.x() + button.width()) as i32);
-                // It is on the left in languages written from right to left.
-                (width - left).min(right).max(0)
-            });
-        (width - 2 * covered).max(0)
-    }
-
-    /// Cuts off the text if there is not enough space, but never the number.
-    fn show_title(&self) {
-        let (text, number) = &*self.title.borrow();
-        let label = self.title_label.upgrade();
-        let space = self.space_for_title();
-        self.title_space.set(space);
-        let title = match label {
-            Some(label) if space > 0 && !number.is_empty() => {
-                // The text inside has the font that counts.
-                let inner = label.first_child().unwrap_or(label);
-                let layout = inner.create_pango_layout(None);
-                shorten(text, number, |title| {
-                    layout.set_text(title);
-                    layout.pixel_size().0 <= space
-                })
-            }
-            _ => format!("{text}{number}"),
-        };
-        if self.page.title() != title {
-            self.page.set_title(&title);
-        }
     }
 
     fn connected(&self) -> Vec<String> {
@@ -229,8 +185,16 @@ impl Tab {
             Some(state) => format!("{state}: {name}"),
             None => name,
         };
-        self.title.replace((text, number));
-        self.show_title();
+        // Should the number have no place of its own, it follows the title.
+        let title = if self.parts.are_known() || number.is_empty() {
+            text
+        } else {
+            format!("{text} {number}")
+        };
+        if self.page.title() != title {
+            self.page.set_title(&title);
+        }
+        self.number.replace(number);
         self.page.set_loading(states.contains(&State::Connecting));
         self.page
             .set_needs_attention(!selected && states.contains(&State::Waiting));
@@ -297,64 +261,20 @@ impl Tab {
     }
 }
 
-/// Follows a name given by the user, which stands for all panes.
+/// Beside a name given by the user, which stands for all panes.
 fn count_of_all(panes: usize) -> String {
     match panes {
         0 | 1 => String::new(),
-        _ => format!(" ({panes})"),
+        _ => format!("({panes})"),
     }
 }
 
-/// Follows the name of the active pane.
+/// Beside the name of the active pane.
 fn count_of_others(panes: usize) -> String {
     match panes {
         0 | 1 => String::new(),
-        _ => format!(" +{}", panes - 1),
+        _ => format!("+{}", panes - 1),
     }
-}
-
-/// As much of the text as fits together with the number.
-fn shorten(text: &str, number: &str, fits: impl Fn(&str) -> bool) -> String {
-    let whole = format!("{text}{number}");
-    if fits(&whole) {
-        return whole;
-    }
-    let cut = |end: usize| format!("{}…{number}", text[..end].trim_end());
-    let ends: Vec<_> = text.char_indices().map(|(at, _)| at).collect();
-    let fitting = ends.partition_point(|end| fits(&cut(*end)));
-    cut(fitting.checked_sub(1).map_or(0, |last| ends[last]))
-}
-
-/// The widget of each tab. libadwaita has no function for it, so without a
-/// match the titles are simply not shortened.
-fn tab_widgets(widget: &gtk::Widget, found: &mut Vec<(adw::TabPage, gtk::Widget)>) {
-    let mut next = widget.first_child();
-    while let Some(child) = next {
-        if child.type_().name() == "AdwTab" {
-            if child.has_property_with_type("page", adw::TabPage::static_type())
-                && let Some(page) = child.property::<Option<adw::TabPage>>("page")
-            {
-                found.push((page, child.clone()));
-            }
-        } else {
-            tab_widgets(&child, found);
-        }
-        next = child.next_sibling();
-    }
-}
-
-fn descendant(widget: &gtk::Widget, wanted: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
-    let mut next = widget.first_child();
-    while let Some(child) = next {
-        if wanted(&child) {
-            return Some(child);
-        }
-        if let Some(found) = descendant(&child, wanted) {
-            return Some(found);
-        }
-        next = child.next_sibling();
-    }
-    None
 }
 
 /// The state of a tab in words, if there is anything to say.
@@ -416,7 +336,10 @@ impl Workspace {
             .expand_tabs(false)
             .build();
         let tabs = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        tabs.append(&bar);
+        let numbers = TabNumbers::new();
+        let above = gtk::Overlay::builder().child(&bar).build();
+        above.add_overlay(&numbers);
+        tabs.append(&above);
         tabs.append(&view);
         let hint = adw::StatusPage::builder()
             .title("No session")
@@ -461,6 +384,7 @@ impl Workspace {
                 dialogs,
                 safe,
                 view,
+                numbers,
                 sessions: sessions.clone(),
                 library: library.clone(),
                 focus_tree: RefCell::default(),
@@ -475,7 +399,7 @@ impl Workspace {
         });
         workspace.connect_view();
         workspace.connect_bar(&bar);
-        workspace.fit_titles(&bar);
+        workspace.connect_numbers(&bar);
         workspace.connect_hint(&hint);
         workspace
     }
@@ -607,9 +531,9 @@ impl Workspace {
         bar.add_controller(free);
     }
 
-    /// The width of a tab depends on the window and on the other tabs. It can
-    /// only change with a new frame, and this does not ask for any.
-    fn fit_titles(self: &Rc<Self>, bar: &adw::TabBar) {
+    /// Tabs move and change their size only with a new frame, and this does not
+    /// ask for any.
+    fn connect_numbers(self: &Rc<Self>, bar: &adw::TabBar) {
         let weak = Rc::downgrade(self);
         bar.connect_realize(move |bar| {
             let Some(clock) = bar.frame_clock() else {
@@ -618,31 +542,26 @@ impl Workspace {
             let (weak, bar) = (weak.clone(), bar.downgrade());
             clock.connect_after_paint(move |_| {
                 if let (Some(workspace), Some(bar)) = (weak.upgrade(), bar.upgrade()) {
-                    workspace.update_titles(&bar);
+                    workspace.show_numbers(&bar);
                 }
             });
         });
     }
 
-    fn update_titles(&self, bar: &adw::TabBar) {
+    fn show_numbers(&self, bar: &adw::TabBar) {
         let tabs = self.tabs.borrow().clone();
-        if tabs.iter().any(|tab| tab.title_label.upgrade().is_none()) {
-            let mut found = Vec::new();
-            tab_widgets(bar.upcast_ref(), &mut found);
-            for (page, widget) in found {
-                if let Some(tab) = tabs.iter().find(|tab| tab.page == page) {
-                    let label = descendant(&widget, &|w| w.type_().name() == "AdwFadingLabel");
-                    let button = descendant(&widget, &|w| w.has_css_class("tab-close-button"));
-                    tab.title_label.set(label.as_ref());
-                    tab.close_button.set(button.as_ref());
-                }
+        if tabs.iter().any(|tab| !tab.parts.are_known()) {
+            tab_numbers::find(bar, |page| {
+                let tab = tabs.iter().find(|tab| tab.page == *page)?;
+                Some(&tab.parts)
+            });
+            // Titles may still contain the number.
+            if tabs.iter().all(|tab| tab.parts.are_known()) {
+                self.refresh();
             }
         }
-        for tab in tabs {
-            if tab.space_for_title() != tab.title_space.get() {
-                tab.show_title();
-            }
-        }
+        let place = |tab: &Rc<Tab>| self.numbers.fit(&tab.parts, &tab.number.borrow());
+        self.numbers.show(tabs.iter().filter_map(place).collect());
     }
 
     fn tab_of(&self, page: &adw::TabPage) -> Option<Rc<Tab>> {
@@ -734,6 +653,8 @@ impl Workspace {
     }
 
     fn refresh(&self) {
+        // The numbers follow with the next frame.
+        self.numbers.queue_draw();
         let selected = self.view.selected_page();
         let (mut connected, mut all, mut logging) = (0, 0, 0);
         for tab in &*self.tabs.borrow() {
@@ -987,10 +908,8 @@ impl Workspace {
             name: RefCell::default(),
             marks: RefCell::default(),
             dots: Cell::default(),
-            title: RefCell::default(),
-            title_label: glib::WeakRef::new(),
-            close_button: glib::WeakRef::new(),
-            title_space: Cell::default(),
+            number: RefCell::default(),
+            parts: tab_numbers::Parts::default(),
         });
         tab.rebuild();
         self.tabs.borrow_mut().push(tab);
@@ -1509,23 +1428,10 @@ mod tests {
     #[test]
     fn tab_title_counts_panes() {
         assert_eq!(count_of_others(1), "");
-        assert_eq!(count_of_others(2), " +1");
-        assert_eq!(count_of_others(3), " +2");
+        assert_eq!(count_of_others(2), "+1");
+        assert_eq!(count_of_others(3), "+2");
         assert_eq!(count_of_all(1), "");
-        assert_eq!(count_of_all(3), " (3)");
-    }
-
-    #[test]
-    fn long_titles_keep_the_number() {
-        let short = |text, number, width| {
-            shorten(text, number, |title: &str| title.chars().count() <= width)
-        };
-        assert_eq!(short("web-01", " +2", 9), "web-01 +2");
-        assert_eq!(short("web-01", " +2", 8), "web-… +2");
-        assert_eq!(short("Web servers", " (3)", 9), "Web… (3)");
-        assert_eq!(short("Zürich", " +2", 6), "Zü… +2");
-        assert_eq!(short("web-01", " +2", 1), "… +2");
-        assert_eq!(short("", " +2", 1), "… +2");
+        assert_eq!(count_of_all(3), "(3)");
     }
 
     #[test]

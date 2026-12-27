@@ -29,6 +29,7 @@ mod side_split;
 mod split;
 mod status_bar;
 mod style;
+mod tab_numbers;
 mod tag_picker;
 mod templates;
 mod term_view;
