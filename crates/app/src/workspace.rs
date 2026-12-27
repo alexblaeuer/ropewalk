@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use adw::prelude::*;
@@ -29,6 +29,9 @@ const DELETED: &str = "This connection no longer exists, so it cannot be opened 
 /// More sessions than this at once are opened only after asking.
 const OPEN_WITHOUT_ASKING: usize = 10;
 const SAVE_HEIGHT_AFTER: Duration = Duration::from_millis(500);
+/// The space for the sessions has to stay the same for this long before those in
+/// the background start with it. It changes while the window opens.
+const STEADY_AFTER: Duration = Duration::from_millis(150);
 
 type SavePane = Box<dyn Fn(&Rc<Pane>)>;
 
@@ -56,6 +59,8 @@ pub struct Workspace {
     next_pane: Cell<PaneId>,
     /// The tab whose context menu was opened last.
     menu_page: RefCell<Option<adw::TabPage>>,
+    /// Whether it was arranged to look for sessions to start in the background.
+    starts_soon: Cell<bool>,
     /// A tab closes by itself while the keyboard is somewhere else.
     keeps_focus: Cell<bool>,
     /// Called when something changed that menus depend on.
@@ -138,6 +143,19 @@ impl Tab {
         }
     }
 
+    fn is_new(&self) -> bool {
+        self.panes.borrow().iter().any(|p| p.state() == State::New)
+    }
+
+    /// Gives a tab in the background the size it will have when it is shown,
+    /// which starts its sessions. GTK does this only for the visible tab.
+    fn place(&self, width: i32, height: i32) {
+        let least = |orientation, other| self.holder.measure(orientation, other).0;
+        let width = width.max(least(gtk::Orientation::Horizontal, -1));
+        let height = height.max(least(gtk::Orientation::Vertical, width));
+        self.holder.allocate(width, height, -1, None);
+    }
+
     /// Title, state and the mark of the active pane.
     fn refresh(&self, selected: bool) {
         let panes = self.panes.borrow();
@@ -145,6 +163,7 @@ impl Tab {
         for pane in &*panes {
             pane.set_active(panes.len() > 1 && pane.id == active);
             if selected {
+                pane.hurry();
                 pane.set_unseen_output(false);
             }
         }
@@ -333,6 +352,7 @@ impl Workspace {
                 tabs: RefCell::default(),
                 next_pane: Cell::default(),
                 menu_page: RefCell::default(),
+                starts_soon: Cell::default(),
                 keeps_focus: Cell::default(),
                 changed: Box::new(changed),
             }
@@ -579,6 +599,29 @@ impl Workspace {
         (self.changed)(self);
     }
 
+    /// Starts the sessions in tabs that are not shown.
+    fn start_soon(self: &Rc<Self>) {
+        let is_new = self.tabs.borrow().iter().any(|tab| tab.is_new());
+        if is_new && !self.starts_soon.replace(true) {
+            let weak = Rc::downgrade(self);
+            glib::spawn_future_local(async move { start_in_background(weak).await });
+        }
+    }
+
+    fn space(&self) -> (i32, i32) {
+        (self.view.width(), self.view.height())
+    }
+
+    /// A tab that still has to connect and is not shown.
+    fn next_in_background(&self) -> Option<Rc<Tab>> {
+        let selected = self.view.selected_page();
+        let tabs = self.tabs.borrow();
+        let mut waiting = tabs.iter().filter(|tab| tab.is_new());
+        waiting
+            .find(|tab| selected.as_ref() != Some(&tab.page))
+            .cloned()
+    }
+
     // Command bar
 
     pub fn toggle_command_bar(self: &Rc<Self>) {
@@ -795,6 +838,7 @@ impl Workspace {
         });
         tab.rebuild();
         self.tabs.borrow_mut().push(tab);
+        self.start_soon();
     }
 
     pub fn open(self: &Rc<Self>, source: Source) {
@@ -1207,6 +1251,40 @@ impl Workspace {
                     workspace.refresh();
                 }
             }));
+    }
+}
+
+/// One tab after the other, so that the window can react in between.
+async fn start_in_background(workspace: Weak<Workspace>) {
+    let mut last = (0, 0);
+    loop {
+        glib::timeout_future(STEADY_AFTER).await;
+        let Some(workspace) = workspace.upgrade() else {
+            return;
+        };
+        let space = workspace.space();
+        // Without any size, the window is not on the screen yet.
+        if space == last && space.0 > 0 && space.1 > 0 {
+            break;
+        }
+        last = space;
+    }
+    loop {
+        let Some(workspace) = workspace.upgrade() else {
+            return;
+        };
+        let (width, height) = workspace.space();
+        let next = workspace.next_in_background();
+        if let Some(tab) = &next {
+            tab.place(width, height);
+        }
+        // Without a size of its own, a session starts when its tab is shown.
+        if next.is_none_or(|tab| tab.is_new()) {
+            workspace.starts_soon.set(false);
+            return;
+        }
+        drop(workspace);
+        glib::timeout_future(Duration::from_millis(1)).await;
     }
 }
 

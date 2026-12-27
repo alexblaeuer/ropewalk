@@ -596,6 +596,65 @@ async fn closing_a_session_ends_the_connection() {
     .expect("connection still open");
 }
 
+/// Five connect at the same time, and the others wait.
+#[tokio::test]
+async fn sessions_in_the_background_connect_in_turn() {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    let sessions = Sessions::new(tokio::runtime::Handle::current());
+    let options = |port| Options {
+        in_turn: true,
+        ..fixture.options(port)
+    };
+    let (mut stuck, mut sockets) = (Vec::new(), Vec::new());
+    for _ in 0..5 {
+        let port = silent.local_addr().unwrap().port();
+        stuck.push(User::start_in(&sessions, options(port), &[]));
+        sockets.push(timeout(PATIENCE, silent.accept()).await.unwrap().unwrap());
+    }
+    let start = || User::start_in(&sessions, options(server.port), &["right"]);
+    let (mut next, mut last) = (start(), start());
+    let pause = Duration::from_millis(500);
+    assert!(timeout(pause, next.connected()).await.is_err());
+    // One that is not in the background does not wait, and neither does one that
+    // comes to the front.
+    let mut shown = User::start_in(&sessions, fixture.options(server.port), &["right"]);
+    assert_eq!(shown.connected().await, Ok(()));
+    last.session.as_ref().unwrap().hurry();
+    assert_eq!(last.connected().await, Ok(()));
+    assert!(timeout(pause, next.connected()).await.is_err());
+    stuck.pop();
+    assert_eq!(next.connected().await, Ok(()));
+    // It is connected, so it does not keep its turn.
+    assert_eq!(start().connected().await, Ok(()));
+}
+
+#[tokio::test]
+async fn open_questions_do_not_hold_up_other_sessions() {
+    let server = TestServer::start(Setup::password("right")).await;
+    let fixture = Fixture::new();
+    let sessions = Sessions::new(tokio::runtime::Handle::current());
+    let options = Options {
+        in_turn: true,
+        ..fixture.options(server.port)
+    };
+    let mut asking = Vec::new();
+    for _ in 0..5 {
+        let user = User::start_in(&sessions, options.clone(), &[]);
+        loop {
+            match timeout(PATIENCE, user.events.recv()).await.unwrap() {
+                // Kept, because without it there is no question any more.
+                Ok(Event::Prompt(prompt)) => break asking.push((user, prompt)),
+                Ok(_) => {}
+                Err(_) => panic!("ended without a question"),
+            }
+        }
+    }
+    let mut next = User::start_in(&sessions, options, &["right"]);
+    assert_eq!(next.connected().await, Ok(()));
+}
+
 /// Several panes to one server, each with its own size and connection.
 #[tokio::test]
 async fn many_sessions_end_without_leaving_anything() {
