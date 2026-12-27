@@ -139,6 +139,7 @@ pub struct Pane {
     label: gtk::Label,
     /// Shown while the command bar sends to this pane.
     receives_dot: gtk::Box,
+    receives: Cell<bool>,
     find: Rc<Find>,
     source: RefCell<Source>,
     /// Offered as long as the session belongs to no saved connection.
@@ -283,6 +284,7 @@ impl Pane {
             name_label,
             label,
             receives_dot,
+            receives: Cell::default(),
             find,
             source: RefCell::new(source),
             save_button,
@@ -449,8 +451,14 @@ impl Pane {
         }
     }
 
+    /// Whether the command bar sends to this pane.
+    pub fn receives(&self) -> bool {
+        self.receives.get()
+    }
+
     /// Marks the pane as a target of the command bar.
     pub fn set_receives(&self, receives: bool) {
+        self.receives.set(receives);
         self.receives_dot.set_visible(receives);
         if receives {
             self.header.add_css_class("receives");

@@ -274,7 +274,7 @@ Settings: font, light/dark/system colours, scrollback lines (default 10,000).
 - While the bar is open, Ctrl+Space sends a single space without Enter, wherever the keyboard is, for example for the next page at `--More--`. With the bar hidden, or a dialog open, the key works as usual. It goes to the same targets with the same confirmation, and the text in the box stays.
 - The Send button states what will happen, for example "Send 3 lines to 4", or "Send Enter to 4" with an empty box.
 - Targets: panes in this tab, all sessions, or a chosen set. The set is chosen in the "Send to" menu from a list of the open sessions, grouped by tab. It starts with the current targets, and sessions opened later are not added.
-- The bar always shows the exact count, and target panes are marked.
+- The bar always shows the exact count. Target panes are marked, and so are the tabs that contain one, including the selected tab.
 - Default is "panes in this tab". The choice resets when the app restarts.
 - Sending to more than 5 sessions asks first, and shows the targets and the full text. Only connected sessions count.
 - Only connected sessions receive the text. Afterwards the status bar reports "Sent to 7 of 8" and names those skipped.
@@ -319,14 +319,15 @@ Status bar at the bottom, one line of small text: last message on the left; on t
 | Main button, open session mark | #0D5F63 | #74CBC3 |
 | Selection | #CADDDE | #2B454A |
 | Warning | #A3271B | #FF9C8C |
-| Receives commands (line and dot) | #F0B429 | #F0B429 |
+| Receives commands (line and dots) | #F0B429 | #F0B429 |
 
 - The terminal is dark in both themes: background #0E1B1E, text #D7E2E1.
 - Pane headers are light: 28 px high, same background as the terminal, small text, muted icons. The active pane has a brighter name.
 - A pane that receives commands has a 2 px yellow line on top and a yellow dot before its name (tooltip "Receives commands"). Never fill the header with yellow.
-- A tab with new output that was not seen yet has a small round dot (#2A8A85 in both themes) before its name, and its tooltip says "new output" after the name of the pane. A tab that waits for an answer looks different: a line at its lower edge and "waiting for you" in its title.
+- A tab with a pane that receives commands has the same yellow dot before its name, and its tooltip says "receives commands" after the name of each such pane.
+- A tab with new output that was not seen yet has a small round dot (#2A8A85 in both themes) before its name, and its tooltip says "new output" after the name of the pane. A tab that waits for an answer looks different: a line at its lower edge and "waiting for you" in its title. With both dots, the yellow one comes first.
 - The command bar uses the window background with a thin top line, one slim row of controls and the text box. The same yellow dot stands before "Send to".
-- Yellow has one meaning: this pane receives what the command bar sends. Do not use it for anything else except the logo and focus outline, and do not offer it as a label colour.
+- Yellow has one meaning: this pane, or a pane in this tab, receives what the command bar sends. Do not use it for anything else except the logo and focus outline, and do not offer it as a label colour.
 - Fonts: the system interface font, and the system monospace font unless the user sets another.
 - Icons where the meaning is clear: split right, split down, close, lock, theme, new connection, new folder. Each has a tooltip and an accessible name. Text buttons for Command bar and Quick connect.
 - Controls in the main window have a short help text when hovering over them if it adds something to what is already visible: what an icon means, a key, an effect that is not obvious, a gesture such as a double-click, why a button is greyed out, or a text that is cut off. A text that only repeats the label is left out. Menu entries and the text of a terminal have none. The text fits the current state. If there is a key, it follows in brackets, written as in the menus: "Split right (Shift+Ctrl+E)". Menus, help texts and the shortcut overview take the keys from one list, `shortcuts.rs`. Security notes stay visible and are never only in a help text, and help texts never contain secrets.

@@ -123,6 +123,9 @@ pub fn set_label_color(widget: &impl IsA<gtk::Widget>, color: LabelColor) {
     widget.add_css_class(label_colors(color).class);
 }
 
+/// Marks what receives commands. It has no other meaning.
+pub const RECEIVES: &str = "#F0B429";
+
 /// The dot on a tab with new output. Visible on light and dark.
 pub const NEW_OUTPUT: &str = "#2A8A85";
 
@@ -288,12 +291,12 @@ headerbar {{ border-bottom: 1px solid {line}; }}
     font-size: 0.9em;
 }}
 .label-mark {{ min-width: 3px; min-height: 14px; border-radius: 1px; }}
-.pane-header.receives {{ box-shadow: inset 0 2px #F0B429; }}
+.pane-header.receives {{ box-shadow: inset 0 2px {receives}; }}
 .receives-dot {{
     min-width: 7px;
     min-height: 7px;
     border-radius: 50%;
-    background: #F0B429;
+    background: {receives};
 }}
 .find {{ padding: 3px 6px 3px 12px; }}
 .find entry {{ min-height: 26px; }}
@@ -396,6 +399,7 @@ list.credentials .secondary {{ font-size: 0.87em; }}
 }}
 .pane-message.problem {{ color: {warning}; }}
 ",
+        receives = RECEIVES,
         divider = crate::split::DIVIDER,
         side_line = crate::side_split::LINE,
         selection = c.selection,

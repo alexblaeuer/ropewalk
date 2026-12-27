@@ -117,25 +117,33 @@ pub fn bars(colors: &[gdk::RGBA]) -> gdk::MemoryTexture {
     )
 }
 
-/// A small filled circle, for places that take only an icon and no widget.
-pub fn dot(color: &gdk::RGBA) -> gdk::MemoryTexture {
+/// Small filled circles side by side, at most two. For places that take only an
+/// icon and no widget.
+pub fn dots(colors: &[gdk::RGBA]) -> gdk::MemoryTexture {
     // Twice the size it is shown in, for sharp screens.
     const SIZE: usize = 32;
-    const RADIUS: f32 = 8.0;
-    let middle = SIZE as f32 / 2.0;
+    const RADIUS: f32 = 6.0;
+    /// Between the middles of two dots.
+    const STEP: f32 = 18.0;
+    let shown = &colors[..colors.len().min(2)];
+    let first = (SIZE as f32 - STEP * shown.len().saturating_sub(1) as f32) / 2.0;
     let byte = |part: f32| (part * 255.0).round() as u8;
-    let mut pixels = Vec::with_capacity(SIZE * SIZE * 4);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let (across, down) = (x as f32 + 0.5 - middle, y as f32 + 0.5 - middle);
+    let mut pixels = vec![0; SIZE * SIZE * 4];
+    for (at, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((at % SIZE) as f32 + 0.5, (at / SIZE) as f32 + 0.5);
+        for (number, color) in shown.iter().enumerate() {
+            let middle = first + number as f32 * STEP;
+            let distance = (x - middle).hypot(y - SIZE as f32 / 2.0);
             // Fades out over one pixel, for a smooth edge.
-            let alpha = (RADIUS + 0.5 - across.hypot(down)).clamp(0.0, 1.0);
-            pixels.extend([
-                byte(color.red()),
-                byte(color.green()),
-                byte(color.blue()),
-                byte(alpha),
-            ]);
+            let alpha = (RADIUS + 0.5 - distance).clamp(0.0, 1.0);
+            if alpha > 0.0 {
+                pixel.copy_from_slice(&[
+                    byte(color.red()),
+                    byte(color.green()),
+                    byte(color.blue()),
+                    byte(alpha),
+                ]);
+            }
         }
     }
     gdk::MemoryTexture::new(
