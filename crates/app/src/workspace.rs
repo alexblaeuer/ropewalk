@@ -995,6 +995,59 @@ impl Workspace {
         self.focus_active();
     }
 
+    // Reconnecting
+
+    pub fn can_reconnect(&self) -> bool {
+        self.active_pane()
+            .is_some_and(|pane| pane.state().can_reconnect())
+    }
+
+    pub fn can_reconnect_tab(&self) -> bool {
+        self.current().is_some_and(|tab| {
+            let panes = tab.panes.borrow();
+            panes.iter().any(|pane| pane.state().can_reconnect())
+        })
+    }
+
+    pub fn reconnect_active(self: &Rc<Self>) {
+        self.reconnect(self.active_pane().into_iter().collect());
+    }
+
+    pub fn reconnect_tab(self: &Rc<Self>) {
+        let Some(tab) = self.current() else { return };
+        let order = tab.layout.borrow().panes();
+        self.reconnect(order.into_iter().filter_map(|id| tab.pane(id)).collect());
+    }
+
+    /// Asks first if any of them is connected. Those that are about to connect
+    /// or wait for the user are left alone.
+    fn reconnect(self: &Rc<Self>, mut panes: Vec<Rc<Pane>>) {
+        panes.retain(|pane| pane.state().can_reconnect());
+        let names = connected(&panes);
+        if names.is_empty() {
+            for pane in panes {
+                pane.reconnect();
+            }
+            // Otherwise the keyboard stays in the menu.
+            self.focus_active();
+            return;
+        }
+        let ids: Vec<_> = panes.iter().map(|pane| pane.id).collect();
+        let weak = Rc::downgrade(self);
+        self.dialogs
+            .show(dialogs::reconnect_sessions(&names, move || {
+                let Some(workspace) = weak.upgrade() else {
+                    return;
+                };
+                for id in ids {
+                    // It may have been closed in the meantime.
+                    if let Some(pane) = workspace.tab_with(id).and_then(|tab| tab.pane(id)) {
+                        pane.reconnect();
+                    }
+                }
+            }));
+    }
+
     // Moving
 
     /// Moves a pane to a side of another one, or into a tab of its own. Done
@@ -1172,6 +1225,11 @@ impl Workspace {
             }
             Request::Split(side) => self.split(pane, side),
             Request::Close => self.close_pane(pane),
+            Request::Reconnect => {
+                // The keyboard goes to the pane whose button was clicked.
+                self.select(pane.id);
+                self.reconnect(vec![pane.clone()]);
+            }
             Request::Left => self.remove_left(pane),
             Request::Save => self.save_pane(pane),
             Request::GoTo(side) => {

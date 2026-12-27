@@ -42,6 +42,10 @@ const PANE_ACTIONS: [(&str, Run<Workspace>); 6] = [
     ("previous-tab", |workspace| workspace.previous_tab()),
 ];
 
+/// Actions that need a session which is connected or disconnected.
+const RECONNECT_ACTION: &str = "reconnect";
+const RECONNECT_TAB_ACTION: &str = "reconnect-tab";
+
 /// Actions that need a session which belongs to no connection yet.
 const SAVE_ACTION: &str = "save-session";
 const SAVE_TAB_ACTION: &str = "save-tab";
@@ -139,6 +143,12 @@ pub fn open(
     let workspace = Workspace::new(&window, sessions, library, vault, move |workspace| {
         if let Some(window) = actions.upgrade() {
             enable(&window, &PANE_ACTIONS.map(|a| a.0), workspace.has_pane());
+            enable(&window, &[RECONNECT_ACTION], workspace.can_reconnect());
+            enable(
+                &window,
+                &[RECONNECT_TAB_ACTION],
+                workspace.can_reconnect_tab(),
+            );
             enable(&window, &[SAVE_ACTION], workspace.can_save());
             enable(&window, &[SAVE_TAB_ACTION], workspace.can_save_tab());
         }
@@ -239,6 +249,8 @@ fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
             &[
                 ("Split right", "win.split-right"),
                 ("Split down", "win.split-down"),
+                ("Reconnect", "win.reconnect"),
+                ("Reconnect all in tab", "win.reconnect-tab"),
                 ("Find in scrollback", "win.find"),
                 ("Save as connection…", "win.save-session"),
             ],
@@ -322,6 +334,21 @@ fn add_actions(
     for (name, run) in PANE_ACTIONS {
         add_action(window, dialogs, workspace, name, run);
     }
+    add_action(
+        window,
+        dialogs,
+        workspace,
+        RECONNECT_ACTION,
+        Workspace::reconnect_active,
+    );
+    add_action(
+        window,
+        dialogs,
+        workspace,
+        RECONNECT_TAB_ACTION,
+        Workspace::reconnect_tab,
+    );
+    enable(window, &[RECONNECT_ACTION, RECONNECT_TAB_ACTION], false);
     add_action(window, dialogs, workspace, SAVE_ACTION, Workspace::save);
     add_action(
         window,

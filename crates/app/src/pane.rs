@@ -31,6 +31,9 @@ use crate::{dialogs, icons, shortcuts, style};
 const RECEIVES: &str = "Receives commands";
 /// In a pane narrower than this, the button to save has no text.
 const ROOM_FOR_TEXT: i32 = 400;
+/// In a pane narrower than this, the button to reconnect is left out, so that
+/// the one to close stays in view. The menu still has it.
+const ROOM_FOR_RECONNECT: i32 = 260;
 /// After this much output the window gets time to draw and react.
 const FEED_BEFORE_PAUSE: usize = 256 * 1024;
 
@@ -42,6 +45,13 @@ const AFTER_DISCONNECT: &[u8] =
 /// full-screen program, and reset scroll area, colours, character set and keys.
 /// Setting the scroll area moves the cursor, so its place is kept around that.
 const BEFORE_RECONNECT: &[u8] = b"\x1b[?1047l\x1b7\x1b[r\x1b8\x1b[0m\x1b(B\x0f\x1b[?1l\x1b>\r\n";
+
+/// Shows where a new session starts among the output of those before it. Only on
+/// the screen, never in a log. Short, so that it fits into most panes.
+fn session_mark(time: Option<&str>) -> String {
+    let time = time.map(|time| format!(" · {time}")).unwrap_or_default();
+    format!("\r\n\x1b[2m──── New session{time} ────\x1b[0m\r\n\r\n")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -65,6 +75,11 @@ impl State {
             Self::Disconnected => Some("disconnected"),
         }
     }
+
+    /// The others are about to connect anyway, or ask the user something.
+    pub fn can_reconnect(self) -> bool {
+        matches!(self, Self::Connected | Self::Disconnected)
+    }
 }
 
 /// What a pane wants from the window around it.
@@ -78,6 +93,7 @@ pub enum Request {
     Activate,
     Split(Side),
     Close,
+    Reconnect,
     /// The user left the session, so the pane is not needed any more.
     Left,
     /// Save the address as a connection.
@@ -147,6 +163,7 @@ pub struct Pane {
     save_button: gtk::Button,
     /// "Save", if there is room for it.
     save_text: gtk::Label,
+    reconnect_button: gtk::Button,
     /// Who logged in last. The name may have been typed in the login dialog.
     user: RefCell<Option<String>>,
     /// As used last. For a saved connection that has been deleted, it stays.
@@ -156,6 +173,8 @@ pub struct Pane {
     safe: Rc<Safe>,
     sessions: Sessions,
     session: RefCell<Option<Session>>,
+    /// Counts the reconnects. What an older session still reports is ignored.
+    attempt: Cell<u64>,
     state: Cell<State>,
     /// A log is being written.
     logging: Cell<bool>,
@@ -210,6 +229,10 @@ impl Pane {
         );
         save_button.add_css_class("save");
         save_button.set_visible(matches!(source, Source::Address { .. }));
+        let reconnect_button = header_button(&icons::reconnect(), "Reconnect", "Reconnect");
+        // Until there is known to be room. Otherwise a narrow pane would get its
+        // size only after the session has started.
+        reconnect_button.set_visible(false);
         let name_label = gtk::Label::builder()
             .ellipsize(gtk::pango::EllipsizeMode::Middle)
             .css_classes(["name"])
@@ -290,6 +313,7 @@ impl Pane {
             source: RefCell::new(source),
             save_button,
             save_text,
+            reconnect_button,
             user: RefCell::default(),
             route: RefCell::new(route),
             look: RefCell::default(),
@@ -297,6 +321,7 @@ impl Pane {
             safe: safe.clone(),
             sessions: sessions.clone(),
             session: RefCell::default(),
+            attempt: Cell::default(),
             state: Cell::new(State::New),
             logging: Cell::default(),
             log_problem: RefCell::default(),
@@ -512,6 +537,13 @@ impl Pane {
             }
         });
         self.header.append(&self.save_button);
+        let weak = Rc::downgrade(self);
+        self.reconnect_button.connect_clicked(move |_| {
+            if let Some(pane) = weak.upgrade() {
+                pane.request(Request::Reconnect);
+            }
+        });
+        self.header.append(&self.reconnect_button);
         let close = gtk::Image::from_icon_name("window-close-symbolic");
         let (right, down) = (icons::split(Axis::Row), icons::split(Axis::Column));
         let buttons: [(gtk::Widget, &str, &str, MakeRequest); 3] = [
@@ -660,8 +692,10 @@ impl Pane {
             let weak = Rc::downgrade(&pane);
             glib::idle_add_local_once(move || {
                 if let Some(pane) = weak.upgrade() {
-                    let has_room = pane.root.width() >= ROOM_FOR_TEXT;
-                    pane.save_text.set_visible(has_room);
+                    let width = pane.root.width();
+                    pane.save_text.set_visible(width >= ROOM_FOR_TEXT);
+                    pane.reconnect_button
+                        .set_visible(width >= ROOM_FOR_RECONNECT);
                 }
             });
             if pane.state.get() == State::New {
@@ -688,11 +722,45 @@ impl Pane {
         });
     }
 
-    fn reconnect(self: &Rc<Self>) {
+    /// Connects again in the same terminal, with its current size. A session
+    /// that is still connected is closed, without asking.
+    pub fn reconnect(self: &Rc<Self>) {
+        if !self.state.get().can_reconnect() {
+            return;
+        }
+        self.hide_message();
         let Some(size) = self.size.get() else { return };
+        self.attempt.set(self.attempt.get() + 1);
+        let old = self.session.take();
+        if old.is_some() {
+            // Its end is not handled any more, so this is done here.
+            drop(old);
+            self.view.vte().feed(AFTER_DISCONNECT);
+            self.close_dialog();
+            self.set_logging(false);
+        }
         self.view.vte().feed(BEFORE_RECONNECT);
-        self.message.set_visible(false);
+        let time = glib::DateTime::now_local().and_then(|now| now.format("%Y-%m-%d %H:%M:%S"));
+        let mark = session_mark(time.ok().as_deref());
+        self.view.vte().feed(mark.as_bytes());
         self.start(size);
+    }
+
+    /// Gives the space of the message to the terminal at once and not with the
+    /// next frame. Otherwise a new session would start with the old size, and
+    /// some devices ignore later changes.
+    fn hide_message(&self) {
+        if !self.message.is_visible() {
+            return;
+        }
+        self.message.set_visible(false);
+        let (width, height) = (self.root.width(), self.root.height());
+        if width > 0 && height > 0 {
+            // GTK wants to be asked for the size first.
+            self.content.measure(gtk::Orientation::Horizontal, -1);
+            self.content.measure(gtk::Orientation::Vertical, width);
+            self.content.allocate(width, height, -1, None);
+        }
     }
 
     fn start(self: &Rc<Self>, size: TerminalSize) {
@@ -815,7 +883,7 @@ impl Pane {
         self.started.set(false);
         let (session, events) = Session::start(&self.sessions, options);
         self.session.replace(Some(session));
-        glib::spawn_future_local(follow(Rc::downgrade(self), events));
+        glib::spawn_future_local(follow(Rc::downgrade(self), self.attempt.get(), events));
     }
 
     fn handle(self: &Rc<Self>, event: Event) {
@@ -931,6 +999,8 @@ impl Pane {
             parts.push("logging");
         }
         self.state_label.set_label(&parts.join(", "));
+        self.reconnect_button
+            .set_sensitive(self.state.get().can_reconnect());
     }
 
     fn show_message(self: &Rc<Self>, text: &str, problem: bool) {
@@ -1062,11 +1132,13 @@ impl Pane {
     }
 }
 
-/// Shows what the session reports, until it ends or the pane is gone.
-async fn follow(pane: Weak<Pane>, events: async_channel::Receiver<Event>) {
+/// Shows what the session reports, until it ends, the pane is gone or it has
+/// connected again.
+async fn follow(pane: Weak<Pane>, attempt: u64, events: async_channel::Receiver<Event>) {
     let mut fed = 0;
     while let Ok(event) = events.recv().await {
-        let Some(pane) = pane.upgrade() else { return };
+        let pane = pane.upgrade().filter(|p| p.attempt.get() == attempt);
+        let Some(pane) = pane else { return };
         if let Event::Output(bytes) = &event {
             fed += bytes.len();
         }
@@ -1076,5 +1148,28 @@ async fn follow(pane: Weak<Pane>, events: async_channel::Receiver<Event>) {
             drop(pane);
             glib::timeout_future(Duration::from_millis(1)).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{State, session_mark};
+
+    #[test]
+    fn a_new_session_is_marked() {
+        let mark = session_mark(Some("2026-12-27 19:31:18"));
+        assert!(mark.contains("──── New session · 2026-12-27 19:31:18 ────"));
+        // Lines of its own, and the colours are normal again afterwards.
+        assert!(mark.starts_with("\r\n") && mark.ends_with("\x1b[0m\r\n\r\n"));
+        assert!(session_mark(None).contains("──── New session ────"));
+    }
+
+    #[test]
+    fn only_settled_sessions_reconnect() {
+        assert!(State::Connected.can_reconnect());
+        assert!(State::Disconnected.can_reconnect());
+        assert!(!State::New.can_reconnect());
+        assert!(!State::Connecting.can_reconnect());
+        assert!(!State::Waiting.can_reconnect());
     }
 }

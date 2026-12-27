@@ -176,6 +176,7 @@ Offer the key types already stored for a host first. Do not offer host certifica
 - Request `xterm-256color` and a shell. Pass the terminal size at start and after each change.
 - When the user leaves the session, for example with `exit`, its pane closes, and the tab with its last pane. The exit status does not matter, because a shell returns that of its last command. The window stays open, and the keyboard stays where it is, unless it was in that pane.
 - The pane stays open after everything else: a connection error, a shell stopped by a signal, a log that is not complete, and an end without any input in the last 30 seconds (typed, pasted or sent from the command bar). The last one is for devices that log out idle users, and for servers that refuse a user with a message right after the login. The text stays readable, the reason is shown, and Enter reconnects in the same pane.
+- "Reconnect" in the Session menu or in the header of a pane closes the session in that pane and connects again in the same pane, with its current size. "Reconnect all in tab" does this for every pane of the tab. Layout and scrollback stay, and a dimmed line with date and time shows where the new session starts. This line also appears when reconnecting with Enter, and never in a log. If a connected session is affected, one question comes first, and Enter confirms it. Disconnected panes connect again too, and those that are connecting or waiting for the user are left alone. This is never done without the user, for example after a split.
 - Key login needs the exact path of the key file (on the command line: `-i <file>`). Ropewalk never looks for keys in the usual places and does not read `~/.ssh/config`.
 - Failed login: up to 3 attempts with a prompt, then stop. A stored password is tried only once and counts as an attempt, so accounts do not get locked. A password typed after that is not saved.
 - Fast output (`cat` on a large file) must not freeze the window or grow memory without limit. Use bounded channels so the SSH window slows the server down.
@@ -241,6 +242,7 @@ Default shortcuts **[assumed]**:
 | New tab from selected entry | Ctrl+Shift+T |
 | Close pane | Ctrl+Shift+W |
 | Split right / down | Ctrl+Shift+E / Ctrl+Shift+O |
+| Reconnect all in tab | Ctrl+Shift+R |
 | Move between panes (terminal focused) | Alt+arrow keys |
 | Next / previous tab, going round at both ends | Ctrl+Tab / Ctrl+Shift+Tab |
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V |
@@ -303,7 +305,7 @@ Above the tree, in one row: the search field, then New connection and New folder
 | File | New connection, New folder, Quick connect, Open selected, Close pane, Import, Export, Undo import |
 | Edit | Undo, Redo, Edit selected, Templates, Highlight sets, Settings |
 | View | Light or dark theme, command bar, expand all folders, collapse all folders |
-| Session | Split right, Split down, Find in scrollback, Save as connection |
+| Session | Split right, Split down, Reconnect, Reconnect all in tab, Find in scrollback, Save as connection |
 | Inventory | Add NetBox server, Sync now, Manage servers |
 | Vault | Credentials, Lock now or Unlock |
 | Help | Keyboard shortcuts, Check for updates, About Ropewalk |
@@ -325,13 +327,14 @@ Status bar at the bottom, one line of small text: last message on the left; on t
 
 - The terminal is dark in both themes: background #0E1B1E, text #D7E2E1.
 - Pane headers are light: 28 px high, same background as the terminal, small text, muted icons. The active pane has a brighter name.
+- The buttons in a pane header are save (if the session belongs to no connection), reconnect, split right, split down and close. In a pane narrower than 260 px, reconnect is only in the menu.
 - A pane that receives commands has a 2 px yellow line on top and a yellow dot before its name (tooltip "Receives commands"). Never fill the header with yellow.
 - A tab with a pane that receives commands has the same yellow dot before its name, and its tooltip says "receives commands" after the name of each such pane.
 - A tab with new output that was not seen yet has a small round dot (#2A8A85 in both themes) before its name, and its tooltip says "new output" after the name of the pane. A tab that waits for an answer looks different: a line at its lower edge and "waiting for you" in its title. With both dots, the yellow one comes first.
 - The command bar uses the window background with a thin top line, one slim row of controls and the text box. The same yellow dot stands before "Send to".
 - Yellow has one meaning: this pane, or a pane in this tab, receives what the command bar sends. Do not use it for anything else except the logo and focus outline, and do not offer it as a label colour.
 - Fonts: the system interface font, and the system monospace font unless the user sets another.
-- Icons where the meaning is clear: split right, split down, close, lock, theme, new connection, new folder. Each has a tooltip and an accessible name. Text buttons for Command bar and Quick connect.
+- Icons where the meaning is clear: split right, split down, reconnect, close, lock, theme, new connection, new folder. Each has a tooltip and an accessible name. Text buttons for Command bar and Quick connect.
 - Controls in the main window have a short help text when hovering over them if it adds something to what is already visible: what an icon means, a key, an effect that is not obvious, a gesture such as a double-click, why a button is greyed out, or a text that is cut off. A text that only repeats the label is left out. Menu entries and the text of a terminal have none. The text fits the current state. If there is a key, it follows in brackets, written as in the menus: "Split right (Shift+Ctrl+E)". Menus, help texts and the shortcut overview take the keys from one list, `shortcuts.rs`. Security notes stay visible and are never only in a help text, and help texts never contain secrets.
 - State is never shown by colour alone: "active", "logging" and "disconnected" also appear as text in the pane header.
 
