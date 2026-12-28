@@ -107,6 +107,8 @@ Every file has a `version` number. If the version is newer than the app knows, r
 
 With "ask" and a user name, only the password is asked for. Without one, the dialog asks for both.
 
+The window opens with the size and maximized state it had when it was closed, 1200 x 760 at first. If it was maximized, the size from before is kept as well. Both are in `settings.toml`.
+
 If `connections.toml` was changed by something else since it was read (for example a second Ropewalk), it is not overwritten: the change is taken back, and the message offers to load the file again.
 
 **Credential** (in the vault): id, name, user name, and either a password or a key file path with an optional passphrase. The private key itself stays in its file.
@@ -139,6 +141,7 @@ Deleting a credential that is in use shows where it is used and asks first. Affe
 - Rows are 24 px high, with a thin guide line for each folder level.
 - The tree is resizable by dragging its right edge (`gtk::Paned`): 230 to 560 px, 262 px at first. Double-click on the edge resets it. The terminal area always keeps at least 420 px.
 - Expanded folders and the tree width are remembered.
+- Screen readers get whether a section or folder is expanded as a state, not as part of its name, and the level of each entry as its description. Sections are level 1.
 
 ## 5. Vault
 
@@ -521,7 +524,7 @@ Test with `wiremock`: several pages, both token kinds, page address on another h
 - Encryption uses a passphrase entered twice, at least 12 characters, not the master password. Same method and header checks as the vault (section 5), with its own file type marker. File name ends in `.ropewalk`; unencrypted exports are `.toml`.
 - Exporting credentials asks for the master password again.
 - With selected folders, the folders around them are included as well, because settings are inherited from them, but nothing else in those. Only credentials that the exported entries use are included. Own logins are treated like credentials: they are only in the file if credentials are included, and only those of exported entries. Jump hosts that are not in the file are named.
-- The width of the tree, open folders and the height of the command bar belong to the computer and are not exported.
+- The size of the window, the width of the tree, open folders and the height of the command bar belong to the computer and are not exported.
 - Private key files are never included. The export lists which key files the credentials refer to.
 - Files are created with mode 0600.
 

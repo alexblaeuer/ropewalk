@@ -222,6 +222,44 @@ impl TreePanel {
         }
     }
 
+    /// Gives the window the size it had last time, and remembers changes. To be
+    /// called after loading and before the window is shown.
+    pub fn restore_window(self: &Rc<Self>, window: &adw::ApplicationWindow) {
+        {
+            let looks = self.looks.borrow();
+            let size = |saved: Option<u32>| saved.and_then(|size| i32::try_from(size).ok());
+            if let (Some(width), Some(height)) = (size(looks.width), size(looks.height)) {
+                window.set_default_size(width, height);
+            }
+            window.set_maximized(looks.maximized);
+        }
+        // While the window is maximized, GTK keeps the size from before in the
+        // default size.
+        for property in ["default-width", "default-height", "maximized"] {
+            let weak = Rc::downgrade(self);
+            window.connect_notify_local(Some(property), move |window, _| {
+                if let Some(panel) = weak.upgrade() {
+                    panel.remember_window(window);
+                }
+            });
+        }
+    }
+
+    fn remember_window(self: &Rc<Self>, window: &adw::ApplicationWindow) {
+        let (width, height) = window.default_size();
+        {
+            let mut looks = self.looks.borrow_mut();
+            if let (Ok(width @ 1..), Ok(height @ 1..)) =
+                (u32::try_from(width), u32::try_from(height))
+            {
+                looks.width = Some(width);
+                looks.height = Some(height);
+            }
+            looks.maximized = window.is_maximized();
+        }
+        self.save_looks_soon();
+    }
+
     pub fn reload(self: &Rc<Self>) {
         let panel = self.clone();
         glib::spawn_future_local(async move {
