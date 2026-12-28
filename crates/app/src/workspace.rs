@@ -587,11 +587,20 @@ impl Workspace {
 
     fn focus_active(&self) {
         // A dialog keeps the keyboard, and so does the command bar.
-        if !self.dialogs.is_busy()
-            && !self.command_bar.has_focus()
-            && let Some(pane) = self.active_pane()
-        {
-            pane.focus();
+        if !self.dialogs.is_busy() && !self.command_bar.has_focus() {
+            self.focus_pane_or_tree();
+        }
+    }
+
+    /// Without any pane, the keyboard would end up on some button.
+    fn focus_pane_or_tree(&self) {
+        match self.active_pane() {
+            Some(pane) => pane.focus(),
+            None => {
+                if let Some(focus) = &*self.focus_tree.borrow() {
+                    focus();
+                }
+            }
         }
     }
 
@@ -702,7 +711,7 @@ impl Workspace {
             let had_focus = self.command_bar.has_focus();
             root.set_visible(false);
             if had_focus {
-                self.leave_command_bar();
+                self.focus_pane_or_tree();
             }
         } else {
             root.set_visible(true);
@@ -711,7 +720,7 @@ impl Workspace {
         self.show_targets();
     }
 
-    /// Ctrl+Space while the command bar is open, wherever the keyboard is.
+    /// Ctrl+Space while the command bar is open, unless the tree has the keyboard.
     /// Returns whether the key was used.
     pub fn send_space(self: &Rc<Self>) -> bool {
         if !self.command_bar.root.is_visible() || self.dialogs.is_busy() {
@@ -719,17 +728,6 @@ impl Workspace {
         }
         self.send(Message::Space);
         true
-    }
-
-    fn leave_command_bar(&self) {
-        match self.active_pane() {
-            Some(pane) => pane.focus(),
-            None => {
-                if let Some(focus) = &*self.focus_tree.borrow() {
-                    focus();
-                }
-            }
-        }
     }
 
     /// Finds out who gets what is sent, and shows it on the bar and the panes.
@@ -775,7 +773,7 @@ impl Workspace {
                 self.show_targets();
             }
             Request::Resized(height) => self.save_height_soon(height),
-            Request::Leave => self.leave_command_bar(),
+            Request::Leave => self.focus_pane_or_tree(),
         }
     }
 
@@ -1198,6 +1196,12 @@ impl Workspace {
         }
     }
 
+    pub fn close_active_tab(&self) {
+        if let Some(page) = self.view.selected_page() {
+            self.view.close_page(&page);
+        }
+    }
+
     fn close_pane(self: &Rc<Self>, pane: &Rc<Pane>) {
         if !pane.is_connected() {
             self.remove_pane(pane.id);
@@ -1231,8 +1235,7 @@ impl Workspace {
         let Some(before) = before else {
             self.remove_pane(pane.id);
             if !self.has_pane() {
-                // Otherwise it would end up on some button.
-                self.leave_command_bar();
+                self.focus_pane_or_tree();
             }
             return;
         };

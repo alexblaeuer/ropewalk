@@ -1039,11 +1039,20 @@ impl Pane {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, modifiers| {
+        keys.connect_key_pressed(move |keys, key, _, modifiers| {
             use gdk::ModifierType as M;
             let Some(pane) = weak.upgrade() else {
                 return glib::Propagation::Proceed;
             };
+            // The window comes first, so its action is not possible right now.
+            // The terminal would send the key to the server.
+            let event = keys.current_event();
+            let event = event
+                .as_ref()
+                .and_then(|e| e.downcast_ref::<gdk::KeyEvent>());
+            if event.is_some_and(shortcuts::is_of_the_window) {
+                return glib::Propagation::Stop;
+            }
             let shift = modifiers.contains(M::SHIFT_MASK);
             let control = modifiers.contains(M::CONTROL_MASK);
             let alt = modifiers.contains(M::ALT_MASK);

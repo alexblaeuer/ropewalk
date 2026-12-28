@@ -309,6 +309,11 @@ impl TreePanel {
         self.view.focus();
     }
 
+    /// Whether a row has the keyboard, not the search above.
+    pub fn has_focus(&self) -> bool {
+        self.view.has_focus()
+    }
+
     fn connect_search(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.search.connect_search_changed(move |_| {
@@ -879,6 +884,7 @@ impl TreePanel {
             model.append_section(None, &window::menu(&entries));
         }
         self.menu.set_menu_model(Some(&model));
+        shortcuts::name_keys_in_menu(&self.menu);
         let point = gtk::graphene::Point::new(x as f32, y as f32);
         let point = self
             .menu
