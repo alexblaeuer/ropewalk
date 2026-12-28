@@ -189,7 +189,7 @@ mod imp {
                 _ => 0,
             };
             let mut color = self.obj().color();
-            color.set_alpha(0.22);
+            color.set_alpha(style::guide_strength());
             let height = self.obj().height() as f32;
             for level in 0..depth {
                 let x = (LEFT + STEP / 2) as f32 + (STEP as f32) * level as f32;

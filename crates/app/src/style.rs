@@ -192,6 +192,8 @@ struct Colors {
     tab: &'static str,
     warning: &'static str,
     warning_text: &'static str,
+    /// Around what is selected. Only with high contrast.
+    edge: Option<&'static str>,
 }
 
 const LIGHT: Colors = Colors {
@@ -206,6 +208,7 @@ const LIGHT: Colors = Colors {
     tab: "#B5CFD1",
     warning: "#A3271B",
     warning_text: "#FFFFFF",
+    edge: None,
 };
 
 const DARK: Colors = Colors {
@@ -220,7 +223,62 @@ const DARK: Colors = Colors {
     tab: "#2B454A",
     warning: "#FF9C8C",
     warning_text: "#142124",
+    edge: None,
 };
+
+const LIGHT_STRONG: Colors = Colors {
+    window: "#E3E9EA",
+    panel: "#FFFFFF",
+    text: "#000000",
+    text_secondary: "#2B3A3D",
+    line: "#4A5E62",
+    main_button: "#084548",
+    main_button_text: "#FFFFFF",
+    selection: "#D3E3E4",
+    tab: "#C4DADC",
+    warning: "#7F1A10",
+    warning_text: "#FFFFFF",
+    edge: Some("#084548"),
+};
+
+const DARK_STRONG: Colors = Colors {
+    window: "#0B1416",
+    panel: "#142124",
+    text: "#FFFFFF",
+    text_secondary: "#D0DBDC",
+    line: "#8CA0A3",
+    main_button: "#8FE0D8",
+    main_button_text: "#0B1416",
+    selection: "#1F3438",
+    tab: "#1F3438",
+    warning: "#FFB9AE",
+    warning_text: "#0B1416",
+    edge: Some("#8FE0D8"),
+};
+
+/// Lines between and on terminals with high contrast. Visible on the background
+/// of every color scheme.
+const STRONG_LINE: &str = "#6F8589";
+
+/// How strong the lines for the levels of the tree are, compared with the text.
+pub fn guide_strength() -> f32 {
+    if adw::StyleManager::default().is_high_contrast() {
+        STRONG_GUIDE
+    } else {
+        0.22
+    }
+}
+
+const STRONG_GUIDE: f32 = 0.6;
+
+fn colors(manager: &adw::StyleManager) -> &'static Colors {
+    match (manager.is_dark(), manager.is_high_contrast()) {
+        (false, false) => &LIGHT,
+        (true, false) => &DARK,
+        (false, true) => &LIGHT_STRONG,
+        (true, true) => &DARK_STRONG,
+    }
+}
 
 /// For the constants in this file, which the test below checks.
 pub fn color(text: &str) -> gdk::RGBA {
@@ -257,10 +315,11 @@ pub fn load() {
     );
     let manager = adw::StyleManager::default();
     let apply = move |manager: &adw::StyleManager| {
-        provider.load_from_string(&css(if manager.is_dark() { &DARK } else { &LIGHT }));
+        provider.load_from_string(&css(colors(manager)));
     };
     apply(&manager);
-    manager.connect_dark_notify(apply);
+    manager.connect_dark_notify(apply.clone());
+    manager.connect_high_contrast_notify(apply);
 }
 
 /// What depends on the colors of the terminal.
@@ -310,7 +369,41 @@ list.sample.{class} > row:selected {{ background: {raised}; color: {text}; }}
     css
 }
 
+/// What high contrast needs beyond other colors. Yellow is hard to see on light
+/// colors, so the dots get an outline and the focus has the color of the text.
+fn strong_css(c: &Colors, edge: &str) -> String {
+    format!(
+        "
+listview.tree > row:selected, list.credentials > row:selected {{ box-shadow: inset 0 0 0 1px {edge}; }}
+tabbar tab:selected {{ box-shadow: inset 0 0 0 1px {edge}; }}
+listview.tree > row:focus-visible {{ outline-color: {text}; }}
+.command-bar .lines:focus-within {{ outline-color: {text}; }}
+.command-bar .grip:focus-visible .handle {{ background: {text}; }}
+paned.side:focus > separator {{ background-image: image({text}); }}
+.receives-dot, .label-mark {{ box-shadow: 0 0 0 1px currentColor; }}
+.pane.ropewalk-light .pane-header.receives {{
+    background-image: image(currentColor);
+    background-size: 100% 3px;
+    background-repeat: no-repeat;
+}}
+tabbar tab image {{ filter: drop-shadow(1px 0 0 {text}) drop-shadow(-1px 0 0 {text}); }}
+tabbar tab .tab-close-button image {{ filter: none; }}
+text > selection, label > selection {{ background-color: {main_button}; color: {main_button_text}; }}
+.pane .pane-header .name, .pane .pane-header .state, .pane .pane-header .pane-label {{ color: inherit; }}
+.pane .pane-header button, .pane .find button {{ color: inherit; }}
+.pane .find {{ border-color: {STRONG_LINE}; }}
+.pane .find entry {{ box-shadow: inset 0 0 0 1px {STRONG_LINE}; }}
+.drop-mark {{ border: 3px solid {STRONG_LINE}; }}
+paned > separator.wide, paned > separator.wide:hover {{ background: {STRONG_LINE}; }}
+",
+        text = c.text,
+        main_button = c.main_button,
+        main_button_text = c.main_button_text,
+    )
+}
+
 fn css(c: &Colors) -> String {
+    let strong = c.edge.map(|edge| strong_css(c, edge)).unwrap_or_default();
     terminal_css() + &format!(
         "
 @define-color window_bg_color {window};
@@ -470,7 +563,7 @@ list.credentials .secondary {{ font-size: 0.87em; }}
         main_button_text = c.main_button_text,
         warning = c.warning,
         warning_text = c.warning_text,
-    )
+    ) + &strong
 }
 
 #[cfg(test)]
@@ -509,6 +602,46 @@ mod tests {
             for text in [look.text, look.muted, look.bright] {
                 assert!(contrast(text, look.background) >= 4.5);
             }
+        }
+    }
+
+    #[test]
+    fn high_contrast_is_strong() {
+        for c in [LIGHT_STRONG, DARK_STRONG] {
+            let least = |ink: &str, behind: &str, least: f32| {
+                let contrast = contrast(ink, behind);
+                assert!(contrast >= least, "{ink} on {behind}: {contrast}");
+            };
+            let edge = c.edge.unwrap();
+            for behind in [c.window, c.panel, c.selection, c.tab] {
+                for text in [c.text, c.text_secondary, c.main_button, c.warning] {
+                    least(text, behind, 7.0);
+                }
+                for line in [c.line, edge] {
+                    least(line, behind, 3.0);
+                }
+                // The lines for the levels let some of the background through.
+                let (ink, under) = (color(c.text), color(behind));
+                let mix = |ink: f32, under: f32| {
+                    let mixed = ink * STRONG_GUIDE + under * (1.0 - STRONG_GUIDE);
+                    (mixed * 255.0).round() as u8
+                };
+                let guide = format!(
+                    "#{:02X}{:02X}{:02X}",
+                    mix(ink.red(), under.red()),
+                    mix(ink.green(), under.green()),
+                    mix(ink.blue(), under.blue())
+                );
+                least(&guide, behind, 3.0);
+            }
+            least(c.main_button_text, c.main_button, 7.0);
+            least(c.warning_text, c.warning, 7.0);
+        }
+        for scheme in Scheme::ALL {
+            let look = terminal(scheme);
+            assert!(contrast(STRONG_LINE, look.background) >= 3.0, "{scheme:?}");
+            // Also the texts in the header of a pane.
+            assert!(contrast(look.text, look.background) >= 7.0, "{scheme:?}");
         }
     }
 

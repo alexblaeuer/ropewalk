@@ -333,6 +333,22 @@ Status bar at the bottom, one line of small text: last message on the left; on t
 | Warning | #A3271B | #FF9C8C |
 | Receives commands (line and dots) | #F0B429 | #F0B429 |
 
+With high contrast switched on in the system, these colors replace the ones above. Texts have at least 7:1 on their background, lines and the edge of the selection at least 3:1. A change applies at once.
+
+| Use | Light | Dark |
+|---|---|---|
+| Window | #E3E9EA | #0B1416 |
+| Panels, dialogs | #FFFFFF | #142124 |
+| Text / secondary text | #000000 / #2B3A3D | #FFFFFF / #D0DBDC |
+| Lines | #4A5E62 | #8CA0A3 |
+| Main button, open session mark | #084548 | #8FE0D8 |
+| Selection | #D3E3E4 | #1F3438 |
+| Selected tab | #C4DADC | #1F3438 |
+| Edge of the selection and of the selected tab | #084548 | #8FE0D8 |
+| Warning | #7F1A10 | #FFB9AE |
+| Lines between and on terminals | #6F8589 | #6F8589 |
+
+- With high contrast, terminals keep their color scheme, but texts and labels in the pane headers have the text color of the terminal. Yellow keeps its meaning and color, but its dots get an outline, also the yellow line on a light terminal, and the focus outline has the color of the text.
 - The terminal is dark in both themes: background #0E1B1E, text #D7E2E1.
 - The tabs have round corners and stand 4 px above the panes. The color of the selected tab depends on the app theme only, whatever the color scheme of its sessions. The pictures in `design/` still show it attached to the pane and in the color of the terminal.
 - Pane headers are light: 28 px high, same background as the terminal, small text, muted icons. The active pane has a brighter name.
