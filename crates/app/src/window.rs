@@ -199,6 +199,7 @@ pub fn open(
         safe.load().await;
         panel.load().await;
         workspace.load().await;
+        panel.restore_window(&window);
         window.present();
         if !workspace.has_pane() {
             panel.focus();

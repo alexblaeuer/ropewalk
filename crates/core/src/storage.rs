@@ -637,6 +637,13 @@ pub struct AppearanceSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WindowState {
+    /// Size of the window while it is not maximized.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub maximized: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree_width: Option<u32>,
     #[serde(default)]
@@ -1350,6 +1357,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn window_state_from_before_the_size_was_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let text =
+            "version = 1\n[window]\ntree_width = 300\nlocal_closed = true\nopen_folders = []\n";
+        fs::write(folder.path().join("settings.toml"), text).unwrap();
+        let handle = tokio::runtime::Handle::current();
+        let storage = Storage::new(handle, Some(folder.path().into()), None);
+        let expected = WindowState {
+            tree_width: Some(300),
+            local_closed: true,
+            ..WindowState::default()
+        };
+        assert_eq!(storage.load_window().await, Ok(expected));
+    }
+
+    #[tokio::test]
     async fn window_state_round_trip() {
         let fixture = Fixture::new();
         let folder = fixture.folder.path().join("ropewalk");
@@ -1360,6 +1383,9 @@ mod tests {
         );
         assert_eq!(storage.load_window().await, Ok(WindowState::default()));
         let state = WindowState {
+            width: Some(1400),
+            height: Some(900),
+            maximized: true,
             tree_width: Some(400),
             local_closed: true,
             open_folders: [Id::new_v4(), Id::new_v4()].into(),

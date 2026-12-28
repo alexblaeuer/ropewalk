@@ -107,6 +107,8 @@ Every file has a `version` number. If the version is newer than the app knows, r
 
 With "ask" and a user name, only the password is asked for. Without one, the dialog asks for both.
 
+The window opens with the size and maximized state it had when it was closed, 1200 x 760 at first. If it was maximized, the size from before is kept as well. Both are in `settings.toml`.
+
 If `connections.toml` was changed by something else since it was read (for example a second Ropewalk), it is not overwritten: the change is taken back, and the message offers to load the file again.
 
 **Credential** (in the vault): id, name, user name, and either a password or a key file path with an optional passphrase. The private key itself stays in its file.
@@ -139,6 +141,7 @@ Deleting a credential that is in use shows where it is used and asks first. Affe
 - Rows are 24 px high, with a thin guide line for each folder level.
 - The tree is resizable by dragging its right edge (`gtk::Paned`): 230 to 560 px, 262 px at first. Double-click on the edge resets it. The terminal area always keeps at least 420 px.
 - Expanded folders and the tree width are remembered.
+- Screen readers get whether a section or folder is expanded as a state, not as part of its name, and the level of each entry as its description. Sections are level 1.
 
 ## 5. Vault
 
@@ -330,6 +333,22 @@ Status bar at the bottom, one line of small text: last message on the left; on t
 | Warning | #A3271B | #FF9C8C |
 | Receives commands (line and dots) | #F0B429 | #F0B429 |
 
+With high contrast switched on in the system, these colors replace the ones above. Texts have at least 7:1 on their background, lines and the edge of the selection at least 3:1. A change applies at once.
+
+| Use | Light | Dark |
+|---|---|---|
+| Window | #E3E9EA | #0B1416 |
+| Panels, dialogs | #FFFFFF | #142124 |
+| Text / secondary text | #000000 / #2B3A3D | #FFFFFF / #D0DBDC |
+| Lines | #4A5E62 | #8CA0A3 |
+| Main button, open session mark | #084548 | #8FE0D8 |
+| Selection | #D3E3E4 | #1F3438 |
+| Selected tab | #C4DADC | #1F3438 |
+| Edge of the selection and of the selected tab | #084548 | #8FE0D8 |
+| Warning | #7F1A10 | #FFB9AE |
+| Lines between and on terminals | #6F8589 | #6F8589 |
+
+- With high contrast, terminals keep their color scheme, but texts and labels in the pane headers have the text color of the terminal. Yellow keeps its meaning and color, but its dots get an outline, also the yellow line on a light terminal, and the focus outline has the color of the text.
 - The terminal is dark in both themes: background #0E1B1E, text #D7E2E1.
 - The tabs have round corners and stand 4 px above the panes. The color of the selected tab depends on the app theme only, whatever the color scheme of its sessions. The pictures in `design/` still show it attached to the pane and in the color of the terminal.
 - Pane headers are light: 28 px high, same background as the terminal, small text, muted icons. The active pane has a brighter name.
@@ -521,7 +540,7 @@ Test with `wiremock`: several pages, both token kinds, page address on another h
 - Encryption uses a passphrase entered twice, at least 12 characters, not the master password. Same method and header checks as the vault (section 5), with its own file type marker. File name ends in `.ropewalk`; unencrypted exports are `.toml`.
 - Exporting credentials asks for the master password again.
 - With selected folders, the folders around them are included as well, because settings are inherited from them, but nothing else in those. Only credentials that the exported entries use are included. Own logins are treated like credentials: they are only in the file if credentials are included, and only those of exported entries. Jump hosts that are not in the file are named.
-- The width of the tree, open folders and the height of the command bar belong to the computer and are not exported.
+- The size of the window, the width of the tree, open folders and the height of the command bar belong to the computer and are not exported.
 - Private key files are never included. The export lists which key files the credentials refer to.
 - Files are created with mode 0600.
 

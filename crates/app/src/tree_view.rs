@@ -87,6 +87,11 @@ impl Entry {
         }
     }
 
+    /// For screen readers, which count from 1.
+    fn level(&self) -> i32 {
+        i32::try_from(self.depth().saturating_add(2)).unwrap_or(i32::MAX)
+    }
+
     /// `None` for a connection.
     fn is_open(&self) -> Option<bool> {
         match self {
@@ -173,13 +178,18 @@ mod imp {
     impl ObjectImpl for TreeRow {}
 
     impl WidgetImpl for TreeRow {
+        fn root(&self) {
+            self.parent_root();
+            self.obj().tell_screen_readers();
+        }
+
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let depth = match &*self.entry.borrow() {
                 Some(Entry::Item { row, .. }) => row.depth,
                 _ => 0,
             };
             let mut color = self.obj().color();
-            color.set_alpha(0.22);
+            color.set_alpha(style::guide_strength());
             let height = self.obj().height() as f32;
             for level in 0..depth {
                 let x = (LEFT + STEP / 2) as f32 + (STEP as f32) * level as f32;
@@ -249,7 +259,6 @@ impl TreeRow {
         for class in ["section", "folder", "open"] {
             self.remove_css_class(class);
         }
-        let state = if open == Some(true) { "open" } else { "closed" };
         let label = match entry {
             Entry::Item { row, .. } => &row.label,
             Entry::Section(_) => &Label::None,
@@ -278,7 +287,7 @@ impl TreeRow {
                     "" => String::new(),
                     info => format!(", {info}"),
                 };
-                format!("Section {}{info}, {state}", section.name)
+                format!("Section {}{info}", section.name)
             }
             Entry::Item { row, sessions } => {
                 let indent = STEP.saturating_mul(i32::try_from(row.depth).unwrap_or(i32::MAX));
@@ -292,7 +301,7 @@ impl TreeRow {
                         icons::draw_folder(&imp.icon);
                         imp.info.set_label(&folder.connections.to_string());
                         let inside = words::count(folder.connections, "connection");
-                        format!("Folder {}, {inside}, {state}", row.name)
+                        format!("Folder {}, {inside}", row.name)
                     }
                     None => {
                         icons::draw_monitor(&imp.icon, *sessions > 0);
@@ -325,6 +334,19 @@ impl TreeRow {
         imp.entry.replace(Some(entry.clone()));
         self.queue_draw();
         text
+    }
+
+    /// Whether the entry is open. Screen readers see the widget that GTK puts
+    /// around the row, not the row.
+    ///
+    /// Only for a row in a window. Before that, nobody owns the widget around
+    /// it: `parent()` would take it over and free it, and GTK would crash.
+    fn tell_screen_readers(&self) {
+        let (Some(entry), Some(around)) = (self.entry(), self.parent()) else {
+            return;
+        };
+        // Another entry may have used the widget before, so this is always set.
+        around.update_state(&[gtk::accessible::State::Expanded(entry.is_open())]);
     }
 
     fn entry(&self) -> Option<Entry> {
@@ -436,6 +458,13 @@ impl TreeView {
             };
             let entry = object.borrow::<Entry>();
             item.set_accessible_label(&row.show(&entry));
+            // GTK 4.14 does not pass the property for the level on to screen
+            // readers, but it does this text.
+            item.set_accessible_description(&format!("Level {}", entry.level()));
+            // The first time, this happens when the row gets into the window.
+            if row.root().is_some() {
+                row.tell_screen_readers();
+            }
             item.set_selectable(entry.is_selectable());
         });
         self.list.set_factory(Some(&factory));
@@ -959,6 +988,32 @@ fn place_beside(tree: &Tree, id: Id, spot: Spot, inside: bool) -> Option<Place> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn levels_count_from_the_section() {
+        let section = Entry::Section(Section {
+            server: None,
+            name: "Local".into(),
+            open: true,
+            info: String::new(),
+        });
+        let item = |depth| Entry::Item {
+            row: Row {
+                id: RowId::Local(Id::new_v4()),
+                name: "a".into(),
+                depth,
+                label: Label::None,
+                folder: None,
+                in_local: false,
+                has_address: true,
+            },
+            sessions: 0,
+        };
+        assert_eq!(section.level(), 1);
+        assert_eq!(item(0).level(), 2);
+        assert_eq!(item(3).level(), 5);
+        assert_eq!(item(u32::MAX).level(), i32::MAX);
+    }
 
     #[test]
     fn where_a_drop_lands() {
