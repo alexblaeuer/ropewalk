@@ -177,7 +177,7 @@ Offer the key types already stored for a host first. Do not offer host certifica
 - At most 5 sessions in the background connect at the same time, and the next one follows when one is connected, has failed or waits for the user. A session whose tab is selected does not wait. Questions of sessions in the background appear at once, one after the other, and name their session. The vault asks once for all that need it. After a failure nothing is tried again by itself.
 - 15-second connect timeout. Keepalive every 30 seconds, disconnect after 3 missed.
 - Request `xterm-256color` and a shell. Pass the terminal size at start and after each change.
-- When the user leaves the session, for example with `exit`, its pane closes, and the tab with its last pane. The exit status does not matter, because a shell returns that of its last command. The window stays open, and the keyboard stays where it is, unless it was in that pane.
+- When the user leaves the session, for example with `exit`, its pane closes, and the tab with its last pane. The exit status does not matter, because a shell returns that of its last command. The window stays open, and the keyboard stays where it is, unless it was in that pane. Without any pane left, it goes to the tree.
 - The pane stays open after everything else: a connection error, a shell stopped by a signal, a log that is not complete, and an end without any input in the last 30 seconds (typed, pasted or sent from the command bar). The last one is for devices that log out idle users, and for servers that refuse a user with a message right after the login. The text stays readable, the reason is shown, and Enter reconnects in the same pane.
 - "Reconnect" in the Session menu or in the header of a pane closes the session in that pane and connects again in the same pane, with its current size. "Reconnect all in tab" does this for every pane of the tab. Layout and scrollback stay, and a dimmed line with date and time shows where the new session starts. This line also appears when reconnecting with Enter, and never in a log. If a connected session is affected, one question comes first, and Enter confirms it. Disconnected panes connect again too, and those that are connecting or waiting for the user are left alone. This is never done without the user, for example after a split.
 - Key login needs the exact path of the key file (on the command line: `-i <file>`). Ropewalk never looks for keys in the usual places and does not read `~/.ssh/config`.
@@ -239,13 +239,12 @@ SSH output goes in through `feed()`. Input comes out through `connect_commit`, w
 - Closing a tab or the window with live sessions asks first.
 - Pasting text with a line break asks first and shows the text, which can be edited there. Exactly the text that is shown gets pasted, and the heading follows the number of lines. Without any text, nothing can be pasted. The dialog can be switched off in the settings.
 
-Default shortcuts **[assumed]**:
+Default shortcuts:
 
 | Action | Keys |
 |---|---|
-| New tab from selected entry | Ctrl+Shift+T |
-| Close pane | Ctrl+Shift+W |
-| Split right / down | Ctrl+Shift+E / Ctrl+Shift+O |
+| Close tab / pane | Ctrl+Shift+W / Ctrl+Shift+K |
+| Split right / down | Ctrl+Shift+O / Ctrl+Shift+E |
 | Reconnect all in tab | Ctrl+Shift+R |
 | Move between panes (terminal focused) | Alt+arrow keys |
 | Next / previous tab, going round at both ends | Ctrl+Tab / Ctrl+Shift+Tab |
@@ -253,6 +252,7 @@ Default shortcuts **[assumed]**:
 | Find in scrollback | Ctrl+Shift+F |
 | Command bar | Ctrl+Shift+B |
 | Quick connect | Ctrl+Shift+Q |
+| Open all selected entries in new tabs, also everything in selected folders (tree focused) | Ctrl+Enter |
 | New connection / New folder (tree focused) | Ctrl+N / Ctrl+Shift+N |
 | Duplicate (tree focused) | Ctrl+D |
 | Undo / redo (tree focused) | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y |
@@ -281,7 +281,7 @@ Settings: font, light/dark/system colors, scrollback lines (default 10,000), aud
 - While the box is empty, a short help text in it names the most important keys. It is never sent, and screen readers get it as well.
 - Lines are sent in order, each followed by Enter, without waiting for the previous command to finish. The text is sent exactly as it is in the box, with blank lines at the start, in the middle and at the end: "show clock" and one line break send the command and one more Enter.
 - An empty box is one blank line and sends one Enter, one line break sends two, and so on. Blank lines alone are not kept in the history.
-- While the bar is open, Ctrl+Space sends a single space without Enter, wherever the keyboard is, for example for the next page at `--More--`. With the bar hidden, or a dialog open, the key works as usual. It goes to the same targets with the same confirmation, and the text in the box stays.
+- While the bar is open, Ctrl+Space sends a single space without Enter, for example for the next page at `--More--`. This works wherever the keyboard is, except in the tree, where the key selects entries. With the bar hidden, or a dialog open, the key works as usual. It goes to the same targets with the same confirmation, and the text in the box stays.
 - The Send button states what will happen, for example "Send 3 lines to 4 sessions", or "Send Enter to 4 sessions" with an empty box.
 - Targets, in the "Send to" menu: "Active session", "Sessions in active tab" and "All sessions". The active session is the active pane of the selected tab. It changes at once with the pane or the tab, and stays the same while the keyboard is in the command bar.
 - The bar always shows the exact count. Target panes are marked, and so are the tabs that contain one, including the selected tab.
@@ -360,7 +360,7 @@ With high contrast switched on in the system, these colors replace the ones abov
 - Yellow has one meaning: this pane, or a pane in this tab, receives what the command bar sends. Do not use it for anything else except the logo and focus outline, and do not offer it as a label color.
 - Fonts: the system interface font, and the system monospace font unless the user sets another.
 - Icons where the meaning is clear: split right, split down, reconnect, close, lock, theme, new connection, new folder. Each has a tooltip and an accessible name. Text buttons for Command bar and Quick connect.
-- Controls in the main window have a short help text when hovering over them if it adds something to what is already visible: what an icon means, a key, an effect that is not obvious, a gesture such as a double-click, why a button is grayed out, or a text that is cut off. A text that only repeats the label is left out. Menu entries and the text of a terminal have none. The text fits the current state. If there is a key, it follows in brackets, written as in the menus: "Split right (Shift+Ctrl+E)". Menus, help texts and the shortcut overview take the keys from one list, `shortcuts.rs`. Security notes stay visible and are never only in a help text, and help texts never contain secrets.
+- Controls in the main window have a short help text when hovering over them if it adds something to what is already visible: what an icon means, a key, an effect that is not obvious, a gesture such as a double-click, why a button is grayed out, or a text that is cut off. A text that only repeats the label is left out. Menu entries and the text of a terminal have none. The text fits the current state. If there is a key, it follows in brackets, written as in the menus: "Split right (Shift+Ctrl+O)". Menus, help texts and the shortcut overview take the keys from one list, `shortcuts.rs`. Security notes stay visible and are never only in a help text, and help texts never contain secrets.
 - State is never shown by color alone: "active", "logging" and "disconnected" also appear as text in the pane header.
 
 ## 11. Inherited settings

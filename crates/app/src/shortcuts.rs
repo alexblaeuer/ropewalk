@@ -11,17 +11,13 @@ use crate::safe::Safe;
 /// Action of the window, key, and what it does. The window takes its shortcuts
 /// from here.
 pub const OF_THE_WINDOW: [(&str, &str, &str); 10] = [
-    (
-        "open-selected",
-        "<Control><Shift>t",
-        "Open the selected entry in a new tab",
-    ),
     ("quick-connect", "<Control><Shift>q", "Quick connect"),
     ("next-tab", "<Control>Tab", "Next tab"),
     ("previous-tab", "<Control><Shift>Tab", "Previous tab"),
-    ("close-pane", "<Control><Shift>w", "Close pane"),
-    ("split-right", "<Control><Shift>e", "Split right"),
-    ("split-down", "<Control><Shift>o", "Split down"),
+    ("close-active-tab", "<Control><Shift>w", "Close tab"),
+    ("close-pane", "<Control><Shift>k", "Close pane"),
+    ("split-right", "<Control><Shift>o", "Split right"),
+    ("split-down", "<Control><Shift>e", "Split down"),
     ("reconnect-tab", "<Control><Shift>r", "Reconnect all in tab"),
     ("find", "<Control><Shift>f", "Find in scrollback"),
     (
@@ -34,7 +30,12 @@ pub const OF_THE_WINDOW: [(&str, &str, &str); 10] = [
 /// The same for keys that work only while the tree has the keyboard. In a
 /// terminal they belong to the program inside. If an action has several keys,
 /// they follow each other and the first one is shown in menus.
-const OF_THE_TREE: [(&str, &str, &str); 8] = [
+const OF_THE_TREE: [(&str, &str, &str); 9] = [
+    (
+        "open-selected",
+        "<Control>Return",
+        "Open all selected entries in new tabs",
+    ),
     ("new-connection", "<Control>n", "New connection"),
     ("new-folder", "<Control><Shift>n", "New folder"),
     ("edit-selected", "F2", "Edit"),
@@ -97,6 +98,10 @@ const ELSEWHERE: [Group; 6] = [
         &[
             (&["Return"], "Open in a new tab"),
             (&[CLOSE_FOLDER, OPEN_FOLDER], "Close or open a folder"),
+            (
+                &["<Control>space"],
+                "Select the entry as well, or no longer",
+            ),
             (&["<Shift>F10"], "Menu of the entry"),
         ],
     ),
@@ -126,6 +131,20 @@ pub fn key_text(key: &str) -> String {
             gtk::accelerator_get_label(key, modifiers).replace("Return", "Enter")
         }
         None => key.to_owned(),
+    }
+}
+
+/// GTK writes the keys in menus itself, and calls Enter "Return".
+pub fn name_keys_in_menu(menu: &impl IsA<gtk::Widget>) {
+    let mut next = menu.first_child();
+    while let Some(widget) = next {
+        match widget.downcast_ref::<gtk::Label>() {
+            Some(label) if label.text().ends_with("+Return") => {
+                label.set_text(&label.text().replace("Return", "Enter"));
+            }
+            _ => name_keys_in_menu(&widget),
+        }
+        next = widget.next_sibling();
     }
 }
 
@@ -220,6 +239,7 @@ pub fn undo_in_tree() -> String {
 pub fn tree_action(key: gdk::Key, modifiers: gdk::ModifierType) -> Option<&'static str> {
     let key = match key {
         gdk::Key::KP_Delete => gdk::Key::Delete,
+        gdk::Key::KP_Enter | gdk::Key::ISO_Enter => gdk::Key::Return,
         // As with Shift or Caps Lock.
         key => key.to_lower(),
     };
@@ -227,6 +247,14 @@ pub fn tree_action(key: gdk::Key, modifiers: gdk::ModifierType) -> Option<&'stat
     let mut all = OF_THE_TREE.iter();
     all.find(|(_, key, _)| gtk::accelerator_parse(*key) == pressed)
         .map(|(action, _, _)| *action)
+}
+
+/// Whether a pressed key is one of the window, compared as GTK does it.
+pub fn is_of_the_window(event: &gdk::KeyEvent) -> bool {
+    OF_THE_WINDOW.iter().any(|(_, key, _)| {
+        gtk::accelerator_parse(*key)
+            .is_some_and(|(key, modifiers)| event.matches(key, modifiers) != gdk::KeyMatch::None)
+    })
 }
 
 /// A help text followed by the keys of an action, if it has any.
@@ -274,6 +302,7 @@ mod tests {
     fn finds_the_key_of_an_action() {
         assert_eq!(tree_key("new-folder"), Some("<Control><Shift>n"));
         assert_eq!(tree_key("redo"), Some("<Control><Shift>z"));
+        assert_eq!(tree_key("open-selected"), Some("<Control>Return"));
         assert_eq!(tree_key("quick-connect"), None);
         assert_eq!(
             find(&OF_THE_WINDOW, "quick-connect"),

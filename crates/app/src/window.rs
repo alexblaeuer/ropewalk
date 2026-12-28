@@ -29,9 +29,11 @@ const GOODBYE: Duration = Duration::from_secs(3);
 type Run<T> = fn(&Rc<T>);
 
 /// Actions that need a pane to act on.
-const PANE_ACTIONS: [(&str, Run<Workspace>); 6] = [
+const PANE_ACTIONS: [(&str, Run<Workspace>); 7] = [
     ("find", Workspace::find),
     ("close-pane", Workspace::close_active),
+    // Not "close-tab", which is for the tab whose menu was opened.
+    ("close-active-tab", |workspace| workspace.close_active_tab()),
     ("split-right", |workspace| {
         workspace.split_active(Side::Right);
     }),
@@ -285,7 +287,16 @@ fn menu_bar(library: &Library) -> gtk::PopoverMenuBar {
         ("About Ropewalk", "win.about"),
     ]);
     bar.append_submenu(Some("Help"), &help);
-    gtk::PopoverMenuBar::from_model(Some(&bar))
+    let bar = gtk::PopoverMenuBar::from_model(Some(&bar));
+    // GTK builds the entries again later, so this waits until a menu opens.
+    let mut item = bar.first_child();
+    while let Some(widget) = item {
+        if let Some(menu) = widget.last_child().and_downcast::<gtk::PopoverMenu>() {
+            menu.connect_map(shortcuts::name_keys_in_menu);
+        }
+        item = widget.next_sibling();
+    }
+    bar
 }
 
 /// Entries with their action. GTK adds the shortcuts of the window. Keys that
@@ -409,15 +420,19 @@ fn add_actions(
     }
     enable(window, &PANE_ACTIONS.map(|a| a.0), false);
     // Not an action, because with the bar closed the key belongs to the
-    // program in the terminal.
+    // program in the terminal. The tree selects with it.
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let weak = Rc::downgrade(workspace);
+    let (weak, tree) = (Rc::downgrade(workspace), Rc::downgrade(panel));
     keys.connect_key_pressed(move |_, key, _, modifiers| {
         use gdk::ModifierType as M;
         let held = modifiers & (M::SHIFT_MASK | M::CONTROL_MASK | M::ALT_MASK);
         let space = matches!(key, gdk::Key::space | gdk::Key::KP_Space);
-        if space && held == M::CONTROL_MASK && weak.upgrade().is_some_and(|w| w.send_space()) {
+        if space
+            && held == M::CONTROL_MASK
+            && !tree.upgrade().is_some_and(|tree| tree.has_focus())
+            && weak.upgrade().is_some_and(|w| w.send_space())
+        {
             glib::Propagation::Stop
         } else {
             glib::Propagation::Proceed
