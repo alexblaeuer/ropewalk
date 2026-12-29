@@ -545,6 +545,10 @@ menubar {{ background: none; box-shadow: none; }}
 .config-page {{ background: {panel}; }}
 .config-page list.boxed-list {{ border: 1px solid {line}; box-shadow: none; }}
 .config-page row .subtitle, .config-page row .dim-label {{ color: {text_secondary}; opacity: 1; }}
+.in-row {{ margin: 12px; }}
+row dropdown.value > button {{ background: none; box-shadow: none; font-weight: normal; }}
+row dropdown.value > button:hover {{ background: alpha(currentColor, 0.07); }}
+.config-page row textview, .config-page row textview > text {{ background: none; }}
 .config-bottom {{ background: {window}; border-top: 1px solid {line}; padding: 8px 16px; min-height: 34px; }}
 dialog.about headerbar {{ border-bottom: none; }}
 .preview {{ background: {window}; border-radius: 6px; padding: 8px 12px; }}

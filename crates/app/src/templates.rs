@@ -8,11 +8,9 @@ use gtk::{glib, pango};
 use ropewalk_core::template::{Template, TemplateError, check_all};
 use ropewalk_core::tree::{Id, TreeError};
 
+use crate::config_window::{ConfigWindow, Problem, Saving, entry_row, group};
 use crate::dialogs::{self, CANCEL, CONTINUE};
-use crate::edit_dialog::{
-    entry, error_label, grid, grid_row, note, read_port, save_dialog, scrolled, text_of, text_view,
-    with_footer,
-};
+use crate::edit_dialog::{note, notes_group, port, port_row, show_error, text_of, text_view};
 use crate::safe::Safe;
 use crate::settings_fields::{Above, Purpose, SettingsFields};
 use crate::words;
@@ -70,7 +68,7 @@ async fn edit(
 ) -> Option<(Id, String)> {
     loop {
         let editor = Editor::new(heading, remark, template, safe);
-        if safe.ask(editor.dialog.clone(), over).await != CONTINUE {
+        if safe.ask(editor.window.clone(), over).await != CONTINUE {
             return None;
         }
         let (all, changed) = editor.read().ok()?;
@@ -294,25 +292,24 @@ impl Manager {
 // One template
 
 struct Editor {
-    dialog: adw::AlertDialog,
+    window: Rc<ConfigWindow>,
     id: Id,
     safe: Rc<Safe>,
-    name: gtk::Entry,
-    port: gtk::Entry,
+    name: adw::EntryRow,
+    port: adw::SpinRow,
     settings: Rc<SettingsFields>,
     notes: gtk::TextView,
-    error: gtk::Label,
 }
 
 impl Editor {
     fn new(heading: &str, remark: Option<&str>, template: Template, safe: &Rc<Safe>) -> Rc<Self> {
         let tree = safe.library.tree();
         let editor = Rc::new_cyclic(|weak: &Weak<Self>| Self {
-            dialog: save_dialog(heading, remark),
+            window: ConfigWindow::new(heading),
             id: template.id,
             safe: safe.clone(),
-            name: entry(&template.name),
-            port: entry(&template.port.to_string()),
+            name: entry_row("Template name", &template.name),
+            port: port_row(template.port),
             settings: SettingsFields::new(&tree, safe, Purpose::Template, &template.settings, {
                 let weak = weak.clone();
                 move || {
@@ -322,36 +319,29 @@ impl Editor {
                 }
             }),
             notes: text_view(&template.notes),
-            error: error_label(),
         });
-        editor
-            .notes
-            .update_property(&[gtk::accessible::Property::Label("Notes")]);
-        let mut rows: Vec<(&str, gtk::Widget)> = vec![
-            ("Template name", editor.name.clone().upcast()),
-            ("Port", editor.port.clone().upcast()),
-        ];
-        rows.extend(editor.settings.rows());
-        rows.push(("Notes", scrolled(&editor.notes).upcast()));
+        let mut page: Vec<gtk::Widget> = Vec::new();
+        if let Some(remark) = remark {
+            page.push(note(remark).upcast());
+        }
+        page.push(group(
+            "",
+            &[editor.name.upcast_ref(), editor.port.upcast_ref()],
+        ));
+        page.push(notes_group(&editor.notes));
         let hint = "“From folder” means the folder of the new connection. Its name and host are \
                     entered when it is created.";
-        rows.push(("", note(hint).upcast()));
-        let grid = grid();
-        for (row, (text, widget)) in (0..).zip(rows) {
-            grid_row(&grid, row, text, &widget);
-        }
-        for entry in [&editor.name, &editor.port] {
-            let weak = Rc::downgrade(&editor);
-            entry.connect_changed(move |_| {
-                if let Some(editor) = weak.upgrade() {
-                    editor.refresh();
-                }
-            });
-        }
+        page.push(note(hint).upcast());
+        editor.window.add("General", "go-home-symbolic", &page);
+        editor.settings.add_to(&editor.window);
+        let weak = Rc::downgrade(&editor);
+        editor.name.connect_changed(move |_| {
+            if let Some(editor) = weak.upgrade() {
+                editor.refresh();
+            }
+        });
         editor.refresh();
-        let content = with_footer(&grid, &[&editor.error]);
-        editor.dialog.set_extra_child(Some(&content));
-        editor.dialog.set_focus(Some(&editor.name));
+        editor.window.set_focus(&editor.name);
         editor
     }
 
@@ -360,7 +350,7 @@ impl Editor {
         let template = Template {
             id: self.id,
             name: self.name.text().trim().to_owned(),
-            port: read_port(&self.port).map_err(TreeError::from)?,
+            port: port(&self.port),
             notes: text_of(&self.notes),
             settings: self.settings.read()?,
         };
@@ -375,14 +365,29 @@ impl Editor {
 
     fn refresh(&self) {
         self.settings.refresh(Above::Unknown);
+        self.settings.count_in(&self.window);
         let result = self.read();
-        self.dialog.set_response_enabled(CONTINUE, result.is_ok());
-        let text = match result {
+        show_error(&self.name, matches!(result, Err(TemplateError::SameName)));
+        self.window.set_saving(match result {
+            Ok(_) => Saving::Ready,
             // Not a mistake, only not filled in yet.
-            Ok(_) | Err(TemplateError::Content(TreeError::NoName)) => String::new(),
-            Err(error) => error.to_string(),
+            Err(TemplateError::Content(TreeError::NoName)) => Saving::Later("Enter a name first"),
+            Err(error) => Saving::Wrong(self.problem(&error)),
+        });
+    }
+
+    fn problem(&self, error: &TemplateError) -> Problem {
+        let in_settings = match error {
+            TemplateError::Content(error) => self.settings.problem(error),
+            TemplateError::SameName | TemplateError::SameId => None,
         };
-        self.error.set_visible(!text.is_empty());
-        self.error.set_label(&text);
+        in_settings.unwrap_or_else(|| Problem {
+            text: error.to_string(),
+            category: 0,
+            widget: match error {
+                TemplateError::Content(TreeError::LongNotes) => self.notes.clone().upcast(),
+                _ => self.name.clone().upcast(),
+            },
+        })
     }
 }

@@ -5,12 +5,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use adw::prelude::*;
 use gtk::glib;
-use gtk::prelude::*;
 use ropewalk_core::settings::Login;
 use ropewalk_core::tree::Id;
 use ropewalk_core::vault::{Credential, Status};
 
+use crate::config_window::{choice_row, control_row, show_as_value};
 use crate::edit_dialog::{drop_down, note};
 use crate::library::agent_socket;
 use crate::safe::Safe;
@@ -81,6 +82,15 @@ impl CredentialPicker {
             picker.is_some()
         });
         picker
+    }
+
+    /// The same as a row of a configuration window.
+    pub fn row(&self) -> adw::ActionRow {
+        show_as_value(&self.list);
+        self.button.set_valign(gtk::Align::Center);
+        let row = control_row("Credential", "", &self.root);
+        row.set_activatable_widget(Some(&self.list));
+        row
     }
 
     pub fn chosen(&self) -> Option<Id> {
@@ -156,12 +166,12 @@ impl CredentialPicker {
     }
 }
 
-/// The login that belongs to one entry, in words, and a button to enter it.
+/// A row with the login that belongs to one entry, in words, and a button to
+/// enter it.
 pub struct OwnLogin {
-    pub root: gtk::Box,
+    pub root: adw::ActionRow,
     safe: Rc<Safe>,
     chosen: Cell<Option<Id>>,
-    text: gtk::Label,
     /// "Enter…", "Change…" or "Unlock…"
     button: gtk::Button,
     changed: Changed,
@@ -169,17 +179,14 @@ pub struct OwnLogin {
 
 impl OwnLogin {
     pub fn new(safe: &Rc<Safe>, changed: impl Fn() + 'static) -> Rc<Self> {
+        let button = gtk::Button::builder().valign(gtk::Align::Center).build();
         let own = Rc::new(Self {
-            root: gtk::Box::builder().spacing(6).build(),
+            root: control_row("Own login", "", &button),
             safe: safe.clone(),
             chosen: Cell::default(),
-            text: note(""),
-            button: gtk::Button::new(),
+            button,
             changed: Box::new(changed),
         });
-        own.text.set_hexpand(true);
-        own.root.append(&own.text);
-        own.root.append(&own.button);
         own.show();
         let weak = Rc::downgrade(&own);
         own.button.connect_clicked(move |_| {
@@ -216,7 +223,7 @@ impl OwnLogin {
             Some(id) => words::login(&Login::Own { id }, &self.safe.vault),
             None => "Not entered yet.".into(),
         };
-        self.text.set_label(&text);
+        self.root.set_subtitle(&text);
         self.button.set_label(match self.chosen.get() {
             _ if self.is_locked() => "Unlock…",
             Some(_) => "Change…",
@@ -241,29 +248,25 @@ impl OwnLogin {
     }
 }
 
-/// A list of the keys in the SSH agent.
+/// A row with a list of the keys in the SSH agent.
 pub struct AgentPicker {
-    pub root: gtk::Box,
+    /// It also says why there are no keys.
+    pub root: adw::ActionRow,
     list: gtk::DropDown,
     /// What the list contains. The first entry stands for any key.
     keys: RefCell<Vec<Option<String>>>,
-    /// Why there are no keys.
-    problem: gtk::Label,
     asked: Cell<bool>,
 }
 
 impl AgentPicker {
     pub fn new(chosen: Option<String>) -> Rc<Self> {
+        let list = drop_down(&[]);
         let picker = Rc::new(Self {
-            root: gtk::Box::new(gtk::Orientation::Vertical, 4),
-            list: drop_down(&[]),
+            root: choice_row("Key", "", &list),
+            list,
             keys: RefCell::default(),
-            problem: note(""),
             asked: Cell::default(),
         });
-        picker.problem.set_visible(false);
-        picker.root.append(&picker.list);
-        picker.root.append(&picker.problem);
         picker.show(chosen, &[]);
         picker
     }
@@ -329,8 +332,7 @@ impl AgentPicker {
                 }
                 Err(error) => Some(error.to_string()),
             };
-            picker.problem.set_visible(problem.is_some());
-            picker.problem.set_label(&problem.unwrap_or_default());
+            picker.root.set_subtitle(&problem.unwrap_or_default());
         });
     }
 }

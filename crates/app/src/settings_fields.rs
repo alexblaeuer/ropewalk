@@ -4,8 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
+use adw::prelude::*;
 use gtk::glib;
-use gtk::prelude::*;
+use ropewalk_core::AddressError;
 use ropewalk_core::algorithms::{Algorithms, Strength};
 use ropewalk_core::inventory::Remote;
 use ropewalk_core::settings::{
@@ -14,16 +15,18 @@ use ropewalk_core::settings::{
 };
 use ropewalk_core::tree::{Id, Tree, TreeError};
 
-use crate::edit_dialog::{drop_down, entry, note, scrolled, text_of, text_view};
+use crate::config_window::{
+    ConfigWindow, Problem, choice_row, entry_row, group, switch_row, wide_row,
+};
+use crate::edit_dialog::{drop_down, note, text_of, text_view};
 use crate::method_picker::MethodPicker;
 use crate::pickers::{AgentPicker, CredentialPicker, OwnLogin};
 use crate::safe::Safe;
 use crate::words;
 
 pub const LEAVE_UNCHANGED: &str = "Leave unchanged";
-pub const WHEN_IT_APPLIES: &str = "Label, colors and highlighting change at once in open \
-                                   sessions. Everything else applies the next time a session \
-                                   connects.";
+const AT_NEXT_CONNECT: &str = "Applies the next time a session connects.";
+const AT_ONCE: &str = "Applies at once, also in open sessions.";
 
 // Places in the lists, counted from "From folder".
 const FROM_FOLDER: u32 = 0;
@@ -40,7 +43,7 @@ const NO_LABEL: u32 = 1;
 const OWN_LABEL: u32 = 2;
 
 const NOT_SET: &str = "Not set";
-/// A longer name would make the dialog too wide.
+/// A longer name would leave no room for the value.
 const MAX_ORIGIN_CHARS: usize = 30;
 
 const LOGGING: [(Logging, &str); 3] = [
@@ -48,6 +51,51 @@ const LOGGING: [(Logging, &str); 3] = [
     (Logging::Plain, "Plain text"),
     (Logging::Raw, "Raw"),
 ];
+
+/// The categories, in the order of the sidebar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Category {
+    Login,
+    Connection,
+    Logging,
+    Appearance,
+}
+
+impl Category {
+    const ALL: [Self; 4] = [
+        Self::Login,
+        Self::Connection,
+        Self::Logging,
+        Self::Appearance,
+    ];
+
+    fn of(field: Field) -> Self {
+        match field {
+            Field::Login => Self::Login,
+            Field::Jump | Field::Algorithms | Field::Commands => Self::Connection,
+            Field::Logging => Self::Logging,
+            Field::Label | Field::Colors | Field::Highlight => Self::Appearance,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Login => "Login",
+            Self::Connection => "Connection",
+            Self::Logging => "Logging",
+            Self::Appearance => "Appearance",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Login => "dialog-password-symbolic",
+            Self::Connection => "network-server-symbolic",
+            Self::Logging => "text-x-generic-symbolic",
+            Self::Appearance => "applications-graphics-symbolic",
+        }
+    }
+}
 
 /// What the fields are for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -89,12 +137,10 @@ impl Inherited {
         }
     }
 
-    /// "From Zurich"
-    fn origin(&self, field: Field) -> String {
-        match self.from.iter().find(|(other, _)| *other == field) {
-            Some((_, name)) => format!("From {}", words::shortened(name, MAX_ORIGIN_CHARS)),
-            None => NOT_SET.into(),
-        }
+    fn origin(&self, field: Field) -> Option<&str> {
+        let mut from = self.from.iter();
+        let found = from.find(|(other, _)| *other == field)?;
+        Some(&found.1)
     }
 }
 
@@ -104,9 +150,14 @@ pub struct SettingsFields {
     before: u32,
     tree: Arc<Tree>,
     safe: Rc<Safe>,
+    /// The row with the list of each setting.
+    rows: Vec<(Field, adw::ActionRow)>,
+    /// The place of the first category in the window.
+    first: Cell<usize>,
     login: gtk::DropDown,
-    user: gtk::Entry,
+    user: adw::EntryRow,
     credential: Rc<CredentialPicker>,
+    credential_row: adw::ActionRow,
     own_login: Rc<OwnLogin>,
     agent_key: Rc<AgentPicker>,
     /// What the list of jump hosts contains after "From folder".
@@ -114,21 +165,21 @@ pub struct SettingsFields {
     jump: gtk::DropDown,
     algorithms: gtk::DropDown,
     methods: Rc<MethodPicker>,
+    methods_row: adw::PreferencesRow,
     methods_note: gtk::Label,
     commands: gtk::DropDown,
     lines: gtk::TextView,
-    lines_box: gtk::ScrolledWindow,
+    lines_row: adw::PreferencesRow,
     lines_note: gtk::Label,
     /// Only there for lines from an import that were not confirmed yet.
-    lines_on: gtk::CheckButton,
+    lines_on: adw::SwitchRow,
     imported_lines: Cell<bool>,
     logging: gtk::DropDown,
     log_note: gtk::Label,
     label: gtk::DropDown,
-    label_text: gtk::Entry,
+    label_text: adw::EntryRow,
     label_color: gtk::DropDown,
-    /// Text and color.
-    own_label: gtk::Box,
+    label_color_row: adw::ActionRow,
     colors: gtk::DropDown,
     /// What the list of highlight sets contains after "From folder".
     highlights: RefCell<Vec<Highlight>>,
@@ -165,95 +216,105 @@ impl SettingsFields {
             let names: Vec<_> = names.iter().map(String::as_str).collect();
             list(&names)
         };
+        let notify = |weak: &Weak<Self>| {
+            let weak = weak.clone();
+            move || {
+                if let Some(fields) = weak.upgrade() {
+                    (fields.changed)();
+                }
+            }
+        };
+        let login = {
+            let mut names = vec!["Ask at each connect", "SSH agent", "Saved credential"];
+            if matches!(purpose, Purpose::Item(_) | Purpose::Inventory) {
+                names.push("Own login");
+            }
+            list(&names)
+        };
+        let algorithms = {
+            let mut names = Strength::ALL.map(words::weakest_allowed).to_vec();
+            names.push("Own selection");
+            list(&names)
+        };
+        let (jump, highlight) = (refs(&jump_names), refs(&highlight_names));
+        let commands = list(&["None", "These lines"]);
+        let logging = list(&LOGGING.map(|(_, name)| name));
+        let label = list(&["None", "Own label"]);
+        let colors = list(&Scheme::ALL.map(words::scheme));
+        let rows = [
+            (Field::Login, "Method", &login),
+            (Field::Jump, "Jump host", &jump),
+            (Field::Algorithms, "Algorithms", &algorithms),
+            (Field::Commands, "Commands", &commands),
+            (Field::Logging, "Logging", &logging),
+            (Field::Label, "Label", &label),
+            (Field::Colors, "Colors", &colors),
+            (Field::Highlight, "Highlighting", &highlight),
+        ];
+        let rows = rows.map(|(field, title, list)| (field, choice_row(title, "", list)));
+
         let lines = text_view("");
         lines.set_monospace(true);
-        let fields = Rc::new_cyclic(|weak: &Weak<Self>| Self {
-            purpose,
-            before: several.into(),
-            tree: tree.clone(),
-            safe: safe.clone(),
-            login: {
-                let mut names = vec!["Ask at each connect", "SSH agent", "Saved credential"];
-                if matches!(purpose, Purpose::Item(_) | Purpose::Inventory) {
-                    names.push("Own login");
-                }
-                list(&names)
-            },
-            user: entry(""),
-            credential: CredentialPicker::new(
-                safe,
-                match &settings.login {
-                    Some(Login::Credential { id }) => Some(*id),
-                    _ => None,
-                },
-                {
-                    let weak = weak.clone();
-                    move || {
-                        if let Some(fields) = weak.upgrade() {
-                            (fields.changed)();
-                        }
-                    }
-                },
-            ),
-            own_login: OwnLogin::new(safe, {
-                let weak = weak.clone();
-                move || {
-                    if let Some(fields) = weak.upgrade() {
-                        (fields.changed)();
-                    }
-                }
-            }),
-            agent_key: AgentPicker::new(None),
-            jump: refs(&jump_names),
-            jumps: RefCell::new(jumps),
-            algorithms: {
-                let mut names = Strength::ALL.map(words::weakest_allowed).to_vec();
-                names.push("Own selection");
-                list(&names)
-            },
-            methods: MethodPicker::new({
-                let weak = weak.clone();
-                move || {
-                    if let Some(fields) = weak.upgrade() {
-                        (fields.changed)();
-                    }
-                }
-            }),
-            methods_note: note(words::WEAK_IS_RISKY),
-            commands: list(&["None", "These lines"]),
-            lines_box: scrolled(&lines),
-            lines,
-            lines_note: note(words::COMMANDS_ARE_READABLE),
-            imported_lines: Cell::default(),
-            lines_on: gtk::CheckButton::with_label("Send these imported lines"),
-            logging: list(&LOGGING.map(|(_, name)| name)),
-            log_note: note(words::LOGS_ARE_PRIVATE),
-            label: list(&["None", "Own label"]),
-            label_text: gtk::Entry::builder()
-                .hexpand(true)
-                .activates_default(true)
-                .max_length(MAX_LABEL_CHARS as i32)
-                .placeholder_text("For example PRODUCTION")
-                .build(),
-            label_color: drop_down(&LabelColor::ALL.map(words::label_color)),
-            own_label: gtk::Box::builder().spacing(6).build(),
-            colors: list(&Scheme::ALL.map(words::scheme)),
-            highlight: refs(&highlight_names),
-            highlights: RefCell::new(highlights),
-            changed: Box::new(changed),
-        });
-        fields.own_label.append(&fields.label_text);
-        fields.own_label.append(&fields.label_color);
-        for (widget, name) in [
-            (
-                fields.lines.upcast_ref::<gtk::Widget>(),
-                "Commands after login",
-            ),
-            (fields.label_text.upcast_ref(), "Text of the label"),
-            (fields.label_color.upcast_ref(), "Color of the label"),
-        ] {
-            widget.update_property(&[gtk::accessible::Property::Label(name)]);
+        lines.update_property(&[gtk::accessible::Property::Label("Commands after login")]);
+        let lines_view = gtk::ScrolledWindow::builder()
+            .child(&lines)
+            .min_content_height(96)
+            .max_content_height(96)
+            .build();
+        let label_text = entry_row("Text of the label, for example PRODUCTION", "");
+        if let Some(text) = label_text.delegate().and_downcast::<gtk::Text>() {
+            text.set_max_length(MAX_LABEL_CHARS as i32);
         }
+        let label_color = drop_down(&LabelColor::ALL.map(words::label_color));
+        let fields = Rc::new_cyclic(|weak: &Weak<Self>| {
+            let chosen = match &settings.login {
+                Some(Login::Credential { id }) => Some(*id),
+                _ => None,
+            };
+            let credential = CredentialPicker::new(safe, chosen, notify(weak));
+            let methods = MethodPicker::new(notify(weak));
+            methods.root.add_css_class("in-row");
+            Self {
+                purpose,
+                before: several.into(),
+                tree: tree.clone(),
+                safe: safe.clone(),
+                rows: rows.into(),
+                first: Cell::default(),
+                login,
+                user: entry_row("User name", ""),
+                credential_row: credential.row(),
+                credential,
+                own_login: OwnLogin::new(safe, notify(weak)),
+                agent_key: AgentPicker::new(None),
+                jump,
+                jumps: RefCell::new(jumps),
+                algorithms,
+                methods_row: wide_row(&methods.root),
+                methods,
+                methods_note: note(words::WEAK_IS_RISKY),
+                commands,
+                lines_row: wide_row(&lines_view),
+                lines,
+                lines_note: note(words::COMMANDS_ARE_READABLE),
+                imported_lines: Cell::default(),
+                lines_on: switch_row(
+                    "Send these imported lines",
+                    "They come from an import and run on the server.",
+                    true,
+                ),
+                logging,
+                log_note: note(words::LOGS_ARE_PRIVATE),
+                label,
+                label_text,
+                label_color_row: choice_row("Color of the label", "", &label_color),
+                label_color,
+                colors,
+                highlight,
+                highlights: RefCell::new(highlights),
+                changed: Box::new(changed),
+            }
+        });
         if !several {
             fields.fill(settings);
         }
@@ -261,29 +322,146 @@ impl SettingsFields {
         fields
     }
 
-    /// The widgets with their names, from top to bottom.
-    pub fn rows(&self) -> Vec<(&'static str, gtk::Widget)> {
-        vec![
-            ("Login", self.login.clone().upcast()),
-            ("User name", self.user.clone().upcast()),
-            ("Key", self.agent_key.root.clone().upcast()),
-            ("Credential", self.credential.root.clone().upcast()),
-            ("Own login", self.own_login.root.clone().upcast()),
-            ("Jump host", self.jump.clone().upcast()),
-            ("Algorithms", self.algorithms.clone().upcast()),
-            ("", self.methods.root.clone().upcast()),
-            ("", self.methods_note.clone().upcast()),
-            ("Logging", self.logging.clone().upcast()),
-            ("", self.log_note.clone().upcast()),
-            ("After login", self.commands.clone().upcast()),
-            ("", self.lines_box.clone().upcast()),
-            ("", self.lines_on.clone().upcast()),
-            ("", self.lines_note.clone().upcast()),
-            ("Label", self.label.clone().upcast()),
-            ("", self.own_label.clone().upcast()),
-            ("Colors", self.colors.clone().upcast()),
-            ("Highlighting", self.highlight.clone().upcast()),
-        ]
+    fn row(&self, field: Field) -> &gtk::Widget {
+        let mut rows = self.rows.iter();
+        // Each field has a row.
+        let row = rows.find(|(other, _)| *other == field);
+        row.map_or(self.user.upcast_ref(), |(_, row)| row.upcast_ref())
+    }
+
+    /// The first control.
+    pub fn first(&self) -> gtk::Widget {
+        self.login.clone().upcast()
+    }
+
+    /// Adds the categories to a window, after those that it has already.
+    pub fn add_to(&self, window: &ConfigWindow) {
+        let places = Category::ALL
+            .map(|category| window.add(category.name(), category.icon(), &self.page(category)));
+        self.first.set(places[0]);
+    }
+
+    /// What belongs to a category, from top to bottom.
+    fn page(&self, category: Category) -> Vec<gtk::Widget> {
+        let mut page = match category {
+            Category::Login => vec![group(
+                "",
+                &[
+                    self.row(Field::Login),
+                    self.user.upcast_ref(),
+                    self.agent_key.root.upcast_ref(),
+                    self.credential_row.upcast_ref(),
+                    self.own_login.root.upcast_ref(),
+                ],
+            )],
+            Category::Connection => vec![
+                group(
+                    "Route",
+                    &[
+                        self.row(Field::Jump),
+                        self.row(Field::Algorithms),
+                        self.methods_row.upcast_ref(),
+                    ],
+                ),
+                self.methods_note.clone().upcast(),
+                group(
+                    "After login",
+                    &[
+                        self.row(Field::Commands),
+                        self.lines_row.upcast_ref(),
+                        self.lines_on.upcast_ref(),
+                    ],
+                ),
+                self.lines_note.clone().upcast(),
+            ],
+            Category::Logging => vec![
+                group("", &[self.row(Field::Logging)]),
+                self.log_note.clone().upcast(),
+            ],
+            Category::Appearance => vec![
+                group(
+                    "Label",
+                    &[
+                        self.row(Field::Label),
+                        self.label_text.upcast_ref(),
+                        self.label_color_row.upcast_ref(),
+                    ],
+                ),
+                group(
+                    "Terminal",
+                    &[self.row(Field::Colors), self.row(Field::Highlight)],
+                ),
+            ],
+        };
+        // A template does not apply to any session.
+        if self.purpose != Purpose::Template {
+            let when = match category {
+                Category::Appearance => AT_ONCE,
+                _ => AT_NEXT_CONNECT,
+            };
+            page.push(note(when).upcast());
+        }
+        page
+    }
+
+    /// All rows below each other, for a dialog without categories.
+    pub fn all(&self) -> Vec<gtk::Widget> {
+        let pages = Category::ALL.into_iter();
+        pages.flat_map(|category| self.page(category)).collect()
+    }
+
+    /// Where to correct a mistake that `read` or a check of the result found.
+    /// `None` if it is not in these fields.
+    pub fn problem(&self, error: &TreeError) -> Option<Problem> {
+        let mut text = error.to_string();
+        let (category, widget): (_, &gtk::Widget) = match error {
+            TreeError::NoCredential => (Category::Login, self.credential_row.upcast_ref()),
+            TreeError::NoOwnLogin => (Category::Login, self.own_login.root.upcast_ref()),
+            TreeError::OwnLoginInTemplate => (Category::Login, self.login.upcast_ref()),
+            TreeError::Address(AddressError::MissingUser) => {
+                text = "Enter the user name.".into();
+                (Category::Login, self.user.upcast_ref())
+            }
+            TreeError::Address(AddressError::BadUser) => (Category::Login, self.user.upcast_ref()),
+            TreeError::Address(AddressError::BadFingerprint) => {
+                (Category::Login, self.agent_key.root.upcast_ref())
+            }
+            TreeError::NoJump
+            | TreeError::JumpLoop(_)
+            | TreeError::ManyJumps(_)
+            | TreeError::LostJump(_)
+            | TreeError::LostInventoryJump(_) => (Category::Connection, self.jump.upcast_ref()),
+            TreeError::NoMethod(_) => (Category::Connection, self.methods_row.upcast_ref()),
+            TreeError::BadCommands => (Category::Connection, self.lines.upcast_ref()),
+            TreeError::BadLabel => (Category::Appearance, self.label_text.upcast_ref()),
+            _ => return None,
+        };
+        Some(Problem {
+            text,
+            category: self.first.get() + category as usize,
+            widget: widget.clone(),
+        })
+    }
+
+    /// Shows in the sidebar how many settings are not inherited.
+    pub fn count_in(&self, window: &ConfigWindow) {
+        for category in Category::ALL {
+            let fields = Field::ALL.into_iter();
+            let own = fields.filter(|field| {
+                let list = self.list(*field);
+                Category::of(*field) == category
+                    && match self.purpose {
+                        Purpose::Several => list.selected() >= self.before,
+                        _ => self.place(list) != FROM_FOLDER,
+                    }
+            });
+            let text = match (own.count(), self.purpose) {
+                (0, _) => String::new(),
+                (count, Purpose::Several) => words::count(count, "change"),
+                (count, _) => format!("{count} set here"),
+            };
+            window.set_remark(self.first.get() + category as usize, &text);
+        }
     }
 
     fn follow_changes(self: &Rc<Self>) {
@@ -302,7 +480,7 @@ impl SettingsFields {
             }
         });
         let weak = Rc::downgrade(self);
-        self.lines_on.connect_toggled(move |_| {
+        self.lines_on.connect_active_notify(move |_| {
             if let Some(fields) = weak.upgrade() {
                 (fields.changed)();
             }
@@ -562,42 +740,63 @@ impl SettingsFields {
 
     /// Shows what is inherited, and only the fields that are needed.
     pub fn refresh(&self, above: Above) {
-        for field in Field::ALL {
-            let from = match &above {
-                Above::Folder(None) => NOT_SET.into(),
-                Above::Folder(Some(_)) | Above::Unknown => "From folder".into(),
-                Above::Inventory(inherited) => inherited.origin(field),
-            };
-            let value = match &above {
-                Above::Unknown => None,
-                Above::Folder(parent) => Some(self.inherited(field, *parent)),
-                Above::Inventory(inherited) => {
-                    Some(self.or_default(field, inherited.settings.clone()))
+        for (field, row) in &self.rows {
+            let (value, origin) = match &above {
+                Above::Unknown => (None, None),
+                Above::Folder(parent) => {
+                    let (value, origin) = self.inherited(*field, *parent);
+                    let name = match origin {
+                        Origin::Folder(id) => self.tree.get(id).map(|item| item.name.clone()),
+                        _ => None,
+                    };
+                    (Some(value), name)
                 }
+                Above::Inventory(inherited) => (
+                    Some(self.or_default(*field, inherited.settings.clone())),
+                    inherited.origin(*field).map(str::to_owned),
+                ),
+            };
+            let origin = origin.map(|name| words::shortened(&name, MAX_ORIGIN_CHARS));
+            let from = match (&above, &origin) {
+                (Above::Folder(Some(_)) | Above::Unknown, _) => "From folder".into(),
+                (Above::Inventory(_), Some(name)) => format!("From {name}"),
+                (Above::Folder(None) | Above::Inventory(_), _) => NOT_SET.into(),
             };
             let text = match value {
                 Some(value) => format!("{from} ({value})"),
                 None => from,
             };
-            rename(self.list(field), self.before, &text);
+            let list = self.list(*field);
+            rename(list, self.before, &text);
+            let is_inherited = self.place(list) == FROM_FOLDER;
+            row.set_subtitle(&match (&above, origin) {
+                // The summary says what changes.
+                _ if self.purpose == Purpose::Several => String::new(),
+                _ if !is_inherited => "Set here".into(),
+                (_, Some(name)) => format!("Inherited from {name}"),
+                (Above::Folder(Some(_)), None) => "Not set in any folder".into(),
+                // The list says so already.
+                _ => String::new(),
+            });
         }
-        self.own_label
-            .set_visible(self.place(&self.label) == OWN_LABEL);
+        let has_label = self.place(&self.label) == OWN_LABEL;
+        self.label_text.set_visible(has_label);
+        self.label_color_row.set_visible(has_label);
         let method = self.place(&self.login);
         self.user.set_visible(matches!(method, ASK | AGENT));
-        self.user.set_placeholder_text(match method {
-            ASK => Some("Leave empty to be asked for it"),
-            _ => None,
+        self.user.set_title(match method {
+            ASK => "User name (leave empty to be asked for it)",
+            _ => "User name",
         });
         self.agent_key.root.set_visible(method == AGENT);
         if method == AGENT {
             self.agent_key.load(&self.safe);
         }
-        self.credential.root.set_visible(method == CREDENTIAL);
+        self.credential_row.set_visible(method == CREDENTIAL);
         self.own_login.root.set_visible(method == OWN_LOGIN);
         let own_methods = self.algorithms();
         let has_picker = matches!(own_methods, Some(Algorithms::Own(_)));
-        self.methods.root.set_visible(has_picker);
+        self.methods_row.set_visible(has_picker);
         // An own selection starts with what was chosen before.
         if let Some(level @ Algorithms::From(_)) = &own_methods {
             self.methods.choose(&level.selection());
@@ -605,7 +804,7 @@ impl SettingsFields {
         let is_risky = own_methods.is_some_and(|algorithms| !algorithms.is_secure());
         self.methods_note.set_visible(is_risky);
         let own_lines = self.place(&self.commands) == COMMANDS;
-        self.lines_box.set_visible(own_lines);
+        self.lines_row.set_visible(own_lines);
         self.lines_note.set_visible(own_lines);
         self.lines_on
             .set_visible(own_lines && self.imported_lines.get());
@@ -635,39 +834,43 @@ impl SettingsFields {
         words::setting(field, &all, &self.tree, &self.safe)
     }
 
-    /// In words, what something in this folder inherits.
-    fn inherited(&self, field: Field, parent: Option<Id>) -> String {
+    /// In words, what something in this folder inherits, and from where.
+    fn inherited(&self, field: Field, parent: Option<Id>) -> (String, Origin) {
         let (tree, library) = (&self.tree, &self.safe.library);
         let mut values = Settings::default();
-        match field {
-            Field::Login => values.login = Some(tree.inherited(parent, |s| &s.login).value),
-            Field::Jump => {
-                let jump = tree.inherited(parent, |s| &s.jump).value;
-                // A jump host in the folder that it is set for connects directly.
-                let own =
-                    matches!(self.purpose, Purpose::Item(Some(id)) if jump.host() == Some(id));
-                values.jump = Some(if own { Jump::None } else { jump });
-            }
-            Field::Algorithms => {
-                values.algorithms = Some(tree.inherited(parent, |s| &s.algorithms).value);
-            }
-            Field::Logging => values.logging = Some(tree.inherited(parent, |s| &s.logging).value),
-            Field::Commands => {
-                values.commands = Some(tree.inherited(parent, |s| &s.commands).value);
-            }
-            Field::Label => values.label = Some(tree.inherited(parent, |s| &s.label).value),
-            Field::Colors => {
-                let colors = tree.inherited(parent, |s| &s.colors);
-                values.colors = Some(match colors.origin {
-                    Origin::Default => library.default_scheme(),
-                    _ => colors.value,
-                });
-            }
-            Field::Highlight => {
-                values.highlight = Some(tree.inherited(parent, |s| &s.highlight).value);
-            }
+        // Takes the value into `values` and returns where it comes from.
+        macro_rules! take {
+            ($setting:ident) => {{
+                let found = tree.inherited(parent, |s| &s.$setting);
+                values.$setting = Some(found.value);
+                found.origin
+            }};
         }
-        words::setting(field, &values, tree, &self.safe)
+        let origin = match field {
+            Field::Login => take!(login),
+            Field::Jump => {
+                let origin = take!(jump);
+                // A jump host in the folder that it is set for connects directly.
+                let host = values.jump.and_then(Jump::host);
+                if matches!(self.purpose, Purpose::Item(Some(id)) if host == Some(id)) {
+                    values.jump = Some(Jump::None);
+                }
+                origin
+            }
+            Field::Algorithms => take!(algorithms),
+            Field::Logging => take!(logging),
+            Field::Commands => take!(commands),
+            Field::Label => take!(label),
+            Field::Colors => {
+                let origin = take!(colors);
+                if origin == Origin::Default {
+                    values.colors = Some(library.default_scheme());
+                }
+                origin
+            }
+            Field::Highlight => take!(highlight),
+        };
+        (words::setting(field, &values, tree, &self.safe), origin)
     }
 }
 
