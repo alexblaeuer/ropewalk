@@ -1,5 +1,5 @@
-//! The window for one server of any source, see `design/netbox-server.png`. What
-//! can be chosen comes from the [`Shape`] of the server.
+//! The window for one server of any source. What can be chosen comes from the
+//! [`Shape`] of the server.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};

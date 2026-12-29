@@ -302,11 +302,11 @@ Settings: font, light/dark/system colors, scrollback lines (default 10,000), aud
 
 ## 10. Design
 
-`design/main-window.png` (light) and `design/main-window-dark.png` are the reference for layout, spacing and color. `design/settings.png`, `design/connection.png` and `design/netbox-server.png`, each also with `-dark`, show the configuration windows. `design/tree-marks.png`, `design/all-settings.png` and `design/folder.png`, also with `-dark`, show where settings come from (section 11); they still call the window "Settings hierarchy" by its earlier name "All settings". Follow their structure with GTK widgets; it does not need to match to the pixel.
+This section is the reference for layout, spacing and color. The pictures in `screenshots/` only illustrate it. If they differ from the text, the text wins.
 
 Top row, in one line: logo and name, menu bar (`gtk::PopoverMenuBar`), then Command bar, Quick connect and theme. Quick connect has the color of the main button, and its tooltip explains it and shows its keys.
 
-Above the tree, in one row: the search field, then New connection and New folder as icon buttons of the same size. The pictures in `design/` still show New connection at the top right.
+Above the tree, in one row: the search field, then New connection and New folder as icon buttons of the same size.
 
 | Menu | Entries |
 |---|---|
@@ -351,7 +351,7 @@ With high contrast switched on in the system, these colors replace the ones abov
 
 - With high contrast, terminals keep their color scheme, but texts and labels in the pane headers have the text color of the terminal. Yellow keeps its meaning and color, but its dots get an outline, also the yellow line on a light terminal, and the focus outline has the color of the text.
 - The terminal is dark in both themes: background #0E1B1E, text #D7E2E1.
-- The tabs have round corners and stand 4 px above the panes. The color of the selected tab depends on the app theme only, whatever the color scheme of its sessions. The pictures in `design/` still show it attached to the pane and in the color of the terminal.
+- The tabs have round corners and stand 4 px above the panes. The color of the selected tab depends on the app theme only, whatever the color scheme of its sessions.
 - Pane headers are light: 28 px high, same background as the terminal, small text, muted icons. The active pane has a brighter name.
 - The buttons in a pane header are save (if the session belongs to no connection), reconnect, split right, split down and close. In a pane narrower than 260 px, reconnect is only in the menu.
 - A pane that receives commands has a 2 px yellow line on top and a yellow dot before its name (tooltip "Receives commands"). Never fill the header with yellow.
@@ -521,7 +521,7 @@ What is synced can be limited by: device type, manufacturer, role, platform, reg
 - Other defaults: status active, only with a primary IP address **[assumed]**.
 - "Hide empty groups" is on by default. When it is off, groups from NetBox without a matching device are shown too.
 - A preview in the bottom line of the dialog shows the result and follows every change, for example "142 devices and 38 virtual machines in 12 groups".
-- Real servers have long lists of roles and types. Show the chosen values as removable tags with a search field, not all values at once as in the picture.
+- Real servers have long lists of roles and types. Show the chosen values as removable tags with a search field, not all values at once.
 - Apply the filters again to the received data, in case a NetBox version ignores one.
 
 ### Groups

@@ -2,22 +2,24 @@
 
 An SSH session manager for the Linux desktop. Connections live in a tree of folders and open in tabs and split panes.
 
-![The main window with three sessions in split panes and the command bar](screenshots/main-window.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/main-window-dark.png">
+  <img alt="The main window with three sessions in split panes and the command bar" src="screenshots/main-window.png">
+</picture>
 
-- **Tree with inherited settings:** set login, logging, jump host, label or colors once on a folder.
+[More screenshots](screenshots/)
+
+- **Tree with inherited settings:** set login, logging, jump host, label or colors once on a folder. See for each setting where it comes from and how many connections it affects.
 - **Encrypted vault:** one credential for many connections, protected by a master password.
 - **Tabs and split panes:** rearrange them by dragging while the sessions keep running.
 - **Command bar:** send one or more lines to several sessions, and always see which ones.
 - **Session logs:** as plain text or as the exact bytes.
 - **Jump hosts, SSH agent, commands after login, quick connect.**
 - **Labels, color schemes and highlighted words.**
+- **Light, dark and high contrast,** following the system.
 - **Templates, and editing many connections at once.**
 - **NetBox:** shows devices and virtual machines from one or more servers. Ropewalk only reads and never changes anything there.
 - **Import and export**, encrypted whenever secrets are included.
-
-The same window in dark:
-
-![The main window with the dark theme](screenshots/main-window-dark.png)
 
 ## Install
 
@@ -79,7 +81,7 @@ For a backup, copy the first two, or use **File > Export**.
 
 - The vault uses Argon2id and XChaCha20-Poly1305. It locks after 15 minutes without activity, unless you choose another time.
 - Every host key is checked before any login data is sent, also on jump hosts. A changed key stops the connection until you decide.
-- SSH methods are rated as strong, acceptable, weak or insecure, and only strong and acceptable ones are used. Under **Algorithms** in the settings of a connection, folder, NetBox group or device, you can choose another level, for example for old devices, or allow methods one by one.
+- SSH methods are rated as strong, acceptable, weak or insecure, and only strong and acceptable ones are used. Under **Connection > Algorithms** in the settings of a connection, folder, NetBox group or device, you can choose another level, for example for old devices, or allow methods one by one.
 - Files with a password, passphrase or token are always encrypted.
 - Logs contain what servers send. That can be sensitive.
 - Commands after login are stored unencrypted. Do not put passwords there.
@@ -118,6 +120,8 @@ The package, written to `target/deb/`, also needs `dpkg-dev` and `python3`:
 packaging/build-deb.sh
 packaging/smoke.sh      # starts the app on a virtual display; needs xvfb and dbus
 ```
+
+The pictures in `screenshots/` come from the real app with invented data. `packaging/screenshots/take.sh` takes them again and says what it needs.
 
 **Release:** set the version in `Cargo.toml`, run `cargo build` to update `Cargo.lock`, add the version to `packaging/io.github.alexblaeuer.Ropewalk.metainfo.xml`, and push a tag such as `v0.1.0`. GitHub Actions then runs the checks, builds the package and drafts a release for you to publish.
 
