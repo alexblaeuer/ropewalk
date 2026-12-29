@@ -549,9 +549,11 @@ menubar {{ background: none; box-shadow: none; }}
 row dropdown.value > button {{ background: none; box-shadow: none; font-weight: normal; }}
 row dropdown.value > button:hover {{ background: alpha(currentColor, 0.07); }}
 .config-page row textview, .config-page row textview > text {{ background: none; }}
+.config-bottom scrollbar slider {{ min-height: 8px; }}
+.config-heading {{ padding: 14px 10px 4px 10px; }}
+row.wrong .subtitle {{ color: {warning}; opacity: 1; }}
 .config-bottom {{ background: {window}; border-top: 1px solid {line}; padding: 8px 16px; min-height: 34px; }}
 dialog.about headerbar {{ border-bottom: none; }}
-.preview {{ background: {window}; border-radius: 6px; padding: 8px 12px; }}
 button.tag, menubutton.small > button {{ min-height: 0; padding: 2px 10px; font-weight: normal; }}
 button.tag {{ border-radius: 12px; background: {window}; border: 1px solid {line}; }}
 button.tag:checked {{ background: {main_button}; color: {main_button_text}; }}

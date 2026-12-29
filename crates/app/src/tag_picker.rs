@@ -105,7 +105,8 @@ impl TagPicker {
         add.set_halign(gtk::Align::End);
         add.set_hexpand(true);
         head.append(&add);
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        root.add_css_class("in-row");
         root.append(&head);
         let tags = wrap_box();
         root.append(&tags);

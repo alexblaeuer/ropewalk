@@ -1,7 +1,7 @@
-//! The dialog for one server of any source, see `design/netbox-server.png`. What
+//! The window for one server of any source, see `design/netbox-server.png`. What
 //! can be chosen comes from the [`Shape`] of the server.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -14,8 +14,12 @@ use ropewalk_core::inventory::{
 };
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::dialogs::{self, CANCEL, CONTINUE};
-use crate::edit_dialog::{drop_down, entry, error_label, note, read_port};
+use crate::config_window::{
+    ConfigWindow, Problem, Saving, choice_row, control_row, entry_row, explained_group, group,
+    switch_row, wide_row,
+};
+use crate::dialogs::{self, Ask, CANCEL, CONTINUE};
+use crate::edit_dialog::{drop_down, note, port_row, show_error};
 use crate::inventories::needs_sync;
 use crate::safe::Safe;
 use crate::settings_fields::{Above, Inherited, Purpose, SettingsFields};
@@ -26,9 +30,16 @@ use crate::wrap::wrap_box;
 /// Time without a change before the server is asked again.
 const PATIENCE: Duration = Duration::from_millis(400);
 const NOT_CONNECTED: &str = "Test the connection to see what matches.";
+const NOT_TESTED: &str = "Shows the version of the server and how many devices match.";
 const TEST_FIRST: &str = "Test the connection first";
 const TOKEN_AGAIN: &str = "The address has changed. Enter the API token again, so that the saved one only goes to the \
      server it was entered for.";
+
+// The places of the categories.
+const SERVER: usize = 0;
+const SYNC: usize = 1;
+const DEVICES: usize = 2;
+const TREE: usize = 3;
 
 /// What the user has entered, and where the connection was allowed without
 /// encryption.
@@ -39,24 +50,24 @@ pub struct Draft {
 }
 
 pub struct ServerDialog {
-    pub dialog: adw::AlertDialog,
+    pub window: Rc<ConfigWindow>,
     safe: Rc<Safe>,
     source: Arc<dyn Source>,
     start: Server,
-    /// What was set when the dialog was opened.
+    /// What was set when the window was opened.
     shown: Server,
     /// Whether the vault has a token for it.
     has_token: bool,
-    name: gtk::Entry,
-    address: gtk::Entry,
-    token: gtk::PasswordEntry,
-    ca_file: gtk::Entry,
-    port: gtk::Entry,
+    name: adw::EntryRow,
+    address: adw::EntryRow,
+    token: adw::PasswordEntryRow,
+    ca_file: adw::EntryRow,
+    port: adw::SpinRow,
     connect_to: gtk::DropDown,
     include: gtk::DropDown,
-    include_label: gtk::Label,
-    only_with_address: gtk::CheckButton,
-    hide_empty: gtk::CheckButton,
+    include_row: adw::ActionRow,
+    only_with_address: adw::SwitchRow,
+    hide_empty: adw::SwitchRow,
     /// When to sync, "by hand" first.
     sync: gtk::DropDown,
     settings: Rc<SettingsFields>,
@@ -67,10 +78,8 @@ pub struct ServerDialog {
     filters: RefCell<Vec<(String, Rc<TagPicker>)>>,
     filter_box: gtk::Box,
     test: gtk::Button,
-    test_result: gtk::Label,
-    preview: gtk::Label,
-    error: gtk::Label,
-    touched: Cell<bool>,
+    /// It also shows the result.
+    test_row: adw::ActionRow,
     catalog: RefCell<Option<Arc<Catalog>>>,
     /// Address and certificate file that `catalog` came from.
     tested: RefCell<Option<(String, Option<String>)>>,
@@ -80,14 +89,6 @@ pub struct ServerDialog {
     asking: RefCell<Option<Filters>>,
     running: RefCell<Option<glib::JoinHandle<()>>>,
     allowed: RefCell<Option<String>>,
-}
-
-fn label(text: &str, space: i32) -> gtk::Label {
-    gtk::Label::builder()
-        .label(text)
-        .xalign(0.0)
-        .margin_top(space)
-        .build()
 }
 
 fn first_upper(text: &str) -> String {
@@ -102,11 +103,7 @@ impl ServerDialog {
         let shown = start.clone();
         let what = if is_new { "Add" } else { "Edit" };
         let heading = format!("{what} {} server", source.name());
-        let dialog = adw::AlertDialog::new(Some(&heading), None);
-        dialog.add_responses(&[(CANCEL, "Cancel"), (CONTINUE, "Save and sync")]);
-        dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some(CONTINUE));
-        dialog.set_close_response(CANCEL);
+        let window = ConfigWindow::new(&heading);
         let saved = safe.library.servers();
         let saved = saved.into_iter().find(|server| server.id == start.id);
         let this = Rc::new_cyclic(|weak: &Weak<Self>| {
@@ -118,37 +115,41 @@ impl ServerDialog {
                     }
                 }
             };
-            let check = |text: &str, active| {
-                let button = gtk::CheckButton::builder()
-                    .label(text)
-                    .active(active)
-                    .build();
+            let switch = |text: &str, active| {
+                let row = switch_row(text, "", active);
                 let changed = changed();
-                button.connect_toggled(move |_| changed());
-                button
+                row.connect_active_notify(move |_| changed());
+                row
             };
+            let include = drop_down(&[]);
+            let test = gtk::Button::builder()
+                .label("Test connection")
+                .valign(gtk::Align::Center)
+                .build();
+            let example = format!("https://{}.example.net", source.key());
             Self {
-                dialog,
+                window,
                 safe: safe.clone(),
                 source,
                 has_token: safe.vault.token(start.id).is_ok(),
-                name: entry(&start.name),
-                address: entry(&start.address),
-                token: gtk::PasswordEntry::builder()
+                name: entry_row("Name", &start.name),
+                address: entry_row(&format!("Address, for example {example}"), &start.address),
+                token: adw::PasswordEntryRow::builder()
                     .activates_default(true)
-                    .show_peek_icon(true)
-                    .hexpand(true)
                     .build(),
-                ca_file: entry(start.ca_file.as_deref().unwrap_or_default()),
-                port: entry(&start.port.to_string()),
+                ca_file: entry_row(
+                    "Certificate file (only for an own certificate authority)",
+                    start.ca_file.as_deref().unwrap_or_default(),
+                ),
+                port: port_row(start.port),
                 connect_to: drop_down(&["Primary IP address", "Device name"]),
-                include: drop_down(&[]),
-                include_label: label("Include", 6),
-                only_with_address: check(
+                include_row: choice_row("Include", "", &include),
+                include,
+                only_with_address: switch(
                     "Only with a primary IP address",
                     start.filters.only_with_address,
                 ),
-                hide_empty: check("Hide empty groups", start.hide_empty),
+                hide_empty: switch("Hide empty groups", start.hide_empty),
                 sync: {
                     let mut texts = vec!["By hand and after each start".to_owned()];
                     texts.extend(SYNC_MINUTES.map(|minutes| {
@@ -173,17 +174,9 @@ impl ServerDialog {
                 levels: RefCell::default(),
                 level_box: wrap_box(),
                 filters: RefCell::default(),
-                filter_box: gtk::Box::new(gtk::Orientation::Vertical, 4),
-                test: gtk::Button::with_label("Test connection"),
-                test_result: note(""),
-                preview: gtk::Label::builder()
-                    .label(NOT_CONNECTED)
-                    .xalign(0.0)
-                    .wrap(true)
-                    .css_classes(["preview"])
-                    .build(),
-                error: error_label(),
-                touched: Cell::default(),
+                filter_box: gtk::Box::new(gtk::Orientation::Vertical, 0),
+                test_row: control_row("Connection to the server", NOT_TESTED, &test),
+                test,
                 catalog: RefCell::default(),
                 tested: RefCell::default(),
                 read: RefCell::default(),
@@ -195,10 +188,6 @@ impl ServerDialog {
                 shown: shown.clone(),
             }
         });
-        if this.has_token {
-            this.token
-                .set_placeholder_text(Some("Leave empty to keep the saved one"));
-        }
         if let Some(token) = draft.token {
             this.token.set_text(token.expose_secret());
         }
@@ -214,117 +203,91 @@ impl ServerDialog {
     }
 
     fn arrange(self: &Rc<Self>, shown: &Server) {
-        let example = format!("https://{}.example.net", self.source.key());
-        self.address.set_placeholder_text(Some(&example));
-        self.ca_file
-            .set_placeholder_text(Some("Only for an own certificate authority"));
+        self.port.set_title("SSH port");
+        self.level_box.add_css_class("in-row");
         self.connect_to.set_selected(shown.connect_by_name.into());
-
-        let column = || {
-            gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .spacing(4)
-                .width_request(330)
-                .hexpand(true)
-                .valign(gtk::Align::Start)
-                .build()
-        };
-        let field = |column: &gtk::Box, text: &str, widget: &gtk::Widget, target: &gtk::Widget| {
-            let label = label(text, 6);
-            label.set_mnemonic_widget(Some(target));
-            column.append(&label);
-            column.append(widget);
-        };
-        let left = column();
-        for (text, widget) in [
-            ("Name", self.name.upcast_ref::<gtk::Widget>()),
-            ("Address", self.address.upcast_ref()),
-            ("API token", self.token.upcast_ref()),
-        ] {
-            field(&left, text, widget, widget);
-        }
-        left.append(&note(
-            "The token is stored in the vault. One without write permission is enough: Ropewalk \
-             only reads.",
-        ));
-        let choose = gtk::Button::with_label("Choose…");
+        let choose = gtk::Button::builder()
+            .label("Choose…")
+            .valign(gtk::Align::Center)
+            .build();
         let weak = Rc::downgrade(self);
         choose.connect_clicked(move |_| {
             if let Some(this) = weak.upgrade() {
                 this.choose_file();
             }
         });
-        let file = gtk::Box::builder().spacing(6).build();
-        file.append(&self.ca_file);
-        file.append(&choose);
-        field(
-            &left,
-            "Certificate file",
-            file.upcast_ref(),
-            self.ca_file.upcast_ref(),
+        self.ca_file.add_suffix(&choose);
+        self.window.add(
+            "Server",
+            "network-server-symbolic",
+            &[
+                group(
+                    "",
+                    &[
+                        self.name.upcast_ref(),
+                        self.address.upcast_ref(),
+                        self.token.upcast_ref(),
+                        self.ca_file.upcast_ref(),
+                    ],
+                ),
+                note(
+                    "The token is stored in the vault. One without write permission is enough: \
+                     Ropewalk only reads.",
+                )
+                .upcast(),
+                group("", &[self.test_row.upcast_ref()]),
+            ],
         );
-        self.test.set_halign(gtk::Align::Start);
-        self.test.set_margin_top(8);
-        left.append(&self.test);
-        left.append(&self.test_result);
-        for (text, widget) in [
-            ("Connect to", self.connect_to.upcast_ref::<gtk::Widget>()),
-            ("SSH port", self.port.upcast_ref()),
-            ("Sync", self.sync.upcast_ref()),
-        ] {
-            field(&left, text, widget, widget);
-        }
-        left.append(&note(
-            "Ropewalk syncs by itself only while the vault is open, because it needs the token.",
-        ));
-        let title = label("For all of its devices", 10);
-        title.add_css_class("heading");
-        left.append(&title);
-        left.append(&note(&format!(
+        let sync = choice_row("When to sync", "", &self.sync);
+        self.window.add(
+            "Sync",
+            "view-refresh-symbolic",
+            &[
+                group("", &[sync.upcast_ref()]),
+                note(
+                    "Ropewalk syncs by itself only while the vault is open, because it needs the \
+                     token.",
+                )
+                .upcast(),
+            ],
+        );
+        let connect_to = choice_row("Connect to", "", &self.connect_to);
+        self.window.add(
+            "Devices",
+            "computer-symbolic",
+            &[
+                group(
+                    "",
+                    &[
+                        self.include_row.upcast_ref(),
+                        self.only_with_address.upcast_ref(),
+                        connect_to.upcast_ref(),
+                        self.port.upcast_ref(),
+                    ],
+                ),
+                self.filter_box.clone().upcast(),
+            ],
+        );
+        self.window.add(
+            "Tree",
+            "view-list-symbolic",
+            &[
+                explained_group(
+                    "Levels",
+                    "Devices are grouped by these, in any combination.",
+                    &[wide_row(&self.level_box).upcast_ref()],
+                ),
+                group("", &[self.hide_empty.upcast_ref()]),
+            ],
+        );
+        self.window.start_section("For all of its devices");
+        let text = format!(
             "Stored in Ropewalk only and never sent to {}. Each group can have its own.",
             self.source.name()
-        )));
-        let settings = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        settings.set_margin_top(4);
-        for widget in self.settings.all() {
-            settings.append(&widget);
-        }
-        left.append(&settings);
-
-        let right = column();
-        self.include_label.set_mnemonic_widget(Some(&self.include));
-        right.append(&self.include_label);
-        right.append(&self.include);
-        right.append(&self.only_with_address);
-        right.append(&self.hide_empty);
-        right.append(&label("Tree levels, in any combination", 6));
-        right.append(&self.level_box);
-        let title = label("Only these", 10);
-        title.add_css_class("heading");
-        right.append(&title);
-        right.append(&note("No choice in a filter means all."));
-        right.append(&self.filter_box);
-
-        // The window is never too narrow for both.
-        let columns = gtk::Box::builder().spacing(24).build();
-        columns.append(&left);
-        columns.append(&right);
-        columns.set_margin_start(2);
-        columns.set_margin_end(12);
-        let fields = gtk::ScrolledWindow::builder()
-            .child(&columns)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .propagate_natural_height(true)
-            .propagate_natural_width(true)
-            .min_content_height(120)
-            .vexpand(true)
-            .build();
-        let all = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        all.append(&self.preview);
-        all.append(&fields);
-        all.append(&self.error);
-        self.dialog.set_extra_child(Some(&all));
-        self.dialog.set_focus(Some(&self.name));
+        );
+        self.settings.add_with_note(&self.window, Some(&text));
+        self.window.set_info(NOT_CONNECTED);
+        self.window.set_focus(&self.name);
     }
 
     /// Makes the fields that depend on what the server has to offer. A choice
@@ -364,10 +327,16 @@ impl ServerDialog {
             let chosen = shown.filters.chosen.get(&filter.key).cloned();
             let chosen = chosen.unwrap_or_default();
             let picker = TagPicker::new(&filter.name, only.as_deref(), chosen, changed());
-            self.filter_box.append(&picker.root);
             (filter.key.clone(), picker)
         });
-        let filters = filters.collect();
+        let filters: Vec<_> = filters.collect();
+        if !filters.is_empty() {
+            let rows: Vec<_> = filters.iter().map(|(_, p)| wide_row(&p.root)).collect();
+            let rows: Vec<_> = rows.iter().map(|row| row.upcast_ref()).collect();
+            let text = "No choice in a filter means all.";
+            self.filter_box
+                .append(&explained_group("Only these", text, &rows));
+        }
 
         let kinds: Vec<_> = shape.kinds.iter().map(|kind| kind.many.clone()).collect();
         let mut includes = vec![first_upper(&words::list(&kinds))];
@@ -383,12 +352,7 @@ impl ServerDialog {
             .set_model(Some(&gtk::StringList::new(&includes)));
         self.include
             .set_selected(only.map_or(0, |at| at as u32 + 1));
-        for widget in [
-            self.include.upcast_ref::<gtk::Widget>(),
-            self.include_label.upcast_ref(),
-        ] {
-            widget.set_visible(kinds.len() > 1);
-        }
+        self.include_row.set_visible(kinds.len() > 1);
         self.offer(None);
     }
 
@@ -409,17 +373,15 @@ impl ServerDialog {
     }
 
     fn follow_changes(self: &Rc<Self>) {
-        let entries: [&gtk::Editable; 4] = [
+        let entries: [&gtk::Editable; 3] = [
             self.name.upcast_ref(),
             self.address.upcast_ref(),
             self.ca_file.upcast_ref(),
-            self.port.upcast_ref(),
         ];
         for entry in entries {
             let weak = Rc::downgrade(self);
             entry.connect_changed(move |_| {
                 if let Some(this) = weak.upgrade() {
-                    this.touched.set(true);
                     this.refresh();
                 }
             });
@@ -427,7 +389,6 @@ impl ServerDialog {
         let weak = Rc::downgrade(self);
         self.token.connect_changed(move |_| {
             if let Some(this) = weak.upgrade() {
-                this.touched.set(true);
                 this.disconnect();
                 this.refresh();
             }
@@ -452,7 +413,7 @@ impl ServerDialog {
         let chooser = gtk::FileDialog::builder()
             .title("Choose a certificate file")
             .build();
-        let window = self.dialog.root().and_downcast::<gtk::Window>();
+        let window = self.window.dialog().root().and_downcast::<gtk::Window>();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             // An error means that nothing was chosen.
@@ -516,7 +477,8 @@ impl ServerDialog {
             name: self.name.text().trim().to_owned(),
             address: inventory::tidy_address(&address).unwrap_or(address.trim().to_owned()),
             ca_file: self.ca_file(),
-            port: read_port(&self.port).unwrap_or(0),
+            // The row has no other numbers.
+            port: self.port.value().clamp(1.0, 65535.0) as u16,
             connect_by_name: self.connect_to.selected() == 1,
             levels,
             hide_empty: self.hide_empty.is_active(),
@@ -529,6 +491,8 @@ impl ServerDialog {
     }
 
     pub fn draft(&self) -> Draft {
+        // A number that was typed just now counts too.
+        self.port.update();
         let typed = dialogs::secret_text(self.token.upcast_ref());
         Draft {
             server: self.server(),
@@ -575,43 +539,85 @@ impl ServerDialog {
             && !self.is_token_typed()
     }
 
-    fn check(&self) -> Result<(), String> {
-        let server = self.server();
+    /// Whether it can be saved. What is only missing is no mistake.
+    fn check(&self, server: &Server) -> Saving {
         let mut all = self.safe.library.servers();
         all.retain(|other| other.id != server.id);
         all.push(server.clone());
-        inventory::check_all(&all).map_err(|error| error.to_string())?;
-        let settings = self.settings.read_for_inventory(&server.name);
-        settings.map_err(|error| error.to_string())?;
+        match inventory::check_all(&all) {
+            Ok(()) => (),
+            Err(ServerError::NoName) => return Saving::Later("Enter a name first"),
+            Err(ServerError::NoAddress) => return Saving::Later("Enter the address first"),
+            Err(error) => return Saving::Wrong(self.problem(&error)),
+        }
+        if let Err(error) = self.settings.read_for_inventory(&server.name) {
+            return Saving::Wrong(self.problem(&error.into()));
+        }
         if self.is_token_typed() || self.keeps_token(&server.address) {
-            Ok(())
+            Saving::Ready
+        } else if self.has_token {
+            Saving::Wrong(Problem {
+                text: TOKEN_AGAIN.into(),
+                category: SERVER,
+                widget: self.token.clone().upcast(),
+            })
         } else {
-            Err(self.missing_token().to_owned())
+            Saving::Later("Enter the API token first")
+        }
+    }
+
+    fn problem(&self, error: &ServerError) -> Problem {
+        if let ServerError::Settings(error) = error
+            && let Some(problem) = self.settings.problem(error)
+        {
+            return problem;
+        }
+        let (category, widget): (_, &gtk::Widget) = match error {
+            ServerError::NoAddress | ServerError::BadAddress => (SERVER, self.address.upcast_ref()),
+            ServerError::BadCaFile => (SERVER, self.ca_file.upcast_ref()),
+            ServerError::NoToken | ServerError::BadToken => (SERVER, self.token.upcast_ref()),
+            ServerError::BadInterval => (SYNC, self.sync.upcast_ref()),
+            ServerError::BadPort => (DEVICES, self.port.upcast_ref()),
+            ServerError::ManyChoices => (DEVICES, self.filter_box.upcast_ref()),
+            ServerError::BadKey | ServerError::Unknown(_) => (TREE, self.level_box.upcast_ref()),
+            _ => (SERVER, self.name.upcast_ref()),
+        };
+        Problem {
+            text: error.to_string(),
+            category,
+            widget: widget.clone(),
         }
     }
 
     // Showing
 
     fn refresh(self: &Rc<Self>) {
-        let result = self.check();
-        self.dialog.set_response_enabled(CONTINUE, result.is_ok());
-        let text = match result {
-            // Missing things are only pointed out once something was typed.
-            Err(error) if self.touched.get() && error != ServerError::NoName.to_string() => error,
-            _ => String::new(),
-        };
-        self.error.set_visible(!text.is_empty());
-        self.error.set_label(&text);
-
+        let server = self.server();
+        let saving = self.check(&server);
+        for row in [
+            self.name.upcast_ref::<gtk::Widget>(),
+            self.address.upcast_ref(),
+            self.ca_file.upcast_ref(),
+            self.token.upcast_ref(),
+        ] {
+            let is_wrong = matches!(&saving, Saving::Wrong(problem) if problem.widget == *row);
+            show_error(row, is_wrong);
+        }
+        self.window.set_saving(saving);
+        self.token.set_title(if self.keeps_token(&server.address) {
+            "API token (leave empty to keep the saved one)"
+        } else {
+            "API token"
+        });
         self.settings
             .refresh(Above::Inventory(Inherited::default()));
-        let server = self.server();
+        self.settings.count_in(&self.window);
         let button = if needs_sync(&self.safe.library, &server, self.is_token_typed()) {
             "Save and sync"
         } else {
             "Save"
         };
-        self.dialog.set_response_label(CONTINUE, button);
+        self.window.set_save_label(button);
         let tested = self.tested.borrow().clone();
         if tested.is_some_and(|tested| tested != (server.address.clone(), server.ca_file.clone())) {
             self.disconnect();
@@ -626,8 +632,8 @@ impl ServerDialog {
         self.catalog.take();
         self.read.take();
         self.offer(None);
-        self.say_result("", false);
-        self.preview.set_label(NOT_CONNECTED);
+        self.say_result(NOT_TESTED, false);
+        self.window.set_info(NOT_CONNECTED);
     }
 
     pub fn stop(&self) {
@@ -639,10 +645,12 @@ impl ServerDialog {
     }
 
     fn say_result(&self, text: &str, is_problem: bool) {
-        self.test_result.set_label(text);
-        self.test_result.set_visible(!text.is_empty());
-        let class = if is_problem { "error" } else { "secondary" };
-        self.test_result.set_css_classes(&[class]);
+        self.test_row.set_subtitle(text);
+        if is_problem {
+            self.test_row.add_css_class("wrong");
+        } else {
+            self.test_row.remove_css_class("wrong");
+        }
     }
 
     /// Counts what was read, or asks the server if the filters are different now.
@@ -655,7 +663,7 @@ impl ServerDialog {
         {
             let summary = inventory.view(server).summary;
             let text = words::summary(&summary);
-            self.preview.set_label(&format!("Matches {text}."));
+            self.window.set_info(&format!("Matches {text}."));
             // Back to what is known already.
             if self.asking.take().is_some()
                 && let Some(running) = self.running.take()
@@ -670,7 +678,7 @@ impl ServerDialog {
         }
         self.stop();
         self.asking.replace(Some(server.filters.clone()));
-        self.preview.set_label("Counting…");
+        self.window.set_info("Counting…");
         let (weak, server) = (Rc::downgrade(self), server.clone());
         let work = async move {
             glib::timeout_future(PATIENCE).await;
@@ -690,7 +698,7 @@ impl ServerDialog {
                     this.read.replace(Some((server.filters, inventory)));
                     this.refresh();
                 }
-                Err(problem) => this.preview.set_label(&problem),
+                Err(problem) => this.window.set_info(&problem),
             }
         };
         self.running.replace(Some(glib::spawn_future_local(work)));
@@ -708,12 +716,7 @@ impl ServerDialog {
         let token = match self.token(&server.address) {
             Ok(token) => token,
             Err(problem) => {
-                self.touched.set(true);
-                self.refresh();
-                // Not twice, if it is shown below already.
-                if self.error.label() != problem {
-                    self.say_result(&problem, true);
-                }
+                self.say_result(&problem, true);
                 return;
             }
         };
