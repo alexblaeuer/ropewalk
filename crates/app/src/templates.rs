@@ -103,51 +103,54 @@ async fn manage(safe: &Rc<Safe>) {
         safe: safe.clone(),
         window: window.clone(),
     });
-    let run = |what: fn(&Rc<Manager>)| {
+    let with = |what: fn(&Rc<Manager>, Id)| {
         let weak = Rc::downgrade(&manager);
-        move || {
+        move |id| {
             if let Some(manager) = weak.upgrade() {
-                what(&manager);
+                what(&manager, id);
             }
         }
     };
-    window.add_button(
-        "New…",
-        run(|manager| manager.open("New template", Template::empty())),
-    );
-    window.add_button_for_selected("Edit…", run(Manager::edit_selected));
-    window.add_button_for_selected(
+    let weak = Rc::downgrade(&manager);
+    window.set_add("New template", &[], move |_| {
+        if let Some(manager) = weak.upgrade() {
+            manager.open("New template", Template::empty());
+        }
+    });
+    window.add_command(
         "Duplicate…",
-        run(|manager| {
-            if let Some(mut template) = manager.selected() {
+        with(|manager, id| {
+            if let Some(mut template) = manager.get(id) {
                 template.id = Id::new_v4();
                 template.name = format!("{} (copy)", template.name);
                 manager.open("Duplicate template", template);
             }
         }),
     );
-    window.add_button_for_selected(
+    window.add_command(
         "Delete…",
-        run(|manager| {
+        with(|manager, id| {
             let manager = manager.clone();
-            glib::spawn_future_local(async move { manager.delete_selected().await });
+            glib::spawn_future_local(async move { manager.delete(id).await });
         }),
     );
-    window.on_open(run(Manager::edit_selected));
-    manager.refresh(None);
+    window.on_open(with(|manager, id| {
+        if let Some(template) = manager.get(id) {
+            manager.open("Edit template", template);
+        }
+    }));
+    manager.refresh();
     // Keeps the manager until the window is closed.
     safe.ask(window, false).await;
 }
 
 impl Manager {
-    fn selected(&self) -> Option<Template> {
-        let id = self.window.selected()?;
+    fn get(&self, id: Id) -> Option<Template> {
         let mut templates = self.safe.library.templates().into_iter();
         templates.find(|template| template.id == id)
     }
 
-    /// Shows the templates and selects this one, or the first one.
-    fn refresh(&self, select: Option<Id>) {
+    fn refresh(&self) {
         let templates = self.safe.library.templates();
         let items = templates.into_iter().map(|template| {
             let login = match &template.settings.login {
@@ -160,31 +163,25 @@ impl Manager {
                 title: template.name,
             }
         });
-        self.window.show(items.collect(), select);
+        self.window.show(items.collect());
     }
 
-    fn refresh_and_focus(&self, select: Option<Id>) {
-        self.refresh(select);
-        self.window.grab_focus();
-    }
-
-    fn edit_selected(self: &Rc<Self>) {
-        if let Some(template) = self.selected() {
-            self.open("Edit template", template);
-        }
+    fn refresh_and_focus(&self, id: Option<Id>) {
+        self.refresh();
+        self.window.focus(id);
     }
 
     fn open(self: &Rc<Self>, heading: &'static str, template: Template) {
         let manager = self.clone();
         glib::spawn_future_local(async move {
-            let before = manager.selected().map(|template| template.id);
+            let id = template.id;
             let saved = edit(&manager.safe, heading, None, template, true).await;
-            manager.refresh_and_focus(saved.map(|(id, _)| id).or(before));
+            manager.refresh_and_focus(Some(saved.map_or(id, |(id, _)| id)));
         });
     }
 
-    async fn delete_selected(&self) {
-        let Some(template) = self.selected() else {
+    async fn delete(&self, id: Id) {
+        let Some(template) = self.get(id) else {
             return;
         };
         let heading = format!("Delete the template “{}”?", template.name);

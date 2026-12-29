@@ -76,64 +76,66 @@ async fn manage(safe: &Rc<Safe>) {
         included: control_row(&format!("Included set “{name}”"), "", &restore),
         restore,
     });
-    let run = |what: fn(&Rc<Manager>)| {
+    let with = |what: fn(&Rc<Manager>, Id)| {
         let weak = Rc::downgrade(&manager);
-        move || {
+        move |id| {
             if let Some(manager) = weak.upgrade() {
-                what(&manager);
+                what(&manager, id);
             }
         }
     };
-    window.add_button(
-        "New…",
-        run(|manager| {
+    let weak = Rc::downgrade(&manager);
+    window.set_add("New highlight set", &[], move |_| {
+        if let Some(manager) = weak.upgrade() {
             let set = HighlightSet {
                 id: Id::new_v4(),
                 name: String::new(),
                 rules: vec![new_rule()],
             };
             manager.open("New highlight set", set);
-        }),
-    );
-    window.add_button_for_selected("Edit…", run(Manager::edit_selected));
-    window.add_button_for_selected(
+        }
+    });
+    window.add_command(
         "Duplicate…",
-        run(|manager| {
-            if let Some(mut set) = manager.selected() {
+        with(|manager, id| {
+            if let Some(mut set) = manager.get(id) {
                 set.id = Id::new_v4();
                 set.name = format!("{} (copy)", set.name);
                 manager.open("Duplicate highlight set", set);
             }
         }),
     );
-    window.add_button_for_selected(
+    window.add_command(
         "Delete…",
-        run(|manager| {
+        with(|manager, id| {
             let manager = manager.clone();
-            glib::spawn_future_local(async move { manager.delete_selected().await });
+            glib::spawn_future_local(async move { manager.delete(id).await });
         }),
     );
-    window.on_open(run(Manager::edit_selected));
-    let restore = run(|manager| {
-        let manager = manager.clone();
-        glib::spawn_future_local(async move { manager.restore_included().await });
+    window.on_open(with(|manager, id| {
+        if let Some(set) = manager.get(id) {
+            manager.open("Edit highlight set", set);
+        }
+    }));
+    let weak = Rc::downgrade(&manager);
+    manager.restore.connect_clicked(move |_| {
+        if let Some(manager) = weak.upgrade() {
+            glib::spawn_future_local(async move { manager.restore_included().await });
+        }
     });
-    manager.restore.connect_clicked(move |_| restore());
     window.append(&group("", &[manager.included.upcast_ref()]));
-    manager.refresh(None);
+    manager.refresh();
     // Keeps the manager until the window is closed.
     safe.ask(window, false).await;
 }
 
 impl Manager {
-    fn selected(&self) -> Option<HighlightSet> {
-        let id = self.window.selected()?;
+    fn get(&self, id: Id) -> Option<HighlightSet> {
         let mut sets = self.safe.library.highlight_sets().into_iter();
         sets.find(|set| set.id == id)
     }
 
-    /// Shows the sets and selects this one, or the first one.
-    fn refresh(&self, select: Option<Id>) {
+    fn refresh(&self) {
         let library = &self.safe.library;
         let sets = library.highlight_sets();
         let state = included_state(&sets);
@@ -153,7 +155,7 @@ impl Manager {
                 lines: vec![format!("{rules}, {uses}")],
             }
         });
-        self.window.show(items.collect(), select);
+        self.window.show(items.collect());
 
         // Only for a changed set, there is a question first.
         self.restore.set_label(match state {
@@ -206,15 +208,9 @@ impl Manager {
         self.refresh_and_focus(Some(id));
     }
 
-    fn refresh_and_focus(&self, select: Option<Id>) {
-        self.refresh(select);
-        self.window.grab_focus();
-    }
-
-    fn edit_selected(self: &Rc<Self>) {
-        if let Some(set) = self.selected() {
-            self.open("Edit highlight set", set);
-        }
+    fn refresh_and_focus(&self, id: Option<Id>) {
+        self.refresh();
+        self.window.focus(id);
     }
 
     /// Edits a set and saves it, as a new one if its ID is new.
@@ -230,6 +226,7 @@ impl Manager {
                 let editor = Editor::new(heading, set, others, &manager.safe);
                 let answer = manager.safe.ask(editor.window.clone(), true).await;
                 if answer != CONTINUE {
+                    manager.window.focus(Some(editor.set().id));
                     return;
                 }
                 set = editor.set();
@@ -263,8 +260,8 @@ impl Manager {
         false
     }
 
-    async fn delete_selected(&self) {
-        let Some(set) = self.selected() else { return };
+    async fn delete(&self, id: Id) {
+        let Some(set) = self.get(id) else { return };
         let library = &self.safe.library;
         if let Some(problem) = library.uses_problem() {
             let text = format!(

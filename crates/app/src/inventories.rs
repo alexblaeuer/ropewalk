@@ -355,43 +355,39 @@ async fn manage(safe: &Rc<Safe>) {
         safe: safe.clone(),
         window: window.clone(),
     });
-    let run = |what: fn(&Rc<Manager>)| {
+    let with = |what: fn(&Rc<Manager>, Id)| {
         let weak = Rc::downgrade(&manager);
-        move || {
+        move |id| {
             if let Some(manager) = weak.upgrade() {
-                what(&manager);
+                what(&manager, id);
             }
         }
     };
     let sources = safe.library.sources.all();
-    for source in sources {
-        let label = match sources.len() {
-            1 => "Add…".to_owned(),
-            _ => format!("Add {}…", source.name()),
-        };
-        let (weak, source) = (Rc::downgrade(&manager), source.clone());
-        window.add_button(&label, move || {
-            if let Some(manager) = weak.upgrade() {
-                manager.open(source.clone(), None);
-            }
-        });
-    }
-    window.add_button_for_selected("Edit…", run(Manager::edit_selected));
-    window.add_button_for_selected(
+    let kinds: Vec<_> = sources.iter().map(|source| source.name()).collect();
+    let weak = Rc::downgrade(&manager);
+    window.set_add("Add server", &kinds, move |place| {
+        if let Some(manager) = weak.upgrade()
+            && let Some(source) = manager.safe.library.sources.all().get(place)
+        {
+            manager.open(source.clone(), None);
+        }
+    });
+    window.add_command(
         "Remove…",
-        run(|manager| {
+        with(|manager, id| {
             let manager = manager.clone();
-            glib::spawn_future_local(async move { manager.remove_selected().await });
+            glib::spawn_future_local(async move { manager.remove(id).await });
         }),
     );
-    window.on_open(run(Manager::edit_selected));
-    manager.refresh(None);
+    window.on_open(with(Manager::edit));
+    manager.refresh();
     // A server that was just read.
     let weak = Rc::downgrade(&manager);
     safe.on_change(move || {
         let manager = weak.upgrade();
         if let Some(manager) = &manager {
-            manager.refresh(manager.window.selected());
+            manager.refresh();
         }
         manager.is_some()
     });
@@ -400,8 +396,7 @@ async fn manage(safe: &Rc<Safe>) {
 }
 
 impl Manager {
-    fn selected(&self) -> Option<Server> {
-        let id = self.window.selected()?;
+    fn get(&self, id: Id) -> Option<Server> {
         let mut servers = self.safe.library.servers().into_iter();
         servers.find(|server| server.id == id)
     }
@@ -430,24 +425,23 @@ impl Manager {
         }
     }
 
-    /// Shows the servers and selects this one, or the first one.
-    fn refresh(&self, select: Option<Id>) {
+    fn refresh(&self) {
         let servers = self.safe.library.servers();
         let items = servers.into_iter().map(|server| Item {
             id: server.id,
             lines: vec![self.place(&server), self.state(&server)],
             title: server.name,
         });
-        self.window.show(items.collect(), select);
+        self.window.show(items.collect());
     }
 
-    fn refresh_and_focus(&self, select: Option<Id>) {
-        self.refresh(select);
-        self.window.grab_focus();
+    fn refresh_and_focus(&self, id: Option<Id>) {
+        self.refresh();
+        self.window.focus(id);
     }
 
-    fn edit_selected(self: &Rc<Self>) {
-        let Some(server) = self.selected() else {
+    fn edit(self: &Rc<Self>, id: Id) {
+        let Some(server) = self.get(id) else {
             return;
         };
         match self.safe.library.sources.get(&server.source) {
@@ -463,14 +457,14 @@ impl Manager {
     fn open(self: &Rc<Self>, source: Arc<dyn Source>, server: Option<Server>) {
         let manager = self.clone();
         glib::spawn_future_local(async move {
-            let before = manager.selected().map(|server| server.id);
+            let before = server.as_ref().map(|server| server.id);
             let saved = edit(&manager.safe, source, server, true).await;
             manager.refresh_and_focus(saved.or(before));
         });
     }
 
-    async fn remove_selected(&self) {
-        let Some(server) = self.selected() else {
+    async fn remove(&self, id: Id) {
+        let Some(server) = self.get(id) else {
             return;
         };
         let heading = format!("Remove “{}”?", server.name);
