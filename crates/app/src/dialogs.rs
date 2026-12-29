@@ -13,12 +13,29 @@ use secrecy::SecretString;
 pub const CANCEL: &str = "cancel";
 pub const CONTINUE: &str = "continue";
 
+/// Something that is shown to the user and closes with an answer.
+pub trait Ask {
+    fn dialog(&self) -> adw::Dialog;
+    /// Called once. Closing in any other way means `CANCEL`.
+    fn on_answer(&self, callback: impl FnOnce(&str) + 'static);
+}
+
+impl Ask for adw::AlertDialog {
+    fn dialog(&self) -> adw::Dialog {
+        self.clone().upcast()
+    }
+
+    fn on_answer(&self, callback: impl FnOnce(&str) + 'static) {
+        answer(self, callback);
+    }
+}
+
 /// Shows one dialog after the other. Otherwise the question of one session
 /// could appear while a password for another one is being typed.
 pub struct Queue {
     window: glib::WeakRef<adw::ApplicationWindow>,
-    showing: RefCell<Option<adw::AlertDialog>>,
-    waiting: RefCell<VecDeque<adw::AlertDialog>>,
+    showing: RefCell<Option<adw::Dialog>>,
+    waiting: RefCell<VecDeque<adw::Dialog>>,
     /// What had the keyboard before.
     focus: RefCell<Option<gtk::Widget>>,
     /// What had the keyboard last, apart from dialogs and the menu bar. A
@@ -69,7 +86,8 @@ impl Queue {
         self.showing.borrow().is_some()
     }
 
-    pub fn show(self: &Rc<Self>, dialog: adw::AlertDialog) {
+    pub fn show(self: &Rc<Self>, dialog: impl IsA<adw::Dialog>) {
+        let dialog = dialog.upcast();
         if self.is_busy() {
             self.waiting.borrow_mut().push_back(dialog);
             return;
@@ -99,7 +117,7 @@ impl Queue {
     }
 
     /// Shows a dialog on top of the current one, which needs its answer.
-    pub fn show_over(self: &Rc<Self>, dialog: adw::AlertDialog) {
+    pub fn show_over(self: &Rc<Self>, dialog: impl IsA<adw::Dialog>) {
         if !self.is_busy() {
             self.show(dialog);
         } else if let Some(window) = self.window.upgrade() {
@@ -108,7 +126,8 @@ impl Queue {
     }
 
     /// Shows a waiting dialog now, on top of the current one.
-    pub fn raise(self: &Rc<Self>, dialog: &adw::AlertDialog) {
+    pub fn raise(self: &Rc<Self>, dialog: &impl IsA<adw::Dialog>) {
+        let dialog = dialog.upcast_ref();
         let mut waiting = self.waiting.borrow_mut();
         let before = waiting.len();
         waiting.retain(|other| other != dialog);
@@ -120,7 +139,8 @@ impl Queue {
     }
 
     /// Closes a dialog, or forgets it if its turn has not come.
-    pub fn dismiss(&self, dialog: &adw::AlertDialog) {
+    pub fn dismiss(&self, dialog: &impl IsA<adw::Dialog>) {
+        let dialog = dialog.upcast_ref();
         self.waiting.borrow_mut().retain(|other| other != dialog);
         // Not only the current one: there may be others on top of it.
         if dialog.is_mapped() {

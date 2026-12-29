@@ -182,6 +182,8 @@ pub fn label_mark(color: LabelColor) -> gdk::RGBA {
 struct Colors {
     window: &'static str,
     panel: &'static str,
+    /// Boxes with rows in the configuration windows.
+    card: &'static str,
     text: &'static str,
     text_secondary: &'static str,
     line: &'static str,
@@ -199,6 +201,7 @@ struct Colors {
 const LIGHT: Colors = Colors {
     window: "#E3E9EA",
     panel: "#F6F8F8",
+    card: "#FFFFFF",
     text: "#16272A",
     text_secondary: "#4A5E62",
     line: "#C3CED0",
@@ -214,6 +217,7 @@ const LIGHT: Colors = Colors {
 const DARK: Colors = Colors {
     window: "#142124",
     panel: "#1C2C30",
+    card: "#24363A",
     text: "#E3ECEC",
     text_secondary: "#A6B9BB",
     line: "#35494D",
@@ -229,6 +233,7 @@ const DARK: Colors = Colors {
 const LIGHT_STRONG: Colors = Colors {
     window: "#E3E9EA",
     panel: "#FFFFFF",
+    card: "#FFFFFF",
     text: "#000000",
     text_secondary: "#2B3A3D",
     line: "#4A5E62",
@@ -244,6 +249,7 @@ const LIGHT_STRONG: Colors = Colors {
 const DARK_STRONG: Colors = Colors {
     window: "#0B1416",
     panel: "#142124",
+    card: "#1C2C30",
     text: "#FFFFFF",
     text_secondary: "#D0DBDC",
     line: "#8CA0A3",
@@ -374,9 +380,9 @@ list.sample.{class} > row:selected {{ background: {raised}; color: {text}; }}
 fn strong_css(c: &Colors, edge: &str) -> String {
     format!(
         "
-listview.tree > row:selected, list.credentials > row:selected {{ box-shadow: inset 0 0 0 1px {edge}; }}
+listview.tree > row:selected, list.credentials > row:selected, .config-sidebar row:selected {{ box-shadow: inset 0 0 0 1px {edge}; }}
 tabbar tab:selected {{ box-shadow: inset 0 0 0 1px {edge}; }}
-listview.tree > row:focus-visible {{ outline-color: {text}; }}
+listview.tree > row:focus-visible, .config-sidebar row:focus-visible {{ outline-color: {text}; }}
 .command-bar .lines:focus-within {{ outline-color: {text}; }}
 .command-bar .grip:focus-visible .handle {{ background: {text}; }}
 paned.side:focus > separator {{ background-image: image({text}); }}
@@ -415,6 +421,8 @@ fn css(c: &Colors) -> String {
 @define-color headerbar_backdrop_color {window};
 @define-color dialog_bg_color {panel};
 @define-color dialog_fg_color {text};
+@define-color card_bg_color {card};
+@define-color card_fg_color {text};
 @define-color accent_bg_color {main_button};
 @define-color accent_fg_color {main_button_text};
 @define-color accent_color {main_button};
@@ -529,6 +537,16 @@ menubar {{ background: none; box-shadow: none; }}
     font-weight: normal;
     font-size: 1em;
 }}
+.config-sidebar {{ background: {window}; border-right: 1px solid {line}; }}
+.config-sidebar list {{ background: none; padding: 8px; }}
+.config-sidebar row {{ min-height: 40px; margin: 1px 0; padding: 0 10px; border-radius: 8px; }}
+.config-sidebar row:selected {{ background: {selection}; color: {text}; }}
+.config-sidebar row:focus-visible {{ outline: 2px solid #F0B429; outline-offset: -2px; }}
+.config-page {{ background: {panel}; }}
+.config-page list.boxed-list {{ border: 1px solid {line}; box-shadow: none; }}
+.config-page row .subtitle, .config-page row .dim-label {{ color: {text_secondary}; opacity: 1; }}
+.config-bottom {{ background: {window}; border-top: 1px solid {line}; padding: 8px 16px; min-height: 34px; }}
+dialog.about headerbar {{ border-bottom: none; }}
 .preview {{ background: {window}; border-radius: 6px; padding: 8px 12px; }}
 button.tag, menubutton.small > button {{ min-height: 0; padding: 2px 10px; font-weight: normal; }}
 button.tag {{ border-radius: 12px; background: {window}; border: 1px solid {line}; }}
@@ -556,6 +574,7 @@ list.credentials .secondary {{ font-size: 0.87em; }}
         tab = c.tab,
         window = c.window,
         panel = c.panel,
+        card = c.card,
         text = c.text,
         text_secondary = c.text_secondary,
         line = c.line,
@@ -613,7 +632,7 @@ mod tests {
                 assert!(contrast >= least, "{ink} on {behind}: {contrast}");
             };
             let edge = c.edge.unwrap();
-            for behind in [c.window, c.panel, c.selection, c.tab] {
+            for behind in [c.window, c.panel, c.card, c.selection, c.tab] {
                 for text in [c.text, c.text_secondary, c.main_button, c.warning] {
                     least(text, behind, 7.0);
                 }
