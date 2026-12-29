@@ -70,7 +70,7 @@ async fn edit(
     };
     loop {
         let editor = ServerDialog::new(safe, source.clone(), is_new, draft);
-        let answer = safe.ask_while_open(editor.dialog.clone(), over).await;
+        let answer = safe.ask_while_open(editor.window.clone(), over).await;
         editor.stop();
         if answer != CONTINUE {
             return None;

@@ -90,7 +90,7 @@ impl Category {
     fn icon(self) -> &'static str {
         match self {
             Self::Login => "dialog-password-symbolic",
-            Self::Connection => "network-server-symbolic",
+            Self::Connection => "network-transmit-receive-symbolic",
             Self::Logging => "text-x-generic-symbolic",
             Self::Appearance => "applications-graphics-symbolic",
         }
@@ -336,8 +336,18 @@ impl SettingsFields {
 
     /// Adds the categories to a window, after those that it has already.
     pub fn add_to(&self, window: &ConfigWindow) {
-        let places = Category::ALL
-            .map(|category| window.add(category.name(), category.icon(), &self.page(category)));
+        self.add_with_note(window, None);
+    }
+
+    /// The same, with a text at the top of each page.
+    pub fn add_with_note(&self, window: &ConfigWindow, text: Option<&str>) {
+        let places = Category::ALL.map(|category| {
+            let mut page = self.page(category);
+            if let Some(text) = text {
+                page.insert(0, note(text).upcast());
+            }
+            window.add(category.name(), category.icon(), &page)
+        });
         self.first.set(places[0]);
     }
 
@@ -402,12 +412,6 @@ impl SettingsFields {
             page.push(note(when).upcast());
         }
         page
-    }
-
-    /// All rows below each other, for a dialog without categories.
-    pub fn all(&self) -> Vec<gtk::Widget> {
-        let pages = Category::ALL.into_iter();
-        pages.flat_map(|category| self.page(category)).collect()
     }
 
     /// Where to correct a mistake that `read` or a check of the result found.

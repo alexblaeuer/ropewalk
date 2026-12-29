@@ -68,6 +68,8 @@ pub struct ConfigWindow {
     list: gtk::ListBox,
     pages: gtk::Stack,
     categories: RefCell<Vec<Category>>,
+    /// Titles in the list, each with the place of the category below it.
+    headings: RefCell<Vec<(usize, &'static str)>>,
     bottom: gtk::Box,
     /// What the values mean, for example what will change.
     info: gtk::Label,
@@ -139,6 +141,7 @@ impl ConfigWindow {
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
             .max_content_height(INFO_HEIGHT)
+            .vexpand(true)
             .valign(gtk::Align::Center)
             .build();
         info.bind_property("visible", &info_view, "visible")
@@ -152,9 +155,13 @@ impl ConfigWindow {
         bottom.append(&info_view);
         bottom.append(&warning);
 
-        let view = adw::ToolbarView::builder().content(&content).build();
+        content.set_vexpand(true);
+        // Not a bottom bar of the view, which cuts off text of several lines.
+        let all = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        all.append(&content);
+        all.append(&bottom);
+        let view = adw::ToolbarView::builder().content(&all).build();
         view.add_top_bar(&header);
-        view.add_bottom_bar(&bottom);
         let dialog = adw::Dialog::builder()
             .title(title)
             .child(&view)
@@ -168,6 +175,7 @@ impl ConfigWindow {
             list,
             pages,
             categories: RefCell::default(),
+            headings: RefCell::default(),
             bottom,
             info,
             warning,
@@ -196,6 +204,22 @@ impl ConfigWindow {
                 window.show_page(row);
             }
         });
+        let weak = Rc::downgrade(&window);
+        window.list.set_header_func(move |row, _| {
+            let Some(window) = weak.upgrade() else { return };
+            let headings = window.headings.borrow();
+            let mut headings = headings.iter();
+            let heading = headings.find(|(at, _)| row.index() == *at as i32);
+            // Not again, because this is called often.
+            if let (Some((_, text)), None) = (heading, row.header()) {
+                let label = gtk::Label::builder()
+                    .label(*text)
+                    .xalign(0.0)
+                    .css_classes(["secondary", "small", "config-heading"])
+                    .build();
+                row.set_header(Some(&label));
+            }
+        });
         // The arrow keys choose a category. By itself, Tab would stop at each.
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -222,6 +246,16 @@ impl ConfigWindow {
         window.set_info("");
         window.set_saving(Saving::Ready);
         window
+    }
+
+    /// Puts a title above the category that is added next.
+    pub fn start_section(&self, title: &'static str) {
+        let place = self.categories.borrow().len();
+        self.headings.borrow_mut().push((place, title));
+    }
+
+    pub fn set_save_label(&self, text: &str) {
+        self.save.set_label(text);
     }
 
     /// Adds a category at the end and returns its place. The first one is shown
@@ -391,8 +425,13 @@ fn warning_sign() -> gtk::Image {
 
 /// Rows in a box. Other widgets appear below it.
 pub fn group(title: &str, content: &[&gtk::Widget]) -> gtk::Widget {
+    explained_group(title, "", content)
+}
+
+pub fn explained_group(title: &str, explanation: &str, content: &[&gtk::Widget]) -> gtk::Widget {
     let group = adw::PreferencesGroup::builder()
         .title(glib::markup_escape_text(title))
+        .description(glib::markup_escape_text(explanation))
         .build();
     for widget in content {
         group.add(*widget);
