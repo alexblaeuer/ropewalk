@@ -48,6 +48,20 @@
   <url type="bugtracker">https://github.com/alexblaeuer/ropewalk/issues</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.0" date="2026-12-29">
+      <description>
+        <ul>
+          <li>See where each setting comes from, and how many connections it affects</li>
+          <li>Settings, connections, folders and NetBox servers have clearer windows with categories</li>
+          <li>Simpler windows for credentials, templates, highlight sets and inventory servers</li>
+          <li>Ropewalk follows the high contrast setting of the system and works better with screen readers</li>
+          <li>The window opens with the size it had when it was closed</li>
+          <li>All buttons stay visible in the header of a narrow pane</li>
+          <li>Changed keys: Ctrl+Shift+W now closes the whole tab and Ctrl+Shift+K the pane, Ctrl+Shift+O splits right and Ctrl+Shift+E down, and Ctrl+Enter opens the selected entries in the tree</li>
+          <li>Version 0.2.0 cannot read the settings file of this version: copy it before updating if you may want to go back</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-27">
       <description>
         <ul>
