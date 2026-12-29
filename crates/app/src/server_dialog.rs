@@ -12,6 +12,7 @@ use gtk::{gio, glib};
 use ropewalk_core::inventory::{
     self, Catalog, Filters, Inventory, ReadError, SYNC_MINUTES, Server, ServerError, Shape, Source,
 };
+use ropewalk_core::reach::Reach;
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::config_window::{
@@ -285,6 +286,11 @@ impl ServerDialog {
             "Stored in Ropewalk only and never sent to {}. Each group can have its own.",
             self.source.name()
         );
+        // As it is now, not as other groups or filters would make it.
+        if let Some(remote) = self.safe.library.remote(self.start.id) {
+            let reach = Reach::remote(&remote, None);
+            self.settings.set_reach(reach, "device");
+        }
         self.settings.add_with_note(&self.window, Some(&text));
         self.window.set_info(NOT_CONNECTED);
         self.window.set_focus(&self.name);

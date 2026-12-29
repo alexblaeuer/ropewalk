@@ -19,6 +19,7 @@ mod inventories;
 mod library;
 mod manager_window;
 mod method_picker;
+mod nearer;
 mod pane;
 mod pickers;
 mod quick_connect;

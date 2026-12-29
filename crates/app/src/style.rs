@@ -559,6 +559,10 @@ menubar {{ background: none; box-shadow: none; }}
 .all-settings .origin {{ min-height: 0; padding: 2px 6px; margin-right: -6px; font-weight: normal; color: {main_button}; }}
 .all-settings .origin-name {{ text-decoration: underline; }}
 .label-chip {{ padding: 0 5px; border: 1px solid; border-radius: 4px; font-size: 0.87em; }}
+.nearer {{ background: none; }}
+.nearer > row {{ padding: 5px 2px; }}
+.nearer .own {{ font-weight: 600; }}
+.nearer .secondary {{ font-size: 0.87em; }}
 .in-row {{ margin: 12px; }}
 row dropdown.value > button {{ background: none; box-shadow: none; font-weight: normal; }}
 row dropdown.value > button:hover {{ background: alpha(currentColor, 0.07); }}

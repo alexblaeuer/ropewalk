@@ -4,6 +4,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use adw::prelude::*;
+use ropewalk_core::reach::Reach;
 use ropewalk_core::template::Template;
 use ropewalk_core::tree::{Id, Item, Kind, Tree, TreeError};
 use ropewalk_core::{AddressError, address};
@@ -278,6 +279,10 @@ impl Fields {
             page.push(group("", &[self.name.upcast_ref(), folder.upcast_ref()]));
         }
         self.window.add("General", "go-home-symbolic", &page);
+        if let Some(id) = self.id.filter(|id| self.tree.is_folder(*id)) {
+            let reach = Reach::local(&self.tree, id);
+            self.settings.set_reach(reach, "connection");
+        }
         self.settings.add_to(&self.window);
     }
 

@@ -394,6 +394,7 @@ These are Settings, and the windows for connections, folders, NetBox servers, gr
   - A click on an origin above the entry closes the window and selects that folder, server or group in the tree.
   - It changes nothing. "Edit" opens the edit window instead.
   - If the entry, or something inside it, has an open session, the window says when changes apply.
+- The edit windows of folders, inventory servers and groups say for each setting how many connections or devices use it, for example "Affects 5 connections, 1 has its own", also for a setting that is not set yet. Those that have a nearer value can be listed, as folder or group if it is set there. A group counts in all places where it appears. There is no such line if nothing is inside, for new entries, for templates and in "Edit selected".
 - An origin is shown by its name, or by its path if another level around the entry has the same name. Its tooltip always has the path.
 - Changes apply the next time a session connects. Open sessions keep what they started with. Label, colors and highlighting are the exception: they change at once.
 - Write this once in `core`, generic over the setting, and use it everywhere.

@@ -9,6 +9,7 @@ use gtk::glib;
 use ropewalk_core::AddressError;
 use ropewalk_core::algorithms::{Algorithms, Strength};
 use ropewalk_core::inventory::Remote;
+use ropewalk_core::reach::Reach;
 use ropewalk_core::settings::{
     Commands, Field, Highlight, Jump, Label, LabelColor, Logging, Login, MAX_LABEL_CHARS, Origin,
     Scheme, Settings,
@@ -22,7 +23,7 @@ use crate::edit_dialog::{drop_down, note, text_of, text_view};
 use crate::method_picker::MethodPicker;
 use crate::pickers::{AgentPicker, CredentialPicker, OwnLogin};
 use crate::safe::Safe;
-use crate::words;
+use crate::{nearer, words};
 
 pub const LEAVE_UNCHANGED: &str = "Leave unchanged";
 const AT_NEXT_CONNECT: &str = "Applies the next time a session connects.";
@@ -152,6 +153,9 @@ pub struct SettingsFields {
     safe: Rc<Safe>,
     /// The row with the list of each setting.
     rows: Vec<(Field, adw::ActionRow)>,
+    /// How many connections each setting affects, in words. Empty if there are
+    /// none below.
+    affects: RefCell<Vec<(Field, String)>>,
     /// The place of the first category in the window.
     first: Cell<usize>,
     login: gtk::DropDown,
@@ -280,6 +284,7 @@ impl SettingsFields {
                 tree: tree.clone(),
                 safe: safe.clone(),
                 rows: rows.into(),
+                affects: RefCell::default(),
                 first: Cell::default(),
                 login,
                 user: entry_row("User name", ""),
@@ -327,6 +332,32 @@ impl SettingsFields {
         // Each field has a row.
         let row = rows.find(|(other, _)| *other == field);
         row.map_or(self.user.upcast_ref(), |(_, row)| row.upcast_ref())
+    }
+
+    /// For a folder, group or server: says for each setting how many
+    /// connections use it. `one` is a connection or a device. Before `refresh`.
+    pub fn set_reach(&self, reach: Reach, one: &'static str) {
+        if reach.is_empty() {
+            return;
+        }
+        let reach = Rc::new(reach);
+        let mut affects = Vec::new();
+        for (field, row) in &self.rows {
+            let found = reach.of(*field);
+            affects.push((
+                *field,
+                words::affected(found.connections, found.others(), one),
+            ));
+            if !found.nearer.is_empty() {
+                let button = nearer::button(&reach, *field, one, &self.tree, &self.safe);
+                // On the left of the list.
+                let list = self.list(*field);
+                row.remove(list);
+                row.add_suffix(&button);
+                row.add_suffix(list);
+            }
+        }
+        self.affects.replace(affects);
     }
 
     /// The first control.
@@ -778,7 +809,7 @@ impl SettingsFields {
             let list = self.list(*field);
             rename(list, self.before, &text);
             let is_inherited = self.place(list) == FROM_FOLDER;
-            row.set_subtitle(&match (&above, origin) {
+            let origin: String = match (&above, origin) {
                 // The summary says what changes.
                 _ if self.purpose == Purpose::Several => String::new(),
                 _ if !is_inherited => "Set here".into(),
@@ -786,7 +817,16 @@ impl SettingsFields {
                 (Above::Folder(Some(_)), None) => "Not set in any folder".into(),
                 // The list says so already.
                 _ => String::new(),
-            });
+            };
+            let affects = self.affects.borrow();
+            let affects = affects.iter().find(|(other, _)| other == field);
+            let lines = [Some(origin), affects.map(|(_, text)| text.clone())];
+            let lines: Vec<_> = lines
+                .into_iter()
+                .flatten()
+                .filter(|l| !l.is_empty())
+                .collect();
+            row.set_subtitle(&lines.join("\n"));
         }
         let has_label = self.place(&self.label) == OWN_LABEL;
         self.label_text.set_visible(has_label);
