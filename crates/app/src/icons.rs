@@ -66,6 +66,36 @@ pub fn draw_folder(area: &gtk::DrawingArea) {
     });
 }
 
+/// Two sliders: an entry with settings of its own.
+pub fn draw_sliders(area: &gtk::DrawingArea) {
+    area.set_draw_func(|area, cr, _, _| {
+        use std::f64::consts::TAU;
+        use_color(area, cr);
+        for (y, knob) in [(5.5, 10.0), (10.5, 6.0)] {
+            cr.move_to(2.0, y);
+            cr.line_to(knob - 2.0, y);
+            cr.move_to(knob + 2.0, y);
+            cr.line_to(14.0, y);
+            cr.new_sub_path();
+            cr.arc(knob, y, 2.0, 0.0, TAU);
+        }
+        let _ = cr.stroke();
+    });
+}
+
+/// An inventory server: two boxes on top of each other.
+pub fn draw_server(area: &gtk::DrawingArea) {
+    area.set_draw_func(|area, cr, _, _| {
+        use_color(area, cr);
+        for y in [3.5, 8.5] {
+            cr.rectangle(2.5, y, 11.0, 4.0);
+            cr.move_to(4.5, y + 2.0);
+            cr.line_to(6.5, y + 2.0);
+        }
+        let _ = cr.stroke();
+    });
+}
+
 /// A closed padlock.
 pub fn draw_lock(area: &gtk::DrawingArea) {
     area.set_draw_func(|area, cr, _, _| {

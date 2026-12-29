@@ -310,6 +310,12 @@ impl Settings {
         *self == Self::default()
     }
 
+    /// Those with a value of their own, in the order of the dialogs.
+    pub fn own_fields(&self) -> Vec<Field> {
+        let all = Field::ALL.into_iter();
+        all.filter(|field| field.is_set(self)).collect()
+    }
+
     pub fn uses_credential(&self, id: Id) -> bool {
         self.login.as_ref().and_then(Login::credential) == Some(id)
     }

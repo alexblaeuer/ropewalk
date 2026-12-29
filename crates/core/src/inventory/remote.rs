@@ -109,7 +109,7 @@ impl Remote {
     }
 
     /// An item and those around it, from the inside to the outside.
-    fn line(&self, at: usize) -> impl Iterator<Item = usize> {
+    pub(crate) fn line(&self, at: usize) -> impl Iterator<Item = usize> {
         std::iter::successors(Some(at), |at| self.items[*at].parent)
     }
 

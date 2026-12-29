@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use ropewalk_core::algorithms::Algorithms;
 use ropewalk_core::bulk::BulkEdit;
+use ropewalk_core::chain::Chain;
 use ropewalk_core::inventory::{Content, CopyPlan, Remote, Server};
 use ropewalk_core::rows::{self, ConnectionId, Row, RowId};
-use ropewalk_core::settings::{Commands, Effective, Jump, Label, Logging, Login, Settings};
+use ropewalk_core::settings::{Field, Jump, Label, Login, Settings};
 use ropewalk_core::storage::WindowState;
 use ropewalk_core::template::Template;
 use ropewalk_core::tree::{Id, Item, Kind, Place, TreeError};
@@ -23,22 +23,15 @@ use crate::tree_view::{Entry, ROW_HEIGHT, Request, SECTION_SPACE, Section, TreeV
 use crate::workspace::Workspace;
 use crate::wrap::wrap_box;
 use crate::{
-    bulk_dialog, copy_dialog, dialogs, edit_dialog, icons, inventories, remote_dialog, shortcuts,
-    templates, window, words,
+    all_settings, bulk_dialog, copy_dialog, dialogs, edit_dialog, icons, inventories,
+    remote_dialog, shortcuts, templates, window, words,
 };
 
 /// Dragging the edge changes the width many times. Only the result is saved.
 const SAVE_LOOKS_AFTER: Duration = Duration::from_millis(500);
 
-/// What applies to an item, as far as it is shown.
-struct Applies {
-    login: Effective<Login>,
-    jump: Effective<Jump>,
-    algorithms: Effective<Algorithms>,
-    logging: Effective<Logging>,
-    label: Effective<Label>,
-    commands: Effective<Commands>,
-}
+/// How much of the name of a folder is shown beside a value.
+const MAX_ORIGIN_CHARS: usize = 18;
 
 /// Gets the names of the actions that are possible now.
 type Possible = Box<dyn Fn(&[&'static str])>;
@@ -394,6 +387,7 @@ impl TreePanel {
                 (false, Some(time), None) => format!("synced {time}"),
                 (false, Some(time), Some(_)) => format!("failed, state of {time}"),
             },
+            own: remote.server.settings.own_fields(),
         }
     }
 
@@ -447,6 +441,7 @@ impl TreePanel {
             name: "Local".into(),
             open,
             info: String::new(),
+            own: Vec::new(),
         })];
         entries.extend(rows.into_iter().filter(|_| open).map(item));
         for (remote, open, rows) in servers {
@@ -524,6 +519,9 @@ impl TreePanel {
         }
         if let [RowId::Section(Some(_)) | RowId::Group(_) | RowId::Device(_)] = selected[..] {
             possible.push("edit-selected");
+        }
+        if self.selected_chain().is_some() {
+            possible.push("all-settings");
         }
         if !self.library.remotes().is_empty() {
             possible.push("sync-now");
@@ -625,44 +623,89 @@ impl TreePanel {
         self.details.append(&row);
     }
 
-    /// Login and logging always, the others if there are any. A connection
-    /// `own` that inherits itself as jump host connects directly.
-    fn add_settings(&self, applies: &Applies, own: Option<Id>) {
-        let tree = self.library.tree();
-        let Applies {
-            login,
-            jump,
-            algorithms,
-            logging,
-            label,
-            commands,
-        } = applies;
-        let origin = words::origin(&tree, login);
-        let word = words::login(&login.value, &self.workspace.safe.vault);
-        self.add_detail(&format!("Login: {word}{origin}"), "");
-        if jump.value.host().is_some_and(|host| Some(host) != own) {
-            let origin = words::origin(&tree, jump);
-            let word = words::jump(&tree, jump.value);
-            self.add_detail(&format!("Jump host: {word}{origin}"), "");
+    /// The settings that matter most, each with where it comes from: login and
+    /// logging always, the others if there are any.
+    fn add_settings(&self, chain: &Chain) {
+        let safe = &self.workspace.safe;
+        for field in Field::ALL {
+            let applied = chain.applied(field);
+            let is_shown = match field {
+                Field::Login | Field::Logging => true,
+                // "None" on the entry itself stops what is set above.
+                Field::Jump => {
+                    let host = applied.and_then(|s| s.jump).and_then(Jump::host);
+                    chain.is_own(field) || host.is_some()
+                }
+                Field::Algorithms => applied
+                    .and_then(|s| s.algorithms.as_ref())
+                    .is_some_and(|algorithms| !algorithms.is_secure()),
+                Field::Label => applied
+                    .and_then(|s| s.label.as_ref())
+                    .is_some_and(|label| *label != Label::None),
+                Field::Commands => applied
+                    .and_then(|s| s.commands.as_ref())
+                    .is_some_and(|commands| commands.off),
+                Field::Colors | Field::Highlight => false,
+            };
+            if !is_shown {
+                continue;
+            }
+            let value = all_settings::value(chain, field, safe);
+            let value = text_label(&format!("{}: {value}", words::field(field)));
+            value.set_hexpand(true);
+            let origin = all_settings::origin(chain, field);
+            // Keeps its place beside a long value, which gets more lines.
+            let chars = origin.chars().count().min(MAX_ORIGIN_CHARS) as i32;
+            let origin = gtk::Label::builder()
+                .label(origin)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                // Most letters are narrower than what GTK counts with.
+                .width_chars(chars * 3 / 4)
+                .max_width_chars(chars)
+                .xalign(1.0)
+                .valign(gtk::Align::Start)
+                .css_classes([if chain.is_own(field) {
+                    "own"
+                } else {
+                    "secondary"
+                }])
+                .build();
+            if let Some(at) = chain.origin(field).filter(|_| !chain.is_own(field)) {
+                origin.set_tooltip_text(Some(&format!("Set in {}", chain.path(at))));
+            }
+            let line = gtk::Box::builder().spacing(8).build();
+            line.append(&value);
+            line.append(&origin);
+            self.details.append(&line);
         }
-        if !algorithms.value.is_secure() {
-            let origin = words::origin(&tree, algorithms);
-            let word = words::algorithms(&algorithms.value);
-            self.add_detail(&format!("Algorithms: {word}{origin}"), "");
+        let own = chain.own().map(Settings::own_fields).unwrap_or_default();
+        let count = text_label(&match own.len() {
+            0 => "Nothing set here".to_owned(),
+            count => format!("{count} set here"),
+        });
+        count.set_hexpand(true);
+        count.set_tooltip_text(words::set_here(&own).as_deref());
+        let button = gtk::Button::builder()
+            .label("All settings…")
+            .action_name("win.all-settings")
+            .tooltip_text("Show every setting and where it comes from")
+            .focus_on_click(false)
+            .css_classes(["compact"])
+            .build();
+        let line = gtk::Box::builder()
+            .spacing(6)
+            .css_classes(["own-settings"])
+            .build();
+        if !own.is_empty() {
+            let icon = gtk::DrawingArea::new();
+            icons::prepare(&icon);
+            icons::draw_sliders(&icon);
+            icon.add_css_class("own-mark");
+            line.append(&icon);
         }
-        let origin = words::origin(&tree, logging);
-        let word = words::logging(logging.value);
-        self.add_detail(&format!("Logging: {word}{origin}"), "");
-        if label.value != Label::None {
-            let origin = words::origin(&tree, label);
-            let word = words::label(&label.value);
-            self.add_detail(&format!("Label: {word}{origin}"), "");
-        }
-        if commands.value.off {
-            let origin = words::origin(&tree, commands);
-            let word = words::commands(&commands.value);
-            self.add_detail(&format!("After login: {word}{origin}"), "");
-        }
+        line.append(&count);
+        line.append(&button);
+        self.details.append(&line);
     }
 
     fn show_local(&self, id: Id) {
@@ -682,15 +725,9 @@ impl TreePanel {
                 self.add_detail(&words::address(host, *port), "monospace");
             }
         }
-        let applies = Applies {
-            login: tree.effective(id, |s| &s.login),
-            jump: tree.effective(id, |s| &s.jump),
-            algorithms: tree.effective(id, |s| &s.algorithms),
-            logging: tree.effective(id, |s| &s.logging),
-            label: tree.effective(id, |s| &s.label),
-            commands: tree.effective(id, |s| &s.commands),
-        };
-        self.add_settings(&applies, Some(id));
+        if let Some(chain) = Chain::local(&tree, id) {
+            self.add_settings(&chain);
+        }
         if item.is_folder() {
             self.add_buttons(&[
                 ("Open all", "win.open-selected"),
@@ -705,17 +742,6 @@ impl TreePanel {
         }
     }
 
-    fn applies_to(remote: &Remote, at: Option<usize>) -> Applies {
-        Applies {
-            login: remote.effective(at, |s| &s.login),
-            jump: remote.effective(at, |s| &s.jump),
-            algorithms: remote.effective(at, |s| &s.algorithms),
-            logging: remote.effective(at, |s| &s.logging),
-            label: remote.effective(at, |s| &s.label),
-            commands: remote.effective(at, |s| &s.commands),
-        }
-    }
-
     /// A group or a device.
     fn show_remote(&self, remote: &Remote, at: usize) {
         self.add_detail(&remote.name(at), "title");
@@ -725,7 +751,7 @@ impl TreePanel {
         let Some(device) = remote.device(at) else {
             let count = remote.devices(&[at]).len();
             self.add_detail(&words::count(count, "device"), "secondary");
-            self.add_settings(&Self::applies_to(remote, Some(at)), None);
+            self.add_settings(&Chain::remote(remote, Some(at)));
             self.add_detail(&format!("Managed in {source_name}"), "secondary");
             self.add_buttons(&[
                 ("Open all", "win.open-selected"),
@@ -740,7 +766,7 @@ impl TreePanel {
             }
             None => self.add_detail("It has no address that can be connected to.", ""),
         }
-        self.add_settings(&Self::applies_to(remote, Some(at)), None);
+        self.add_settings(&Chain::remote(remote, Some(at)));
         let managed = gtk::Box::builder().spacing(4).build();
         let text = text_label(&format!("Managed in {source_name}"));
         text.add_css_class("secondary");
@@ -763,7 +789,7 @@ impl TreePanel {
     fn show_server(&self, remote: &Remote) {
         self.add_detail(&remote.server.name, "title");
         self.add_detail(&remote.server.address, "secondary");
-        self.add_settings(&Self::applies_to(remote, None), None);
+        self.add_settings(&Chain::remote(remote, None));
         let sync = self.library.sync_state(remote.server.id);
         let state = match &remote.state {
             None => "Not synced yet.".to_owned(),
@@ -856,9 +882,13 @@ impl TreePanel {
             }
             match selected[..] {
                 [RowId::Group(_) | RowId::Device(_)] => {
-                    entries.push(("Settings…", "win.edit-selected"))
+                    entries.push(("Settings…", "win.edit-selected"));
+                    entries.push(("All settings…", "win.all-settings"));
                 }
-                [RowId::Section(_)] => entries.push(("Edit server…", "win.edit-selected")),
+                [RowId::Section(_)] => {
+                    entries.push(("Edit server…", "win.edit-selected"));
+                    entries.push(("All settings…", "win.all-settings"));
+                }
                 _ => {}
             }
             entries.push(("Sync now", "win.sync-server"));
@@ -878,6 +908,9 @@ impl TreePanel {
                 ("Duplicate", "win.duplicate"),
                 ("Delete", "win.delete"),
             ];
+            if local.len() == 1 {
+                entries.insert(1, ("All settings…", "win.all-settings"));
+            }
             if only_connections && local.len() == 1 {
                 entries.push(("Save as template…", "win.save-as-template"));
             }
@@ -1207,6 +1240,74 @@ impl TreePanel {
                 Err(error) => panel.show_result(&error.to_string()),
             }
         });
+        self.workspace.dialogs.show(dialog);
+    }
+
+    /// Where the settings of the selected entry come from. `None` if not exactly
+    /// one is selected.
+    fn selected_chain(&self) -> Option<Chain> {
+        let selected = self.view.selected();
+        let [id] = &selected[..] else { return None };
+        if let Some(id) = id.local() {
+            return Chain::local(&self.library.tree(), id);
+        }
+        let remote = self.library.remote(id.server()?)?;
+        Some(Chain::remote(&remote, id.find_in(&remote)))
+    }
+
+    /// Says which sessions the selected entry has, or those inside it.
+    fn open_sessions(&self) -> Option<String> {
+        let counts = self.workspace.open_counts();
+        let selected = self.view.selected();
+        let open = match &selected[..] {
+            [RowId::Section(Some(server))] => {
+                let is_there = |id: &&ConnectionId| matches!(id, ConnectionId::Device(d) if d.server == *server);
+                counts.keys().filter(is_there).count()
+            }
+            _ => {
+                let (connections, _) = self.selected_connections();
+                connections
+                    .iter()
+                    .filter(|id| counts.contains_key(id))
+                    .count()
+            }
+        };
+        let is_connection = match selected.first() {
+            Some(RowId::Local(id)) => !self.library.tree().is_folder(*id),
+            Some(RowId::Device(_)) => true,
+            _ => false,
+        };
+        match open {
+            0 => None,
+            _ if is_connection => Some("This connection has an open session.".into()),
+            1 => Some("1 connection in here has an open session.".into()),
+            count => Some(format!("{count} connections in here have open sessions.")),
+        }
+    }
+
+    pub fn show_all_settings(self: &Rc<Self>) {
+        let Some(chain) = self.selected_chain() else {
+            return;
+        };
+        let (edit, go) = (Rc::downgrade(self), Rc::downgrade(self));
+        let dialog = all_settings::new(
+            &self.workspace.safe,
+            chain,
+            self.open_sessions().as_deref(),
+            move || {
+                if let Some(panel) = edit.upgrade() {
+                    panel.edit_selected();
+                }
+            },
+            move |id| {
+                let Some(panel) = go.upgrade() else { return };
+                match id.local() {
+                    Some(id) => panel.reveal(&[id]),
+                    // Everything around a visible row is visible as well.
+                    None => panel.view.select(std::slice::from_ref(id)),
+                }
+            },
+        );
         self.workspace.dialogs.show(dialog);
     }
 

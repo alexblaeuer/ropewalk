@@ -10,7 +10,7 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene};
 use ropewalk_core::rows::{ConnectionId, Row, RowId};
-use ropewalk_core::settings::Label;
+use ropewalk_core::settings::{Field, Label};
 use ropewalk_core::tree::{Id, Place, Tree};
 
 use crate::{help, icons, shortcuts, style, words};
@@ -45,6 +45,8 @@ pub struct Section {
     pub open: bool,
     /// When it was synced.
     pub info: String,
+    /// What is set on the server itself.
+    pub own: Vec<Field>,
 }
 
 impl Entry {
@@ -163,6 +165,8 @@ mod imp {
         pub name: gtk::Label,
         /// Thin bar in the color of the label.
         pub mark: gtk::Box,
+        /// For entries with settings of their own.
+        pub own: gtk::DrawingArea,
         /// For sections that can only be read.
         pub lock: gtk::DrawingArea,
         pub info: gtk::Label,
@@ -233,6 +237,10 @@ impl TreeRow {
         icons::draw_lock(&imp.lock);
         imp.lock.set_tooltip_text(Some("Ropewalk only reads there"));
         row.append(&imp.lock);
+        icons::prepare(&imp.own);
+        icons::draw_sliders(&imp.own);
+        imp.own.add_css_class("own-mark");
+        row.append(&imp.own);
         row.append(&imp.mark);
         row.append(&imp.info);
         row
@@ -266,7 +274,6 @@ impl TreeRow {
         let is_section = matches!(entry, Entry::Section(_));
         // In a heading, the lock stands right behind the name.
         imp.name.set_hexpand(!is_section);
-        imp.info.set_hexpand(is_section);
         imp.info.set_xalign(1.0);
         let is_server = matches!(entry, Entry::Section(s) if s.server.is_some());
         self.set_margin_top(if is_server { SECTION_SPACE } else { 0 });
@@ -276,6 +283,20 @@ impl TreeRow {
             style::set_label_color(&imp.mark, *color);
             imp.mark.set_tooltip_text(Some(text));
         }
+        let own = words::set_here(match entry {
+            Entry::Section(section) => &section.own,
+            Entry::Item { row, .. } => &row.own,
+        });
+        imp.own.set_visible(own.is_some());
+        imp.own.set_tooltip_text(own.as_deref());
+        // In a heading, it stands beside the text on the right.
+        imp.own.set_hexpand(is_section);
+        imp.own.set_halign(if is_section {
+            gtk::Align::End
+        } else {
+            gtk::Align::Center
+        });
+        imp.info.set_hexpand(is_section && own.is_none());
         let mut text = match entry {
             Entry::Section(section) => {
                 self.add_css_class("section");
@@ -330,6 +351,9 @@ impl TreeRow {
         };
         if let Label::Shown { text: label, .. } = label {
             text += &format!(", label {label}");
+        }
+        if let Some(own) = own {
+            text += &format!(", {own}");
         }
         imp.entry.replace(Some(entry.clone()));
         self.queue_draw();
@@ -996,6 +1020,7 @@ mod tests {
             name: "Local".into(),
             open: true,
             info: String::new(),
+            own: Vec::new(),
         });
         let item = |depth| Entry::Item {
             row: Row {
@@ -1003,6 +1028,7 @@ mod tests {
                 name: "a".into(),
                 depth,
                 label: Label::None,
+                own: Vec::new(),
                 folder: None,
                 in_local: false,
                 has_address: true,
