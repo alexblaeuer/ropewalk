@@ -2,7 +2,10 @@
 
 An SSH session manager for the Linux desktop. Connections live in a tree of folders and open in tabs and split panes.
 
-![The main window with three sessions in split panes and the command bar](screenshots/main-window.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/main-window-dark.png">
+  <img alt="The main window with three sessions in split panes and the command bar" src="screenshots/main-window.png">
+</picture>
 
 - **Tree with inherited settings:** set login, logging, jump host, label or colors once on a folder.
 - **Encrypted vault:** one credential for many connections, protected by a master password.
@@ -14,10 +17,6 @@ An SSH session manager for the Linux desktop. Connections live in a tree of fold
 - **Templates, and editing many connections at once.**
 - **NetBox:** shows devices and virtual machines from one or more servers. Ropewalk only reads and never changes anything there.
 - **Import and export**, encrypted whenever secrets are included.
-
-The same window in dark:
-
-![The main window with the dark theme](screenshots/main-window-dark.png)
 
 ## Install
 
