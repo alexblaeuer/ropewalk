@@ -3,6 +3,7 @@
 use std::rc::{Rc, Weak};
 
 use ropewalk_core::inventory::Remote;
+use ropewalk_core::reach::Reach;
 use ropewalk_core::settings::Settings;
 
 use crate::config_window::{ConfigWindow, Problem, Saving};
@@ -63,6 +64,10 @@ pub fn new(
             },
         ),
     });
+    if remote.device(at).is_none() {
+        let reach = Reach::remote(remote, Some(at));
+        fields.settings.set_reach(reach, "device");
+    }
     fields.settings.add_to(&window);
     window.set_focus(&fields.settings.first());
     fields.refresh();

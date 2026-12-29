@@ -235,6 +235,19 @@ pub fn set_here(own: &[Field]) -> Option<String> {
     (!names.is_empty()).then(|| format!("Set here: {}", names.join(", ")))
 }
 
+/// "Affects 5 connections, 1 has its own". `one` is a connection or a device.
+pub fn affected(connections: usize, others: usize, one: &str) -> String {
+    let affects = match connections {
+        0 => format!("Affects no {one}s"),
+        connections => format!("Affects {}", count(connections, one)),
+    };
+    match others {
+        0 => affects,
+        1 => format!("{affects}, 1 has its own"),
+        others => format!("{affects}, {others} have their own"),
+    }
+}
+
 /// "Production / DC1 / web-01"
 pub fn full_path(tree: &Tree, id: Id) -> String {
     let mut path = tree.path(id);
@@ -352,6 +365,14 @@ pub fn time(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_who_is_affected() {
+        assert_eq!(affected(6, 0, "connection"), "Affects 6 connections");
+        assert_eq!(affected(1, 1, "device"), "Affects 1 device, 1 has its own");
+        let none = "Affects no connections, 3 have their own";
+        assert_eq!(affected(0, 3, "connection"), none);
+    }
 
     #[test]
     fn changes_in_words() {
