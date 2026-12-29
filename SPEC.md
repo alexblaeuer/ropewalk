@@ -353,7 +353,7 @@ With high contrast switched on in the system, these colors replace the ones abov
 - The terminal is dark in both themes: background #0E1B1E, text #D7E2E1.
 - The tabs have round corners and stand 4 px above the panes. The color of the selected tab depends on the app theme only, whatever the color scheme of its sessions.
 - Pane headers are light: 28 px high, same background as the terminal, small text, muted icons. The active pane has a brighter name.
-- The buttons in a pane header are save (if the session belongs to no connection), reconnect, split right, split down and close. In a pane narrower than 260 px, reconnect is only in the menu.
+- The buttons in a pane header are save (if the session belongs to no connection), reconnect, split right, split down and close. If the header does not have room for everything, the state is shortened first, then the name; then reconnect is only in the menu; the label is shortened last and shows its full text in a tooltip. The other buttons always stay completely visible.
 - A pane that receives commands has a 2 px yellow line on top and a yellow dot before its name (tooltip "Receives commands"). Never fill the header with yellow.
 - A tab with a pane that receives commands has the same yellow dot before its name, and its tooltip says "receives commands" after the name of each such pane.
 - A tab with new output that was not seen yet has a small round dot (#2A8A85 in both themes) before its name, and its tooltip says "new output" after the name of the pane. A tab that waits for an answer looks different: a line at its lower edge and "waiting for you" in its title. With both dots, the yellow one comes first.
