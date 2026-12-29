@@ -30,7 +30,7 @@ pub const OF_THE_WINDOW: [(&str, &str, &str); 10] = [
 /// The same for keys that work only while the tree has the keyboard. In a
 /// terminal they belong to the program inside. If an action has several keys,
 /// they follow each other and the first one is shown in menus.
-const OF_THE_TREE: [(&str, &str, &str); 9] = [
+const OF_THE_TREE: [(&str, &str, &str); 10] = [
     (
         "open-selected",
         "<Control>Return",
@@ -39,6 +39,11 @@ const OF_THE_TREE: [(&str, &str, &str); 9] = [
     ("new-connection", "<Control>n", "New connection"),
     ("new-folder", "<Control><Shift>n", "New folder"),
     ("edit-selected", "F2", "Edit"),
+    (
+        "all-settings",
+        "<Alt>Return",
+        "Show all settings and where they come from",
+    ),
     ("duplicate", "<Control>d", "Duplicate"),
     ("delete", "Delete", "Delete"),
     ("undo", "<Control>z", "Undo"),
