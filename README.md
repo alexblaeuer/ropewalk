@@ -2,14 +2,13 @@
 
 An SSH session manager for the Linux desktop. Connections live in a tree of folders and open in tabs and split panes.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/main-window-dark.png">
-  <img alt="The main window with three sessions in split panes and the command bar" src="screenshots/main-window.png">
-</picture>
+![The main window with three sessions in split panes and the command bar](screenshots/main-window.png)
 
-| Settings of a folder | Where a setting comes from | Devices from NetBox |
-|---|---|---|
-| ![The login settings of a folder, which affect 5 connections](screenshots/folder-settings.png) | ![The settings hierarchy of a connection, with a login that overrides the one of its folder](screenshots/settings-hierarchy.png) | ![The filters of a NetBox server, with the number of devices that match](screenshots/netbox-server.png) |
+| Dark theme | Settings of a folder |
+|---|---|
+| ![The main window with the dark theme](screenshots/main-window-dark.png) | ![The login settings of a folder, which affect 5 connections](screenshots/folder-settings.png) |
+| **Where a setting comes from** | **Devices from NetBox** |
+| ![The settings hierarchy of a connection, with a login that overrides the one of its folder](screenshots/settings-hierarchy.png) | ![The filters of a NetBox server, with the number of devices that match](screenshots/netbox-server.png) |
 
 - **Tree with inherited settings:** set login, logging, jump host, label or colors once on a folder.
 - **Encrypted vault:** one credential for many connections, protected by a master password.
