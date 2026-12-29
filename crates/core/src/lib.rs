@@ -5,6 +5,7 @@ pub mod algorithms;
 pub mod book;
 pub mod broadcast;
 pub mod bulk;
+pub mod chain;
 mod files;
 pub mod highlight;
 pub mod inventory;

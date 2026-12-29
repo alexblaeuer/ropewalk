@@ -4,8 +4,7 @@ use ropewalk_core::algorithms::{Algorithms, Purpose, Strength};
 use ropewalk_core::highlight::{HighlightSet, Ink};
 use ropewalk_core::inventory::{Changes, Summary};
 use ropewalk_core::settings::{
-    Commands, Effective, Field, Highlight, Jump, Label, LabelColor, Logging, Login, Origin, Scheme,
-    Settings,
+    Commands, Field, Highlight, Jump, Label, LabelColor, Logging, Login, Scheme, Settings,
 };
 use ropewalk_core::tree::{Id, Tree};
 use ropewalk_core::vault::{Secret, Vault, VaultError};
@@ -214,6 +213,28 @@ pub fn setting(field: Field, settings: &Settings, tree: &Tree, safe: &Safe) -> S
     value.unwrap_or_else(|| "from folder".into())
 }
 
+/// The same, but what is not set has its usual value.
+pub fn setting_or_default(field: Field, settings: Settings, tree: &Tree, safe: &Safe) -> String {
+    let scheme = safe.library.default_scheme();
+    let all = Settings {
+        commands: settings.commands.or(Some(Commands::default())),
+        logging: settings.logging.or(Some(Logging::default())),
+        colors: settings.colors.or(Some(scheme)),
+        highlight: settings.highlight.or(Some(Highlight::None)),
+        label: settings.label.or(Some(Label::None)),
+        jump: settings.jump.or(Some(Jump::None)),
+        login: settings.login.or(Some(Login::default())),
+        algorithms: settings.algorithms.or(Some(Algorithms::default())),
+    };
+    setting(field, &all, tree, safe)
+}
+
+/// "Set here: Login, Jump host", or nothing.
+pub fn set_here(own: &[Field]) -> Option<String> {
+    let names: Vec<_> = own.iter().map(|own| field(*own)).collect();
+    (!names.is_empty()).then(|| format!("Set here: {}", names.join(", ")))
+}
+
 /// "Production / DC1 / web-01"
 pub fn full_path(tree: &Tree, id: Id) -> String {
     let mut path = tree.path(id);
@@ -237,18 +258,6 @@ pub fn uses(tree: &Tree, ids: &[Id], templates: &[String], servers: &[String]) -
         text += &format!("and {} more\n", all - USES_SHOWN);
     }
     text
-}
-
-/// ", from folder Production", or nothing.
-pub fn origin<T>(tree: &Tree, setting: &Effective<T>) -> String {
-    match &setting.origin {
-        Origin::Folder(id) => match tree.get(*id) {
-            Some(folder) => format!(", from folder {}", folder.name),
-            None => String::new(),
-        },
-        Origin::Inventory(name) => format!(", from {name}"),
-        Origin::Own | Origin::Default => String::new(),
-    }
 }
 
 /// Cuts off the end if it is longer.

@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::inventory::{Content, GroupPath, ObjectRef, Remote};
-use crate::settings::Label;
+use crate::settings::{Field, Label, Settings};
 use crate::tree::{Id, Kind, Tree};
 
 /// What a row of the tree stands for.
@@ -67,6 +67,8 @@ pub struct Row {
     pub depth: u32,
     /// As it applies, also from a folder above.
     pub label: Label,
+    /// What is set on the entry itself.
+    pub own: Vec<Field>,
     /// `None` for a connection.
     pub folder: Option<FolderRow>,
     /// A device that has a copy in the local tree.
@@ -168,6 +170,7 @@ pub fn rows(tree: &Tree, open: &BTreeSet<Id>, search: &str) -> Vec<Row> {
             name: item.name.clone(),
             depth: lines[at].depth,
             label: tree.effective(id, |s| &s.label).value,
+            own: item.settings.own_fields(),
             folder,
             in_local: false,
             has_address: true,
@@ -207,6 +210,10 @@ pub fn remote_rows(
             name: remote.name(at),
             depth: lines[at].depth,
             label: remote.effective(Some(at), |s| &s.label).value,
+            own: remote
+                .own_settings(at)
+                .map(Settings::own_fields)
+                .unwrap_or_default(),
             has_address: folder.is_some() || remote.host(at).is_some(),
             folder,
         }

@@ -332,7 +332,7 @@ impl Inventory {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::inventory::Source;
     use crate::netbox::NetBox;

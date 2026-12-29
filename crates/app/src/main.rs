@@ -26,6 +26,7 @@ mod safe;
 mod server_dialog;
 mod settings_dialog;
 mod settings_fields;
+mod settings_hierarchy;
 mod shortcuts;
 mod side_split;
 mod split;

@@ -59,12 +59,13 @@ const TAB_ACTIONS: [(&str, Run<Workspace>); 3] = [
 ];
 
 /// What can be done in the tree. The panel says which of these are possible.
-const TREE_ACTIONS: [(&str, Run<TreePanel>); 16] = [
+const TREE_ACTIONS: [(&str, Run<TreePanel>); 17] = [
     ("new-connection", TreePanel::new_connection),
     ("new-folder", TreePanel::new_folder),
     ("open-selected", TreePanel::open_selected),
     ("open-in-split", TreePanel::open_in_split),
     ("edit-selected", TreePanel::edit_selected),
+    ("settings-hierarchy", TreePanel::show_settings_hierarchy),
     ("duplicate", TreePanel::duplicate),
     ("save-as-template", TreePanel::save_as_template),
     ("delete", TreePanel::delete),

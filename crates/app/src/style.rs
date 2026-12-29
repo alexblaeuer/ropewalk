@@ -368,7 +368,7 @@ list.sample.{class} > row:selected {{ background: {raised}; color: {text}; }}
     for color in LabelColor::ALL {
         let label = label_colors(color);
         css += &format!(
-            ".label-mark.{} {{ background: {}; }}\n",
+            ".label-mark.{0} {{ background: {1}; }}\n.label-chip.{0} {{ border-color: {1}; }}\n",
             label.class, label.mark
         );
     }
@@ -507,6 +507,7 @@ listview.tree > row:focus-visible {{ outline: 2px solid #F0B429; outline-offset:
     font-weight: normal;
     color: {text_secondary};
 }}
+.own-mark {{ color: {text_secondary}; }}
 .tree-row.open .icon {{ color: {main_button}; }}
 .tree-row.drop-before {{ box-shadow: inset 0 2px {main_button}; }}
 .tree-row.drop-after {{ box-shadow: inset 0 -2px {main_button}; }}
@@ -516,6 +517,9 @@ listview.tree > row:focus-visible {{ outline: 2px solid #F0B429; outline-offset:
 .details .title {{ font-weight: bold; font-size: 1em; }}
 .details .error {{ color: {warning}; }}
 .details button {{ padding: 4px 12px; }}
+.details .own, .settings-hierarchy .own {{ font-weight: 600; }}
+.details .own-settings {{ border-top: 1px solid {line}; margin-top: 4px; padding-top: 5px; }}
+.details button.compact {{ min-height: 0; padding: 2px 9px; font-size: 0.9em; font-weight: normal; }}
 .details button.inline {{ min-height: 0; padding: 0 4px; font-size: 0.9em; font-weight: normal; }}
 .details button:not(.suggested-action):not(.inline) {{ background: {panel}; border: 1px solid {line}; }}
 .problem-box {{ background: {panel}; color: {warning}; padding: 10px; border-bottom: 1px solid {line}; }}
@@ -545,6 +549,16 @@ menubar {{ background: none; box-shadow: none; }}
 .config-page {{ background: {panel}; }}
 .config-page list.boxed-list {{ border: 1px solid {line}; box-shadow: none; }}
 .config-page row .subtitle, .config-page .dim-label {{ color: {text_secondary}; opacity: 1; }}
+.settings-hierarchy > row {{ border: none; padding: 0 14px; }}
+.settings-hierarchy > row.setting {{ min-height: 42px; }}
+.settings-hierarchy > row.setting:not(:first-child) {{ border-top: 1px solid {line}; }}
+.settings-hierarchy > row.setting .name {{ font-weight: 500; }}
+.settings-hierarchy > row.level {{ min-height: 28px; padding-left: 38px; background: {panel}; }}
+.settings-hierarchy > row.level.overridden label:not(:first-child) {{ color: {text_secondary}; }}
+.settings-hierarchy > row.level.applies {{ background: {selection}; font-weight: 600; }}
+.settings-hierarchy .origin {{ min-height: 0; padding: 2px 6px; margin-right: -6px; font-weight: normal; color: {main_button}; }}
+.settings-hierarchy .origin-name {{ text-decoration: underline; }}
+.label-chip {{ padding: 0 5px; border: 1px solid; border-radius: 4px; font-size: 0.87em; }}
 .in-row {{ margin: 12px; }}
 row dropdown.value > button {{ background: none; box-shadow: none; font-weight: normal; }}
 row dropdown.value > button:hover {{ background: alpha(currentColor, 0.07); }}

@@ -4,7 +4,7 @@ A Linux desktop SSH session manager in Rust, inspired by SecureCRT and Royal TS.
 GTK 4 window, folder tree on the left, terminals in tabs and split panes on the right.
 
 - `SPEC.md` says what v1 does and does not do. It wins over your assumptions.
-- `design/main-window.png` and `design/main-window-dark.png` show the agreed look, `design/settings.png`, `design/connection.png` and `design/netbox-server.png` (also with `-dark`) the configuration windows. SPEC.md section 10 has its colors and rules.
+- `design/main-window.png` and `design/main-window-dark.png` show the agreed look, `design/settings.png`, `design/connection.png` and `design/netbox-server.png` (also with `-dark`) the configuration windows, `design/tree-marks.png`, `design/all-settings.png` and `design/folder.png` (also with `-dark`) where settings come from. SPEC.md section 10 has its colors and rules.
 - `PLAN.md` holds the milestones. Work on one milestone at a time, in order.
 
 ## How to work here

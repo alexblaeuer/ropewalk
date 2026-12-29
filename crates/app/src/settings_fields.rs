@@ -756,7 +756,12 @@ impl SettingsFields {
                     (Some(value), name)
                 }
                 Above::Inventory(inherited) => (
-                    Some(self.or_default(*field, inherited.settings.clone())),
+                    Some(words::setting_or_default(
+                        *field,
+                        inherited.settings.clone(),
+                        &self.tree,
+                        &self.safe,
+                    )),
                     inherited.origin(*field).map(str::to_owned),
                 ),
             };
@@ -820,22 +825,6 @@ impl SettingsFields {
             Above::Folder(_) | Above::Unknown => Logging::Off,
         });
         self.log_note.set_visible(logging != Logging::Off);
-    }
-
-    /// In words, one of these settings. What is not set has its usual value.
-    fn or_default(&self, field: Field, settings: Settings) -> String {
-        let scheme = self.safe.library.default_scheme();
-        let all = Settings {
-            commands: settings.commands.or(Some(Commands::default())),
-            logging: settings.logging.or(Some(Logging::default())),
-            colors: settings.colors.or(Some(scheme)),
-            highlight: settings.highlight.or(Some(Highlight::None)),
-            label: settings.label.or(Some(Label::None)),
-            jump: settings.jump.or(Some(Jump::None)),
-            login: settings.login.or(Some(Login::default())),
-            algorithms: settings.algorithms.or(Some(Algorithms::default())),
-        };
-        words::setting(field, &all, &self.tree, &self.safe)
     }
 
     /// In words, what something in this folder inherits, and from where.

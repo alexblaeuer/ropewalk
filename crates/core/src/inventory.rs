@@ -6,7 +6,7 @@ mod address;
 mod copy;
 mod remote;
 mod source;
-mod view;
+pub(crate) mod view;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
