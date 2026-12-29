@@ -373,7 +373,7 @@ These are Settings, and the windows for connections, folders, NetBox servers, gr
 - Cancel is at the top left, Save at the top right. Nothing is applied before Save, also in Settings. Enter in a text field saves.
 - A line at the bottom is visible in every category, but only while it has something to say: what cannot be saved, the summary of "Edit selected", or the preview of a NetBox server.
 - If a value is wrong, Save is grayed out, the category has a warning sign, and the bottom line says what is wrong, with a button that goes there.
-- A manager shows its list in a round box, with the buttons for it always visible below. Its changes apply at once, so it only has Close, at the top left. The windows for one credential and one highlight set look like the others, but have no sidebar.
+- A manager shows its list in a round box. "+" at the top left adds an entry, a click on a row or Enter opens it for editing, and a menu in each row has everything else, such as Duplicate and Delete. Its changes apply at once, so it has no Save, only the usual close button. The windows for one credential and one highlight set look like the others, but have no sidebar.
 - For inherited settings, see section 11. A value that is cut off is shown in full in a help text.
 - Security notes are on the page of the setting they belong to.
 

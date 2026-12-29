@@ -39,28 +39,42 @@ pub async fn manage(safe: &Rc<Safe>) {
         safe: safe.clone(),
         window: window.clone(),
     });
-    let run = |what: fn(&Rc<Manager>)| {
+    let with = |what: fn(&Rc<Manager>, Id)| {
         let weak = Rc::downgrade(&manager);
-        move || {
+        move |id| {
             if let Some(manager) = weak.upgrade() {
-                what(&manager);
+                what(&manager, id);
             }
         }
     };
-    window.add_button("New…", run(Manager::create));
-    window.add_button_for_selected("Edit…", run(Manager::edit_selected));
-    window.add_button_for_selected("Delete…", run(Manager::delete_selected));
-    window.on_open(run(Manager::edit_selected));
+    let weak = Rc::downgrade(&manager);
+    window.set_add("New credential", &[], move |_| {
+        if let Some(manager) = weak.upgrade() {
+            manager.edit(None);
+        }
+    });
+    window.add_command(
+        "Delete…",
+        with(|manager, id| {
+            let manager = manager.clone();
+            glib::spawn_future_local(async move {
+                delete(&manager.safe, id).await;
+                manager.window.focus(Some(id));
+            });
+        }),
+    );
+    window.on_open(with(|manager, id| manager.edit(Some(id))));
 
     let change = gtk::Button::builder()
         .label("Change…")
         .valign(gtk::Align::Center)
         .build();
-    let change_password = run(|manager| {
-        let safe = manager.safe.clone();
-        glib::spawn_future_local(async move { change_password(&safe).await });
+    let weak = Rc::downgrade(safe);
+    change.connect_clicked(move |_| {
+        if let Some(safe) = weak.upgrade() {
+            glib::spawn_future_local(async move { change_password(&safe).await });
+        }
     });
-    change.connect_clicked(move |_| change_password());
     let lock_after = choice_row(
         "Lock after",
         "Time without activity in Ropewalk.",
@@ -113,11 +127,6 @@ fn lock_after_list(safe: &Rc<Safe>) -> gtk::DropDown {
 
 impl Manager {
     fn refresh(&self) {
-        self.show(self.window.selected());
-    }
-
-    /// Selects this one, or the first one.
-    fn show(&self, select: Option<Id>) {
         // The window is closed when the vault is locked.
         let list = self.safe.vault.list().unwrap_or_default();
         let items = list.iter().map(|(id, credential)| {
@@ -131,38 +140,16 @@ impl Manager {
                 lines: vec![format!("{}, {kind}", credential.user)],
             }
         });
-        self.window.show(items.collect(), select);
+        self.window.show(items.collect());
     }
 
-    fn create(self: &Rc<Self>) {
+    /// Edits this credential, or creates one.
+    fn edit(self: &Rc<Self>, id: Option<Id>) {
         let manager = self.clone();
         glib::spawn_future_local(async move {
-            if let Some(id) = edit(&manager.safe, None).await {
-                manager.show(Some(id));
-                manager.window.grab_focus();
-            }
-        });
-    }
-
-    fn edit_selected(self: &Rc<Self>) {
-        let Some(id) = self.window.selected() else {
-            return;
-        };
-        let manager = self.clone();
-        glib::spawn_future_local(async move {
-            edit(&manager.safe, Some(id)).await;
-            manager.window.grab_focus();
-        });
-    }
-
-    fn delete_selected(self: &Rc<Self>) {
-        let Some(id) = self.window.selected() else {
-            return;
-        };
-        let manager = self.clone();
-        glib::spawn_future_local(async move {
-            delete(&manager.safe, id).await;
-            manager.window.grab_focus();
+            let saved = edit(&manager.safe, id).await;
+            manager.refresh();
+            manager.window.focus(saved.or(id));
         });
     }
 }
