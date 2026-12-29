@@ -40,9 +40,9 @@ const OF_THE_TREE: [(&str, &str, &str); 10] = [
     ("new-folder", "<Control><Shift>n", "New folder"),
     ("edit-selected", "F2", "Edit"),
     (
-        "all-settings",
+        "settings-hierarchy",
         "<Alt>Return",
-        "Show all settings and where they come from",
+        "Show the settings hierarchy",
     ),
     ("duplicate", "<Control>d", "Duplicate"),
     ("delete", "Delete", "Delete"),

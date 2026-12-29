@@ -252,7 +252,7 @@ pub fn new(
     go: impl Fn(&RowId) + 'static,
 ) -> adw::Dialog {
     let name = chain.levels().last().map_or("", |level| &level.name);
-    let title = format!("All settings of {name}");
+    let title = format!("Settings hierarchy of {name}");
     let around = match chain.levels().len() {
         0 | 1 => String::new(),
         count => chain.path(count - 2),
@@ -264,7 +264,7 @@ pub fn new(
     header.pack_start(&edit_button);
     let list = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
-        .css_classes(["boxed-list", "all-settings"])
+        .css_classes(["boxed-list", "settings-hierarchy"])
         .overflow(gtk::Overflow::Hidden)
         .build();
     list.update_property(&[gtk::accessible::Property::Label(&title)]);

@@ -517,7 +517,7 @@ listview.tree > row:focus-visible {{ outline: 2px solid #F0B429; outline-offset:
 .details .title {{ font-weight: bold; font-size: 1em; }}
 .details .error {{ color: {warning}; }}
 .details button {{ padding: 4px 12px; }}
-.details .own, .all-settings .own {{ font-weight: 600; }}
+.details .own, .settings-hierarchy .own {{ font-weight: 600; }}
 .details .own-settings {{ border-top: 1px solid {line}; margin-top: 4px; padding-top: 5px; }}
 .details button.compact {{ min-height: 0; padding: 2px 9px; font-size: 0.9em; font-weight: normal; }}
 .details button.inline {{ min-height: 0; padding: 0 4px; font-size: 0.9em; font-weight: normal; }}
@@ -549,15 +549,15 @@ menubar {{ background: none; box-shadow: none; }}
 .config-page {{ background: {panel}; }}
 .config-page list.boxed-list {{ border: 1px solid {line}; box-shadow: none; }}
 .config-page row .subtitle, .config-page .dim-label {{ color: {text_secondary}; opacity: 1; }}
-.all-settings > row {{ border: none; padding: 0 14px; }}
-.all-settings > row.setting {{ min-height: 42px; }}
-.all-settings > row.setting:not(:first-child) {{ border-top: 1px solid {line}; }}
-.all-settings > row.setting .name {{ font-weight: 500; }}
-.all-settings > row.level {{ min-height: 28px; padding-left: 38px; background: {panel}; }}
-.all-settings > row.level.overridden label:not(:first-child) {{ color: {text_secondary}; }}
-.all-settings > row.level.applies {{ background: {selection}; font-weight: 600; }}
-.all-settings .origin {{ min-height: 0; padding: 2px 6px; margin-right: -6px; font-weight: normal; color: {main_button}; }}
-.all-settings .origin-name {{ text-decoration: underline; }}
+.settings-hierarchy > row {{ border: none; padding: 0 14px; }}
+.settings-hierarchy > row.setting {{ min-height: 42px; }}
+.settings-hierarchy > row.setting:not(:first-child) {{ border-top: 1px solid {line}; }}
+.settings-hierarchy > row.setting .name {{ font-weight: 500; }}
+.settings-hierarchy > row.level {{ min-height: 28px; padding-left: 38px; background: {panel}; }}
+.settings-hierarchy > row.level.overridden label:not(:first-child) {{ color: {text_secondary}; }}
+.settings-hierarchy > row.level.applies {{ background: {selection}; font-weight: 600; }}
+.settings-hierarchy .origin {{ min-height: 0; padding: 2px 6px; margin-right: -6px; font-weight: normal; color: {main_button}; }}
+.settings-hierarchy .origin-name {{ text-decoration: underline; }}
 .label-chip {{ padding: 0 5px; border: 1px solid; border-radius: 4px; font-size: 0.87em; }}
 .nearer {{ background: none; }}
 .nearer > row {{ padding: 5px 2px; }}

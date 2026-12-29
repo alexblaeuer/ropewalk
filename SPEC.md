@@ -130,7 +130,7 @@ Deleting a credential that is in use shows where it is used and asks first. Affe
 - Drag and drop: onto a folder moves the item into it; between items changes the order; onto free space moves it to the top level. A line or outline shows where the item will land. A folder cannot be moved into itself or anything inside it.
 - The edit dialog can also change the folder, so nothing depends on dragging.
 - Moving an item can change its inherited settings. The panel below the tree always shows login and logging, plus jump host and label if there are any, "none" as jump host if it is set on the item itself, and algorithms if weak ones are allowed. It shows them as they apply and says for each where it comes from (section 11). Open sessions are not affected.
-- The selected item's panel shows name, folder path, address, login and logging, with Open, Open in split and Edit. Below the settings, it says how many are set on the item itself, with a button "All settings" (section 11).
+- The selected item's panel shows name, folder path, address, login and logging, with Open, Open in split and Edit. Below the settings, it says how many are set on the item itself, with a button "Settings hierarchy" (section 11).
 - A small gray icon with two sliders marks folders, connections, inventory servers, groups and devices with settings of their own. Its tooltip names them, for example "Set here: Login, Jump host". Screen readers get the same text.
 - Deleting a folder that is not empty states how many connections go with it and asks first.
 - The tree has one section "Local" and one per NetBox server (section 15). Local folders and connections behave as described here.
@@ -302,7 +302,7 @@ Settings: font, light/dark/system colors, scrollback lines (default 10,000), aud
 
 ## 10. Design
 
-`design/main-window.png` (light) and `design/main-window-dark.png` are the reference for layout, spacing and color. `design/settings.png`, `design/connection.png` and `design/netbox-server.png`, each also with `-dark`, show the configuration windows. `design/tree-marks.png`, `design/all-settings.png` and `design/folder.png`, also with `-dark`, show where settings come from (section 11). Follow their structure with GTK widgets; it does not need to match to the pixel.
+`design/main-window.png` (light) and `design/main-window-dark.png` are the reference for layout, spacing and color. `design/settings.png`, `design/connection.png` and `design/netbox-server.png`, each also with `-dark`, show the configuration windows. `design/tree-marks.png`, `design/all-settings.png` and `design/folder.png`, also with `-dark`, show where settings come from (section 11); they still call the window "Settings hierarchy" by its earlier name "All settings". Follow their structure with GTK widgets; it does not need to match to the pixel.
 
 Top row, in one line: logo and name, menu bar (`gtk::PopoverMenuBar`), then Command bar, Quick connect and theme. Quick connect has the color of the main button, and its tooltip explains it and shows its keys.
 
@@ -389,7 +389,7 @@ These are Settings, and the windows for connections, folders, NetBox servers, gr
 - "None" and "off" are real values: they stop inheritance.
 - Edit dialogs show "From folder" with the inherited value in brackets, then the other choices. On inventory servers they name the group or server that the value comes from, for example "From Zurich", or say "Not set".
 - Below the name of each setting, edit dialogs say where its value comes from: "Set here", "Inherited from Production" or "Not set in any folder". The sidebar shows for each category how many settings are set here, for example "1 set here", and nothing if there are none.
-- The window "All settings" shows all eight settings of one entry, in columns: name, value and origin. The origin is "Set here", the name of the folder, server or group, or "Not set" with where the value comes from then. It is opened from the panel below the tree, from the context menu, and with Alt+Enter while the tree has the focus.
+- The window "Settings hierarchy" shows all eight settings of one entry, in columns: name, value and origin. The origin is "Set here", the name of the folder, server or group, or "Not set" with where the value comes from then. It is opened from the panel below the tree, from the context menu, and with Alt+Enter while the tree has the focus.
   - A setting can be expanded. Then it shows every level from the outside to the entry itself, with the value set there, which ones are overridden and which one applies.
   - A click on an origin above the entry closes the window and selects that folder, server or group in the tree.
   - It changes nothing. "Edit" opens the edit window instead.

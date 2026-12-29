@@ -23,8 +23,8 @@ use crate::tree_view::{Entry, ROW_HEIGHT, Request, SECTION_SPACE, Section, TreeV
 use crate::workspace::Workspace;
 use crate::wrap::wrap_box;
 use crate::{
-    all_settings, bulk_dialog, copy_dialog, dialogs, edit_dialog, icons, inventories,
-    remote_dialog, shortcuts, templates, window, words,
+    bulk_dialog, copy_dialog, dialogs, edit_dialog, icons, inventories, remote_dialog,
+    settings_hierarchy, shortcuts, templates, window, words,
 };
 
 /// Dragging the edge changes the width many times. Only the result is saved.
@@ -521,7 +521,7 @@ impl TreePanel {
             possible.push("edit-selected");
         }
         if self.selected_chain().is_some() {
-            possible.push("all-settings");
+            possible.push("settings-hierarchy");
         }
         if !self.library.remotes().is_empty() {
             possible.push("sync-now");
@@ -650,10 +650,10 @@ impl TreePanel {
             if !is_shown {
                 continue;
             }
-            let value = all_settings::value(chain, field, safe);
+            let value = settings_hierarchy::value(chain, field, safe);
             let value = text_label(&format!("{}: {value}", words::field(field)));
             value.set_hexpand(true);
-            let origin = all_settings::origin(chain, field);
+            let origin = settings_hierarchy::origin(chain, field);
             // Keeps its place beside a long value, which gets more lines.
             let chars = origin.chars().count().min(MAX_ORIGIN_CHARS) as i32;
             let origin = gtk::Label::builder()
@@ -686,11 +686,11 @@ impl TreePanel {
         count.set_hexpand(true);
         count.set_tooltip_text(words::set_here(&own).as_deref());
         let button = gtk::Button::builder()
-            .label("All settings…")
-            .action_name("win.all-settings")
+            .label("Settings hierarchy…")
+            .action_name("win.settings-hierarchy")
             .tooltip_text(shortcuts::with_keys(
                 "Show every setting and where it comes from",
-                "all-settings",
+                "settings-hierarchy",
             ))
             .focus_on_click(false)
             .css_classes(["compact"])
@@ -886,11 +886,11 @@ impl TreePanel {
             match selected[..] {
                 [RowId::Group(_) | RowId::Device(_)] => {
                     entries.push(("Settings…", "win.edit-selected"));
-                    entries.push(("All settings…", "win.all-settings"));
+                    entries.push(("Settings hierarchy…", "win.settings-hierarchy"));
                 }
                 [RowId::Section(_)] => {
                     entries.push(("Edit server…", "win.edit-selected"));
-                    entries.push(("All settings…", "win.all-settings"));
+                    entries.push(("Settings hierarchy…", "win.settings-hierarchy"));
                 }
                 _ => {}
             }
@@ -912,7 +912,7 @@ impl TreePanel {
                 ("Delete", "win.delete"),
             ];
             if local.len() == 1 {
-                entries.insert(1, ("All settings…", "win.all-settings"));
+                entries.insert(1, ("Settings hierarchy…", "win.settings-hierarchy"));
             }
             if only_connections && local.len() == 1 {
                 entries.push(("Save as template…", "win.save-as-template"));
@@ -1288,12 +1288,12 @@ impl TreePanel {
         }
     }
 
-    pub fn show_all_settings(self: &Rc<Self>) {
+    pub fn show_settings_hierarchy(self: &Rc<Self>) {
         let Some(chain) = self.selected_chain() else {
             return;
         };
         let (edit, go) = (Rc::downgrade(self), Rc::downgrade(self));
-        let dialog = all_settings::new(
+        let dialog = settings_hierarchy::new(
             &self.workspace.safe,
             chain,
             self.open_sessions().as_deref(),
