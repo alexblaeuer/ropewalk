@@ -65,7 +65,7 @@ const TREE_ACTIONS: [(&str, Run<TreePanel>); 17] = [
     ("open-selected", TreePanel::open_selected),
     ("open-in-split", TreePanel::open_in_split),
     ("edit-selected", TreePanel::edit_selected),
-    ("all-settings", TreePanel::show_all_settings),
+    ("settings-hierarchy", TreePanel::show_settings_hierarchy),
     ("duplicate", TreePanel::duplicate),
     ("save-as-template", TreePanel::save_as_template),
     ("delete", TreePanel::delete),
