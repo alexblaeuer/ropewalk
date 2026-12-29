@@ -27,6 +27,18 @@
       <caption>The same window with the dark theme</caption>
       <image>https://raw.githubusercontent.com/alexblaeuer/ropewalk/main/screenshots/main-window-dark.png</image>
     </screenshot>
+    <screenshot>
+      <caption>Settings of a folder apply to everything inside</caption>
+      <image>https://raw.githubusercontent.com/alexblaeuer/ropewalk/main/screenshots/folder-settings.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>See where each setting comes from</caption>
+      <image>https://raw.githubusercontent.com/alexblaeuer/ropewalk/main/screenshots/settings-hierarchy.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Choose which devices to show from NetBox</caption>
+      <image>https://raw.githubusercontent.com/alexblaeuer/ropewalk/main/screenshots/netbox-server.png</image>
+    </screenshot>
   </screenshots>
   <launchable type="desktop-id">io.github.alexblaeuer.Ropewalk.desktop</launchable>
   <provides>

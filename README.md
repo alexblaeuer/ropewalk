@@ -18,6 +18,10 @@ An SSH session manager for the Linux desktop. Connections live in a tree of fold
 - **NetBox:** shows devices and virtual machines from one or more servers. Ropewalk only reads and never changes anything there.
 - **Import and export**, encrypted whenever secrets are included.
 
+Settings of a folder apply to everything inside, until something nearer has its own:
+
+![The login settings of a folder, which affect 5 connections](screenshots/folder-settings.png)
+
 ## Install
 
 Ropewalk needs Ubuntu 24.04 or newer, or another distribution with GTK 4.12, libadwaita 1.5 and VTE 0.76 (GTK 4 version).
@@ -49,6 +53,8 @@ ropewalk -i ~/.ssh/id_ed25519 admin@web-01 admin@web-02:2222
 ## NetBox
 
 Add a server under **Inventory**. It must run NetBox 4.7 or newer.
+
+<img alt="The filters of a NetBox server, with the number of devices that match" src="screenshots/netbox-server.png" width="600">
 
 **Token:** create a v2 API token with **Write enabled** off, best for a user of its own. Enter all of it, including `nbt_`. NetBox shows it only once. Old v1 tokens work too, but are due to disappear with NetBox 5.0.
 
@@ -117,6 +123,8 @@ The package, written to `target/deb/`, also needs `dpkg-dev` and `python3`:
 packaging/build-deb.sh
 packaging/smoke.sh      # starts the app on a virtual display; needs xvfb and dbus
 ```
+
+The pictures in `screenshots/` come from the real app with invented data. `packaging/screenshots/take.sh` takes them again and says what it needs.
 
 **Release:** set the version in `Cargo.toml`, run `cargo build` to update `Cargo.lock`, add the version to `packaging/io.github.alexblaeuer.Ropewalk.metainfo.xml`, and push a tag such as `v0.1.0`. GitHub Actions then runs the checks, builds the package and drafts a release for you to publish.
 
