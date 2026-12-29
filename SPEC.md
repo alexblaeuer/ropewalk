@@ -301,7 +301,7 @@ Settings: font, light/dark/system colors, scrollback lines (default 10,000), aud
 
 ## 10. Design
 
-`design/main-window.png` (light) and `design/main-window-dark.png` are the reference for layout, spacing and color. `design/netbox-server.png` shows the dialog for a NetBox server. Follow its structure with GTK widgets; it does not need to match to the pixel.
+`design/main-window.png` (light) and `design/main-window-dark.png` are the reference for layout, spacing and color. `design/settings.png`, `design/connection.png` and `design/netbox-server.png`, each also with `-dark`, show the configuration windows. Follow their structure with GTK widgets; it does not need to match to the pixel.
 
 Top row, in one line: logo and name, menu bar (`gtk::PopoverMenuBar`), then Command bar, Quick connect and theme. Quick connect has the color of the main button, and its tooltip explains it and shows its keys.
 
@@ -363,11 +363,30 @@ With high contrast switched on in the system, these colors replace the ones abov
 - Controls in the main window have a short help text when hovering over them if it adds something to what is already visible: what an icon means, a key, an effect that is not obvious, a gesture such as a double-click, why a button is grayed out, or a text that is cut off. A text that only repeats the label is left out. Menu entries and the text of a terminal have none. The text fits the current state. If there is a key, it follows in brackets, written as in the menus: "Split right (Shift+Ctrl+O)". Menus, help texts and the shortcut overview take the keys from one list, `shortcuts.rs`. Security notes stay visible and are never only in a help text, and help texts never contain secrets.
 - State is never shown by color alone: "active", "logging" and "disconnected" also appear as text in the pane header.
 
+### Configuration windows
+
+These are Settings, and the windows for connections, folders, NetBox servers, groups and devices, and "Edit selected". The managers for credentials, templates, highlight sets and inventory servers have the same look, but are windows of their own. Short questions, for example about host keys, pasting or deleting, stay message dialogs.
+
+- The categories are in a sidebar on the left, the page of the chosen one is on the right. The keyboard reaches both.
+- A page has groups of rows in round boxes. Each setting is one row: its name and a short explanation on the left, the control on the right. On and off is a switch.
+- The window is 820 x 600 px, or smaller if the main window is. Its size does not depend on the category or the values. It works in the smallest main window, where pages and sidebar scroll.
+- Cancel is at the top left, Save at the top right. Nothing is applied before Save, also in Settings. Enter in a text field saves.
+- A line at the bottom is visible in every category, but only while it has something to say: what cannot be saved, the summary of "Edit selected", or the preview of a NetBox server.
+- If a value is wrong, Save is grayed out, the category has a warning sign, and the bottom line says what is wrong, with a button that goes there.
+- For inherited settings, see section 11. A value that is cut off is shown in full in a help text.
+- Security notes are on the page of the setting they belong to.
+
+| Use | Light | Dark | Light, high contrast | Dark, high contrast |
+|---|---|---|---|---|
+| Sidebar, top and bottom line | #E3E9EA | #142124 | #E3E9EA | #0B1416 |
+| Boxes with rows | #FFFFFF | #24363A | #FFFFFF | #1C2C30 |
+
 ## 11. Inherited settings
 
 - For each setting on its own, the nearest value wins: first the item itself, then the folder above it, and so on. Values are never merged.
 - "None" and "off" are real values: they stop inheritance.
 - Edit dialogs show "From folder" with the inherited value in brackets, then the other choices. On inventory servers they name the group or server that the value comes from, for example "From Zurich", or say "Not set".
+- Below the name of each setting, edit dialogs say where its value comes from: "Set here", "Inherited from Production" or "Not set in any folder". The sidebar shows for each category how many settings are set here, for example "1 set here", and nothing if there are none.
 - Changes apply the next time a session connects. Open sessions keep what they started with. Label, colors and highlighting are the exception: they change at once.
 - Write this once in `core`, generic over the setting, and use it everywhere.
 
@@ -492,7 +511,7 @@ What is synced can be limited by: device type, manufacturer, role, platform, reg
 - Filters that do not exist for virtual machines (device type, manufacturer, location, rack) apply to devices only, and the dialog says so.
 - Other defaults: status active, only with a primary IP address **[assumed]**.
 - "Hide empty groups" is on by default. When it is off, groups from NetBox without a matching device are shown too.
-- A preview at the top of the dialog shows the result and follows every change, for example "142 devices and 38 virtual machines in 12 groups".
+- A preview in the bottom line of the dialog shows the result and follows every change, for example "142 devices and 38 virtual machines in 12 groups".
 - Real servers have long lists of roles and types. Show the chosen values as removable tags with a search field, not all values at once as in the picture.
 - Apply the filters again to the received data, in case a NetBox version ignores one.
 
