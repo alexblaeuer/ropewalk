@@ -360,7 +360,7 @@ With high contrast switched on in the system, these colors replace the ones abov
 - Yellow has one meaning: this pane, or a pane in this tab, receives what the command bar sends. Do not use it for anything else except the logo and focus outline, and do not offer it as a label color.
 - Fonts: the system interface font, and the system monospace font unless the user sets another.
 - Icons where the meaning is clear: split right, split down, reconnect, close, lock, theme, new connection, new folder. Each has a tooltip and an accessible name. Text buttons for Command bar and Quick connect.
-- Controls in the main window have a short help text when hovering over them if it adds something to what is already visible: what an icon means, a key, an effect that is not obvious, a gesture such as a double-click, why a button is grayed out, or a text that is cut off. A text that only repeats the label is left out. Menu entries and the text of a terminal have none. The text fits the current state. If there is a key, it follows in brackets, written as in the menus: "Split right (Shift+Ctrl+O)". Menus, help texts and the shortcut overview take the keys from one list, `shortcuts.rs`. Security notes stay visible and are never only in a help text, and help texts never contain secrets.
+- Controls in the main window and in dialogs have a short help text when hovering over them if it adds something to what is already visible: what an icon means, a key, an effect that is not obvious, a gesture such as a double-click, why a button is grayed out, or a text that is cut off. A text that only repeats the label, or an explanation that is visible next to the control, is left out. Menu entries and the text of a terminal have none. The text fits the current state. If there is a key, it follows in brackets, written as in the menus: "Split right (Shift+Ctrl+O)". Menus, help texts and the shortcut overview take the keys from one list, `shortcuts.rs`. Security notes stay visible and are never only in a help text, and help texts never contain secrets.
 - State is never shown by color alone: "active", "logging" and "disconnected" also appear as text in the pane header.
 
 ### Configuration windows
@@ -373,6 +373,7 @@ These are Settings, and the windows for connections, folders, NetBox servers, gr
 - Cancel is at the top left, Save at the top right. Nothing is applied before Save, also in Settings. Enter in a text field saves.
 - A line at the bottom is visible in every category, but only while it has something to say: what cannot be saved, the summary of "Edit selected", or the preview of a NetBox server.
 - If a value is wrong, Save is grayed out, the category has a warning sign, and the bottom line says what is wrong, with a button that goes there.
+- A manager shows its list in a round box, with the buttons for it always visible below. Its changes apply at once, so it only has Close, at the top left. The windows for one credential and one highlight set look like the others, but have no sidebar.
 - For inherited settings, see section 11. A value that is cut off is shown in full in a help text.
 - Security notes are on the page of the setting they belong to.
 

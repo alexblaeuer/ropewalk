@@ -1,6 +1,5 @@
 //! The dialogs for the credentials in the vault.
 
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -10,8 +9,12 @@ use ropewalk_core::tree::Id;
 use ropewalk_core::vault::{Credential, Secret, Status, VaultError};
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::dialogs::{self, CANCEL, CONTINUE, Form};
-use crate::edit_dialog::{drop_down, entry, grid_row, note};
+use crate::config_window::{
+    ConfigWindow, Problem, Saving, choice_row, control_row, entry_row, group,
+};
+use crate::dialogs::{self, Ask, CANCEL, CONTINUE, Form};
+use crate::edit_dialog::{drop_down, note, show_error};
+use crate::manager_window::{Item, ManagerWindow};
 use crate::safe::Safe;
 use crate::words;
 
@@ -22,71 +25,52 @@ const LOCK_AFTER: [u32; 5] = [5, 15, 30, 60, 0];
 
 struct Manager {
     safe: Rc<Safe>,
-    list: gtk::ListBox,
-    ids: RefCell<Vec<Id>>,
-    empty: gtk::Label,
-    edit: gtk::Button,
-    delete: gtk::Button,
+    window: Rc<ManagerWindow>,
 }
 
 /// Shows all credentials. The vault must be open.
 pub async fn manage(safe: &Rc<Safe>) {
-    let dialog = adw::AlertDialog::new(
-        Some("Credentials"),
-        Some(
-            "Folders and connections can use these to log in. A change applies at the next connect.",
-        ),
+    let window = ManagerWindow::new(
+        "Credentials",
+        "Folders and connections can use these to log in. A change applies at the next connect.",
+        "No credentials yet.",
     );
-    dialog.add_responses(&[(CANCEL, "Close")]);
-    dialog.set_close_response(CANCEL);
-    let button = |label: &str| gtk::Button::builder().label(label).build();
-    let new = button("New…");
-    let password = button("Change master password…");
     let manager = Rc::new(Manager {
         safe: safe.clone(),
-        list: gtk::ListBox::builder().css_classes(["credentials"]).build(),
-        ids: RefCell::default(),
-        empty: note("No credentials yet."),
-        edit: button("Edit…"),
-        delete: button("Delete…"),
+        window: window.clone(),
     });
-    manager
-        .list
-        .update_property(&[gtk::accessible::Property::Label("Credentials")]);
-    manager.empty.set_margin_top(24);
-    manager.empty.set_margin_bottom(24);
-    manager.empty.set_xalign(0.5);
-    manager.list.set_placeholder(Some(&manager.empty));
-    let scrolled = gtk::ScrolledWindow::builder()
-        .child(&manager.list)
-        .min_content_height(180)
-        .max_content_height(180)
-        .has_frame(true)
+    let run = |what: fn(&Rc<Manager>)| {
+        let weak = Rc::downgrade(&manager);
+        move || {
+            if let Some(manager) = weak.upgrade() {
+                what(&manager);
+            }
+        }
+    };
+    window.add_button("New…", run(Manager::create));
+    window.add_button_for_selected("Edit…", run(Manager::edit_selected));
+    window.add_button_for_selected("Delete…", run(Manager::delete_selected));
+    window.on_open(run(Manager::edit_selected));
+
+    let change = gtk::Button::builder()
+        .label("Change…")
+        .valign(gtk::Align::Center)
         .build();
-    let buttons = gtk::Box::builder().spacing(6).build();
-    for button in [&new, &manager.edit, &manager.delete] {
-        buttons.append(button);
-    }
-    let after = lock_after_list(safe);
-    let label = gtk::Label::builder()
-        .label("Lock after")
-        .mnemonic_widget(&after)
-        .build();
-    let lock = gtk::Box::builder().spacing(8).margin_top(8).build();
-    lock.append(&label);
-    lock.append(&after);
-    password.set_halign(gtk::Align::End);
-    password.set_hexpand(true);
-    lock.append(&password);
-    let content = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
-        .width_request(440)
-        .build();
-    content.append(&scrolled);
-    content.append(&buttons);
-    content.append(&lock);
-    dialog.set_extra_child(Some(&content));
+    let change_password = run(|manager| {
+        let safe = manager.safe.clone();
+        glib::spawn_future_local(async move { change_password(&safe).await });
+    });
+    change.connect_clicked(move |_| change_password());
+    let lock_after = choice_row(
+        "Lock after",
+        "Time without activity in Ropewalk.",
+        &lock_after_list(safe),
+    );
+    let password = control_row("Master password", "", &change);
+    window.append(&group(
+        "Vault",
+        &[lock_after.upcast_ref(), password.upcast_ref()],
+    ));
 
     manager.refresh();
     let weak = Rc::downgrade(&manager);
@@ -97,41 +81,8 @@ pub async fn manage(safe: &Rc<Safe>) {
         }
         manager.is_some()
     });
-    let weak = Rc::downgrade(&manager);
-    manager.list.connect_row_selected(move |_, _| {
-        if let Some(manager) = weak.upgrade() {
-            manager.enable();
-        }
-    });
-    manager.list.set_activate_on_single_click(false);
-    let weak = Rc::downgrade(&manager);
-    manager.list.connect_row_activated(move |_, _| {
-        if let Some(manager) = weak.upgrade() {
-            manager.edit_selected();
-        }
-    });
-    let connect = |button: &gtk::Button, run: fn(&Rc<Manager>)| {
-        let weak = Rc::downgrade(&manager);
-        button.connect_clicked(move |_| {
-            if let Some(manager) = weak.upgrade() {
-                run(&manager);
-            }
-        });
-    };
-    connect(&new, |manager| manager.create());
-    connect(&manager.edit, |manager| manager.edit_selected());
-    connect(&manager.delete, |manager| manager.delete_selected());
-    connect(&password, |manager| {
-        let safe = manager.safe.clone();
-        glib::spawn_future_local(async move { change_password(&safe).await });
-    });
-    let id = manager.ids.borrow().first().copied();
-    manager.select(id);
-    let row = manager.list.selected_row().and_upcast::<gtk::Widget>();
-    let first = row.as_ref().unwrap_or(new.upcast_ref());
-    dialog.set_focus(Some(first));
-    // Keeps the manager until the dialog is closed.
-    safe.ask_while_open(dialog, false).await;
+    // Keeps the manager until the window is closed.
+    safe.ask_while_open(window, false).await;
 }
 
 fn lock_after_list(safe: &Rc<Safe>) -> gtk::DropDown {
@@ -148,7 +99,6 @@ fn lock_after_list(safe: &Rc<Safe>) -> gtk::DropDown {
         })
         .collect();
     let list = drop_down(&texts.iter().map(String::as_str).collect::<Vec<_>>());
-    list.set_tooltip_text(Some("Time without activity in Ropewalk"));
     let at = choices.iter().position(|minutes| *minutes == now);
     list.set_selected(at.unwrap_or(0) as u32);
     let weak = Rc::downgrade(safe);
@@ -162,81 +112,58 @@ fn lock_after_list(safe: &Rc<Safe>) -> gtk::DropDown {
 }
 
 impl Manager {
-    fn selected(&self) -> Option<Id> {
-        let row = self.list.selected_row()?;
-        self.ids.borrow().get(row.index() as usize).copied()
-    }
-
-    fn enable(&self) {
-        let selected = self.list.selected_row().is_some();
-        self.edit.set_sensitive(selected);
-        self.delete.set_sensitive(selected);
-    }
-
     fn refresh(&self) {
-        let selected = self.selected();
-        // The dialog is closed when the vault is locked.
+        self.show(self.window.selected());
+    }
+
+    /// Selects this one, or the first one.
+    fn show(&self, select: Option<Id>) {
+        // The window is closed when the vault is locked.
         let list = self.safe.vault.list().unwrap_or_default();
-        // Not `remove_all`, which also removes the text for an empty list.
-        while let Some(row) = self.list.row_at_index(0) {
-            self.list.remove(&row);
-        }
-        self.ids.replace(list.iter().map(|(id, _)| *id).collect());
-        for (_, credential) in &list {
+        let items = list.iter().map(|(id, credential)| {
             let kind = match &credential.secret {
                 Secret::Password(_) => "password".to_owned(),
                 Secret::KeyFile { path, .. } => format!("key file {path}"),
             };
-            let row = gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .build();
-            for (text, class) in [
-                (credential.name.clone(), "title"),
-                (format!("{}, {kind}", credential.user), "secondary"),
-            ] {
-                let label = gtk::Label::builder()
-                    .label(text)
-                    .xalign(0.0)
-                    .ellipsize(gtk::pango::EllipsizeMode::Middle)
-                    .css_classes([class])
-                    .build();
-                row.append(&label);
+            Item {
+                id: *id,
+                title: credential.name.clone(),
+                lines: vec![format!("{}, {kind}", credential.user)],
             }
-            self.list.append(&row);
-        }
-        self.select(selected);
-    }
-
-    fn select(&self, id: Option<Id>) {
-        let at = self
-            .ids
-            .borrow()
-            .iter()
-            .position(|other| Some(*other) == id);
-        let row = at.and_then(|at| self.list.row_at_index(at as i32));
-        self.list.select_row(row.as_ref());
-        self.enable();
+        });
+        self.window.show(items.collect(), select);
     }
 
     fn create(self: &Rc<Self>) {
         let manager = self.clone();
         glib::spawn_future_local(async move {
             if let Some(id) = edit(&manager.safe, None).await {
-                manager.select(Some(id));
+                manager.show(Some(id));
+                manager.window.grab_focus();
             }
         });
     }
 
     fn edit_selected(self: &Rc<Self>) {
-        let Some(id) = self.selected() else { return };
-        let safe = self.safe.clone();
-        glib::spawn_future_local(async move { edit(&safe, Some(id)).await });
+        let Some(id) = self.window.selected() else {
+            return;
+        };
+        let manager = self.clone();
+        glib::spawn_future_local(async move {
+            edit(&manager.safe, Some(id)).await;
+            manager.window.grab_focus();
+        });
     }
 
     fn delete_selected(self: &Rc<Self>) {
-        let Some(id) = self.selected() else { return };
-        let safe = self.safe.clone();
-        glib::spawn_future_local(async move { delete(&safe, id).await });
+        let Some(id) = self.window.selected() else {
+            return;
+        };
+        let manager = self.clone();
+        glib::spawn_future_local(async move {
+            delete(&manager.safe, id).await;
+            manager.window.grab_focus();
+        });
     }
 }
 
@@ -327,20 +254,20 @@ async fn change_password(safe: &Rc<Safe>) {
 
 // One credential
 
+const WIDTH: i32 = 520;
+const HEIGHT: i32 = 380;
+
 struct Fields {
-    dialog: adw::AlertDialog,
+    window: Rc<ConfigWindow>,
     old: Option<Arc<Credential>>,
     /// It belongs to one entry and has no name.
     is_own: bool,
-    name: gtk::Entry,
-    user: gtk::Entry,
+    name: adw::EntryRow,
+    user: adw::EntryRow,
     kind: gtk::DropDown,
-    password: gtk::PasswordEntry,
-    path: gtk::Entry,
-    passphrase: gtk::PasswordEntry,
-    error: gtk::Label,
-    /// Something was typed, so that mistakes may be pointed out.
-    touched: Cell<bool>,
+    password: adw::PasswordEntryRow,
+    path: adw::EntryRow,
+    passphrase: adw::PasswordEntryRow,
 }
 
 /// Creates or edits a credential, on top of the dialog that needs it. Returns
@@ -369,7 +296,7 @@ pub async fn edit_own(safe: &Rc<Safe>, id: Option<Id>) -> Option<Id> {
 }
 
 async fn edit_with(safe: &Rc<Safe>, id: Option<Id>, fields: Rc<Fields>) -> Option<Id> {
-    let answer = safe.ask_while_open(fields.dialog.clone(), true).await;
+    let answer = safe.ask_while_open(fields.window.clone(), true).await;
     let credential = fields.read();
     fields.password.set_text("");
     fields.passphrase.set_text("");
@@ -394,22 +321,8 @@ impl Fields {
             (false, Some(_)) => ("Edit credential", None),
             (false, None) => ("New credential", None),
         };
-        let dialog = adw::AlertDialog::new(Some(heading), body);
-        dialog.add_responses(&[(CANCEL, "Cancel"), (CONTINUE, "Save")]);
-        dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some(CONTINUE));
-        dialog.set_close_response(CANCEL);
-        let secret_entry = |saved: bool| {
-            let entry = gtk::PasswordEntry::builder()
-                .activates_default(true)
-                .show_peek_icon(true)
-                .hexpand(true)
-                .build();
-            if saved {
-                entry.set_placeholder_text(Some("Leave empty to keep the saved one"));
-            }
-            entry
-        };
+        let window = ConfigWindow::new(heading);
+        window.set_size(WIDTH, HEIGHT);
         let (mut name, mut user, mut path) = ("", "", "");
         let (mut has_password, mut has_passphrase, mut kind) = (false, false, 0);
         if let Some(old) = &old {
@@ -426,64 +339,54 @@ impl Fields {
                 }
             }
         }
+        let secret_row = |title: &str| {
+            adw::PasswordEntryRow::builder()
+                .title(title)
+                .activates_default(true)
+                .build()
+        };
         let fields = Rc::new(Self {
-            dialog,
-            name: entry(name),
-            user: entry(user),
+            window,
+            name: entry_row("Name", name),
+            user: entry_row("User name", user),
             kind: drop_down(&["Password", "Key file"]),
-            password: secret_entry(has_password),
-            path: entry(path),
-            passphrase: secret_entry(has_passphrase),
-            error: note(""),
-            touched: Cell::default(),
+            password: secret_row(if has_password {
+                "Password (leave empty to keep the saved one)"
+            } else {
+                "Password"
+            }),
+            path: entry_row("Key file (full path)", path),
+            passphrase: secret_row(if has_passphrase {
+                "Passphrase (leave empty to keep the saved one)"
+            } else {
+                "Passphrase (leave empty if the key has none)"
+            }),
             is_own,
             old,
         });
         fields.kind.set_selected(kind);
-        fields.arrange(has_passphrase);
+        fields.arrange(body);
         fields.follow_changes();
         fields.refresh();
         fields
     }
 
-    fn arrange(self: &Rc<Self>, has_passphrase: bool) {
-        self.path.set_placeholder_text(Some("Full path"));
-        if !has_passphrase {
-            self.passphrase
-                .set_placeholder_text(Some("Leave empty if the key has none"));
-        }
-        self.error.set_css_classes(&["error"]);
-        let choose = gtk::Button::with_label("Choose…");
+    fn arrange(self: &Rc<Self>, body: Option<&str>) {
+        let choose = gtk::Button::builder()
+            .label("Choose…")
+            .valign(gtk::Align::Center)
+            .build();
         let weak = Rc::downgrade(self);
         choose.connect_clicked(move |_| {
             if let Some(fields) = weak.upgrade() {
                 fields.choose_file();
             }
         });
-        let file = gtk::Box::builder().spacing(6).build();
-        file.append(&self.path);
-        file.append(&choose);
-        let grid = gtk::Grid::builder()
-            .column_spacing(12)
-            .row_spacing(8)
-            .width_request(420)
-            .build();
-        let rows: [(&str, &gtk::Widget); 6] = [
-            ("Name", self.name.upcast_ref()),
-            ("User name", self.user.upcast_ref()),
-            ("Log in with", self.kind.upcast_ref()),
-            ("Password", self.password.upcast_ref()),
-            ("Key file", file.upcast_ref()),
-            ("Passphrase", self.passphrase.upcast_ref()),
-        ];
-        for (row, (text, widget)) in (0..).zip(rows) {
-            grid_row(&grid, row, text, widget);
-        }
-        grid.attach(&self.error, 1, 6, 1, 1);
+        self.path.add_suffix(&choose);
         // Which rows are visible follows the kind.
         for (widget, kind) in [
             (self.password.upcast_ref::<gtk::Widget>(), 0),
-            (file.upcast_ref(), 1),
+            (self.path.upcast_ref(), 1),
             (self.passphrase.upcast_ref(), 1),
         ] {
             self.kind
@@ -492,10 +395,25 @@ impl Fields {
                 .sync_create()
                 .build();
         }
-        self.dialog.set_extra_child(Some(&grid));
         self.name.set_visible(!self.is_own);
+        let kind = choice_row("Log in with", "", &self.kind);
+        let mut page: Vec<gtk::Widget> = Vec::new();
+        page.extend(body.map(|body| note(body).upcast()));
+        page.push(group(
+            "",
+            &[
+                self.name.upcast_ref(),
+                self.user.upcast_ref(),
+                kind.upcast_ref(),
+                self.password.upcast_ref(),
+                self.path.upcast_ref(),
+                self.passphrase.upcast_ref(),
+            ],
+        ));
+        self.window
+            .add("General", "dialog-password-symbolic", &page);
         let first = if self.is_own { &self.user } else { &self.name };
-        self.dialog.set_focus(Some(first));
+        self.window.set_focus(first);
     }
 
     fn follow_changes(self: &Rc<Self>) {
@@ -510,7 +428,6 @@ impl Fields {
             let weak = Rc::downgrade(self);
             entry.connect_changed(move |_| {
                 if let Some(fields) = weak.upgrade() {
-                    fields.touched.set(true);
                     fields.refresh();
                 }
             });
@@ -532,7 +449,7 @@ impl Fields {
         {
             chooser.set_initial_folder(Some(&gio::File::for_path(folder)));
         }
-        let window = self.dialog.root().and_downcast::<gtk::Window>();
+        let window = self.window.dialog().root().and_downcast::<gtk::Window>();
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             // An error means that nothing was chosen.
@@ -552,7 +469,7 @@ impl Fields {
 
     /// The same without copying the secrets, for a check after each key.
     fn check(&self) -> Result<(), VaultError> {
-        let stand_in = |entry: &gtk::PasswordEntry| {
+        let stand_in = |entry: &adw::PasswordEntryRow| {
             let text = entry.delegate().and_downcast::<gtk::Text>();
             let filled = text.is_some_and(|text| text.text_length() > 0);
             SecretString::from(if filled { "x" } else { "" })
@@ -562,7 +479,7 @@ impl Fields {
 
     fn read_with(
         &self,
-        text_of: impl Fn(&gtk::PasswordEntry) -> SecretString,
+        text_of: impl Fn(&adw::PasswordEntryRow) -> SecretString,
     ) -> Result<Credential, VaultError> {
         let old = self.old.as_ref().map(|old| &old.secret);
         let secret = if self.kind.selected() == 0 {
@@ -602,12 +519,39 @@ impl Fields {
 
     fn refresh(&self) {
         let result = self.check();
-        self.dialog.set_response_enabled(CONTINUE, result.is_ok());
-        let text = match result {
-            Err(error) if self.touched.get() => error.to_string(),
-            _ => String::new(),
+        let wrong: Option<&gtk::Widget> = match &result {
+            Err(VaultError::BadName) => Some(self.name.upcast_ref()),
+            Err(VaultError::User(_)) => Some(self.user.upcast_ref()),
+            Err(VaultError::BadKeyFile) if !self.path.text().is_empty() => {
+                Some(self.path.upcast_ref())
+            }
+            Err(VaultError::LongSecret) if self.kind.selected() == 0 => {
+                Some(self.password.upcast_ref())
+            }
+            Err(VaultError::LongSecret) => Some(self.passphrase.upcast_ref()),
+            _ => None,
         };
-        self.error.set_visible(!text.is_empty());
-        self.error.set_label(&text);
+        for row in [
+            self.name.upcast_ref::<gtk::Widget>(),
+            self.user.upcast_ref(),
+            self.path.upcast_ref(),
+            self.password.upcast_ref(),
+            self.passphrase.upcast_ref(),
+        ] {
+            show_error(row, wrong == Some(row));
+        }
+        self.window.set_saving(match (result, wrong) {
+            (Ok(()), _) => Saving::Ready,
+            // Not a mistake, only not filled in yet.
+            (Err(VaultError::NoName), _) => Saving::Later("Enter a name first"),
+            (Err(VaultError::NoUser), _) => Saving::Later("Enter a user name first"),
+            (Err(VaultError::NoPassword), _) => Saving::Later("Enter a password first"),
+            (Err(VaultError::BadKeyFile), None) => Saving::Later("Choose a key file first"),
+            (Err(error), wrong) => Saving::Wrong(Problem {
+                text: error.to_string(),
+                category: 0,
+                widget: wrong.unwrap_or(self.user.upcast_ref()).clone(),
+            }),
+        });
     }
 }

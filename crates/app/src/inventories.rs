@@ -1,19 +1,18 @@
 //! The list of inventory servers, and reading them after a change.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::{glib, pango};
+use gtk::glib;
 use ropewalk_core::inventory::{Server, Source, is_unencrypted};
 use ropewalk_core::tree::Id;
 use ropewalk_core::vault::{Status, VaultError};
 
 use crate::dialogs::{self, CANCEL, CONTINUE, Form};
-use crate::edit_dialog::note;
 use crate::library::{self, Library};
+use crate::manager_window::{Item, ManagerWindow};
 use crate::safe::Safe;
 use crate::server_dialog::{Draft, ServerDialog};
 use crate::words;
@@ -343,127 +342,68 @@ pub fn sync_by_itself(safe: &Rc<Safe>) {
 
 struct Manager {
     safe: Rc<Safe>,
-    list: gtk::ListBox,
-    ids: RefCell<Vec<Id>>,
-    /// One for each source.
-    add: Vec<gtk::Button>,
-    edit: gtk::Button,
-    remove: gtk::Button,
+    window: Rc<ManagerWindow>,
 }
 
 async fn manage(safe: &Rc<Safe>) {
-    let dialog = adw::AlertDialog::new(
-        Some("Inventory servers"),
-        Some("Ropewalk reads devices from these servers and never changes anything there."),
+    let window = ManagerWindow::new(
+        "Inventory servers",
+        "Ropewalk reads devices from these servers and never changes anything there.",
+        "No servers yet.",
     );
-    dialog.add_responses(&[(CANCEL, "Close")]);
-    dialog.set_close_response(CANCEL);
     let manager = Rc::new(Manager {
         safe: safe.clone(),
-        list: gtk::ListBox::builder().css_classes(["credentials"]).build(),
-        ids: RefCell::default(),
-        add: match safe.library.sources.all() {
-            [_] => vec![gtk::Button::with_label("Add…")],
-            all => {
-                let names = all.iter().map(|source| source.name());
-                let button = |name| gtk::Button::with_label(&format!("Add {name}…"));
-                names.map(button).collect()
-            }
-        },
-        edit: gtk::Button::with_label("Edit…"),
-        remove: gtk::Button::with_label("Remove…"),
+        window: window.clone(),
     });
-    manager
-        .list
-        .update_property(&[gtk::accessible::Property::Label("Inventory servers")]);
-    let empty = note("No servers yet.");
-    empty.set_margin_top(24);
-    empty.set_margin_bottom(24);
-    empty.set_xalign(0.5);
-    manager.list.set_placeholder(Some(&empty));
-    let list = gtk::ScrolledWindow::builder()
-        .child(&manager.list)
-        .min_content_height(180)
-        .max_content_height(180)
-        .has_frame(true)
-        .build();
-    let buttons = gtk::Box::builder().spacing(6).build();
-    let content = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
-        .width_request(440)
-        .build();
-    content.append(&list);
-    content.append(&buttons);
-    dialog.set_extra_child(Some(&content));
-
-    let connect = |button: &gtk::Button, run: fn(&Rc<Manager>)| {
-        buttons.append(button);
+    let run = |what: fn(&Rc<Manager>)| {
         let weak = Rc::downgrade(&manager);
-        button.connect_clicked(move |_| {
+        move || {
             if let Some(manager) = weak.upgrade() {
-                run(&manager);
+                what(&manager);
             }
-        });
+        }
     };
-    for (button, source) in manager.add.iter().zip(safe.library.sources.all()) {
-        buttons.append(button);
+    let sources = safe.library.sources.all();
+    for source in sources {
+        let label = match sources.len() {
+            1 => "Add…".to_owned(),
+            _ => format!("Add {}…", source.name()),
+        };
         let (weak, source) = (Rc::downgrade(&manager), source.clone());
-        button.connect_clicked(move |_| {
+        window.add_button(&label, move || {
             if let Some(manager) = weak.upgrade() {
                 manager.open(source.clone(), None);
             }
         });
     }
-    connect(&manager.edit, Manager::edit_selected);
-    connect(&manager.remove, |manager| {
-        let manager = manager.clone();
-        glib::spawn_future_local(async move { manager.remove_selected().await });
-    });
+    window.add_button_for_selected("Edit…", run(Manager::edit_selected));
+    window.add_button_for_selected(
+        "Remove…",
+        run(|manager| {
+            let manager = manager.clone();
+            glib::spawn_future_local(async move { manager.remove_selected().await });
+        }),
+    );
+    window.on_open(run(Manager::edit_selected));
     manager.refresh(None);
     // A server that was just read.
     let weak = Rc::downgrade(&manager);
     safe.on_change(move || {
         let manager = weak.upgrade();
-        if let Some(manager) = manager.clone() {
-            let selected = manager.selected().map(|server| server.id);
-            manager.refresh(selected);
+        if let Some(manager) = &manager {
+            manager.refresh(manager.window.selected());
         }
         manager.is_some()
     });
-    let weak = Rc::downgrade(&manager);
-    manager.list.connect_row_selected(move |_, _| {
-        if let Some(manager) = weak.upgrade() {
-            manager.enable();
-        }
-    });
-    manager.list.set_activate_on_single_click(false);
-    let weak = Rc::downgrade(&manager);
-    manager.list.connect_row_activated(move |_, _| {
-        if let Some(manager) = weak.upgrade() {
-            manager.edit_selected();
-        }
-    });
-    let row = manager.list.selected_row().and_upcast::<gtk::Widget>();
-    let add = manager.add.first().cloned().and_upcast::<gtk::Widget>();
-    dialog.set_focus(row.or(add).as_ref());
-    // Keeps the manager until the dialog is closed.
-    safe.ask_while_open(dialog, false).await;
+    // Keeps the manager until the window is closed.
+    safe.ask_while_open(window, false).await;
 }
 
 impl Manager {
     fn selected(&self) -> Option<Server> {
-        let row = self.list.selected_row()?;
-        let id = self.ids.borrow().get(row.index() as usize).copied()?;
+        let id = self.window.selected()?;
         let mut servers = self.safe.library.servers().into_iter();
         servers.find(|server| server.id == id)
-    }
-
-    fn enable(&self) {
-        let selected = self.list.selected_row().is_some();
-        for button in [&self.edit, &self.remove] {
-            button.set_sensitive(selected);
-        }
     }
 
     fn place(&self, server: &Server) -> String {
@@ -493,49 +433,17 @@ impl Manager {
     /// Shows the servers and selects this one, or the first one.
     fn refresh(&self, select: Option<Id>) {
         let servers = self.safe.library.servers();
-        let mut texts = Vec::new();
-        for server in &servers {
-            texts.push([
-                (server.name.clone(), "title"),
-                (self.place(server), "secondary"),
-                (self.state(server), "secondary"),
-            ]);
-        }
-        // Not `remove_all`, which also removes the text for an empty list.
-        while let Some(row) = self.list.row_at_index(0) {
-            self.list.remove(&row);
-        }
-        self.ids.replace(servers.iter().map(|s| s.id).collect());
-        for lines in texts {
-            let row = gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .build();
-            for (text, class) in lines {
-                let label = gtk::Label::builder()
-                    .label(&text)
-                    .tooltip_text(&text)
-                    .xalign(0.0)
-                    .ellipsize(pango::EllipsizeMode::End)
-                    .css_classes([class])
-                    .build();
-                row.append(&label);
-            }
-            self.list.append(&row);
-        }
-        let at = servers.iter().position(|s| Some(s.id) == select);
-        let row = self.list.row_at_index(at.unwrap_or(0) as i32);
-        self.list.select_row(row.as_ref());
-        self.enable();
+        let items = servers.into_iter().map(|server| Item {
+            id: server.id,
+            lines: vec![self.place(&server), self.state(&server)],
+            title: server.name,
+        });
+        self.window.show(items.collect(), select);
     }
 
-    /// The row and the button that had the keyboard may be gone. Without a
-    /// focus, Escape would not close the dialog.
     fn refresh_and_focus(&self, select: Option<Id>) {
         self.refresh(select);
-        match self.list.selected_row() {
-            Some(row) => row.grab_focus(),
-            None => self.add.first().is_some_and(|add| add.grab_focus()),
-        };
+        self.window.grab_focus();
     }
 
     fn edit_selected(self: &Rc<Self>) {

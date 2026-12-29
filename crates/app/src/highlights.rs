@@ -11,8 +11,14 @@ use ropewalk_core::highlight::{
 };
 use ropewalk_core::tree::Id;
 
+use crate::config_window::{
+    ConfigWindow, Problem, Saving, choice_row, control_row, entry_row, explained_group, group,
+    switch_row, wide_row,
+};
 use crate::dialogs::{self, CANCEL, CONTINUE};
-use crate::edit_dialog::{drop_down, entry, grid_row, note};
+use crate::edit_dialog::{drop_down, note, show_error};
+use crate::help;
+use crate::manager_window::{Item, ManagerWindow};
 use crate::safe::Safe;
 use crate::style::{self, Terminal};
 use crate::words;
@@ -30,14 +36,11 @@ const COPY: &str = "copy";
 
 struct Manager {
     safe: Rc<Safe>,
-    list: gtk::ListBox,
-    ids: RefCell<Vec<Id>>,
-    new: gtk::Button,
-    edit: gtk::Button,
-    duplicate: gtk::Button,
-    delete: gtk::Button,
+    window: Rc<ManagerWindow>,
     /// Brings back the included set.
     restore: gtk::Button,
+    /// Says how the included set is now.
+    included: adw::ActionRow,
 }
 
 /// Shows all highlight sets.
@@ -59,143 +62,83 @@ pub fn show(safe: &Rc<Safe>) {
 }
 
 async fn manage(safe: &Rc<Safe>) {
-    let dialog = adw::AlertDialog::new(
-        Some("Highlight sets"),
-        Some(
-            "A highlight set colors words in the output of a session. Choose one in the settings \
-             of a folder or connection.",
-        ),
+    let window = ManagerWindow::new(
+        "Highlight sets",
+        "A highlight set colors words in the output of a session. Choose one in the settings of a \
+         folder or connection.",
+        "No highlight sets yet.",
     );
-    dialog.add_responses(&[(CANCEL, "Close")]);
-    dialog.set_close_response(CANCEL);
-    let button = |label: &str| gtk::Button::builder().label(label).build();
+    let restore = gtk::Button::builder().valign(gtk::Align::Center).build();
+    let name = HighlightSet::cisco_ios_xe().name;
     let manager = Rc::new(Manager {
         safe: safe.clone(),
-        list: gtk::ListBox::builder().css_classes(["credentials"]).build(),
-        ids: RefCell::default(),
-        new: button("New…"),
-        edit: button("Edit…"),
-        duplicate: button("Duplicate…"),
-        delete: button("Delete…"),
-        restore: button(""),
+        window: window.clone(),
+        included: control_row(&format!("Included set “{name}”"), "", &restore),
+        restore,
     });
-    manager
-        .list
-        .update_property(&[gtk::accessible::Property::Label("Highlight sets")]);
-    let empty = note("No highlight sets yet.");
-    empty.set_margin_top(24);
-    empty.set_margin_bottom(24);
-    empty.set_xalign(0.5);
-    manager.list.set_placeholder(Some(&empty));
-    let scrolled = gtk::ScrolledWindow::builder()
-        .child(&manager.list)
-        .min_content_height(180)
-        .max_content_height(180)
-        .has_frame(true)
-        .build();
-    let buttons = gtk::Box::builder().spacing(6).build();
-    for button in [
-        &manager.new,
-        &manager.edit,
-        &manager.duplicate,
-        &manager.delete,
-    ] {
-        buttons.append(button);
-    }
-    let content = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
-        .width_request(420)
-        .build();
-    content.append(&scrolled);
-    content.append(&buttons);
-    manager.restore.set_halign(gtk::Align::Start);
-    content.append(&manager.restore);
-    dialog.set_extra_child(Some(&content));
-
-    manager.refresh(None);
-    let weak = Rc::downgrade(&manager);
-    manager.list.connect_row_selected(move |_, _| {
-        if let Some(manager) = weak.upgrade() {
-            manager.enable();
-        }
-    });
-    manager.list.set_activate_on_single_click(false);
-    let weak = Rc::downgrade(&manager);
-    manager.list.connect_row_activated(move |_, _| {
-        if let Some(manager) = weak.upgrade() {
-            manager.edit_selected();
-        }
-    });
-    let connect = |button: &gtk::Button, run: fn(&Rc<Manager>)| {
+    let run = |what: fn(&Rc<Manager>)| {
         let weak = Rc::downgrade(&manager);
-        button.connect_clicked(move |_| {
+        move || {
             if let Some(manager) = weak.upgrade() {
-                run(&manager);
+                what(&manager);
             }
-        });
+        }
     };
-    connect(&manager.new, |manager| {
-        manager.open(
-            "New highlight set",
-            HighlightSet {
+    window.add_button(
+        "New…",
+        run(|manager| {
+            let set = HighlightSet {
                 id: Id::new_v4(),
                 name: String::new(),
                 rules: vec![new_rule()],
-            },
-        );
-    });
-    connect(&manager.edit, |manager| manager.edit_selected());
-    connect(&manager.duplicate, |manager| {
-        if let Some(mut set) = manager.selected() {
-            set.id = Id::new_v4();
-            set.name = format!("{} (copy)", set.name);
-            manager.open("Duplicate highlight set", set);
-        }
-    });
-    connect(&manager.delete, |manager| {
-        let manager = manager.clone();
-        glib::spawn_future_local(async move { manager.delete_selected().await });
-    });
-    connect(&manager.restore, |manager| {
+            };
+            manager.open("New highlight set", set);
+        }),
+    );
+    window.add_button_for_selected("Edit…", run(Manager::edit_selected));
+    window.add_button_for_selected(
+        "Duplicate…",
+        run(|manager| {
+            if let Some(mut set) = manager.selected() {
+                set.id = Id::new_v4();
+                set.name = format!("{} (copy)", set.name);
+                manager.open("Duplicate highlight set", set);
+            }
+        }),
+    );
+    window.add_button_for_selected(
+        "Delete…",
+        run(|manager| {
+            let manager = manager.clone();
+            glib::spawn_future_local(async move { manager.delete_selected().await });
+        }),
+    );
+    window.on_open(run(Manager::edit_selected));
+    let restore = run(|manager| {
         let manager = manager.clone();
         glib::spawn_future_local(async move { manager.restore_included().await });
     });
-    let row = manager.list.selected_row().and_upcast::<gtk::Widget>();
-    dialog.set_focus(Some(row.as_ref().unwrap_or(manager.new.upcast_ref())));
-    // Keeps the manager until the dialog is closed.
-    safe.ask(dialog, false).await;
+    manager.restore.connect_clicked(move |_| restore());
+    window.append(&group("", &[manager.included.upcast_ref()]));
+    manager.refresh(None);
+    // Keeps the manager until the window is closed.
+    safe.ask(window, false).await;
 }
 
 impl Manager {
     fn selected(&self) -> Option<HighlightSet> {
-        let row = self.list.selected_row()?;
-        let id = self.ids.borrow().get(row.index() as usize).copied()?;
+        let id = self.window.selected()?;
         let mut sets = self.safe.library.highlight_sets().into_iter();
         sets.find(|set| set.id == id)
     }
 
-    fn enable(&self) {
-        let selected = self.list.selected_row().is_some();
-        for button in [&self.edit, &self.duplicate, &self.delete] {
-            button.set_sensitive(selected);
-        }
-    }
-
     /// Shows the sets and selects this one, or the first one.
     fn refresh(&self, select: Option<Id>) {
-        // Not `remove_all`, which also removes the text for an empty list.
-        while let Some(row) = self.list.row_at_index(0) {
-            self.list.remove(&row);
-        }
         let library = &self.safe.library;
         let sets = library.highlight_sets();
-        self.ids.replace(sets.iter().map(|set| set.id).collect());
+        let state = included_state(&sets);
         let tree = library.tree();
-        for set in &sets {
-            let row = gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .build();
+        let items = sets.into_iter().map(|set| {
             let templates = library.templates_where(|template| template.uses_highlight(set.id));
             let servers = library.servers_where(|settings| settings.uses_highlight(set.id));
             let uses = tree.uses_of_highlight(set.id).len() + templates.len() + servers.len();
@@ -204,42 +147,25 @@ impl Manager {
                 uses => format!("chosen in {}", words::count(uses, "place")),
             };
             let rules = words::count(set.rules.len(), "rule");
-            for (text, class) in [
-                (set.name.clone(), "title"),
-                (format!("{rules}, {uses}"), "secondary"),
-            ] {
-                let label = gtk::Label::builder()
-                    .label(text)
-                    .xalign(0.0)
-                    .ellipsize(pango::EllipsizeMode::End)
-                    .css_classes([class])
-                    .build();
-                row.append(&label);
+            Item {
+                id: set.id,
+                title: set.name,
+                lines: vec![format!("{rules}, {uses}")],
             }
-            self.list.append(&row);
-        }
-        let at = sets.iter().position(|set| Some(set.id) == select);
-        let row = self.list.row_at_index(at.unwrap_or(0) as i32);
-        self.list.select_row(row.as_ref());
-        self.enable();
-        self.show_restore(included_state(&sets));
-    }
+        });
+        self.window.show(items.collect(), select);
 
-    fn show_restore(&self, state: Included) {
-        let name = HighlightSet::cisco_ios_xe().name;
         // Only for a changed set, there is a question first.
-        let more = if state == Included::Changed {
-            "…"
-        } else {
-            ""
-        };
-        self.restore.set_label(&format!("Restore “{name}”{more}"));
+        self.restore.set_label(match state {
+            Included::Changed => "Restore…",
+            _ => "Restore",
+        });
         self.restore.set_sensitive(state != Included::Unchanged);
-        self.restore.set_tooltip_text(Some(match state {
-            Included::Unchanged => "The included set is there and was not changed",
-            Included::Changed => "The set is not the same as in this version of Ropewalk",
-            Included::Missing => "Adds the included set again. Your own sets stay as they are",
-        }));
+        self.included.set_subtitle(match state {
+            Included::Unchanged => "It is there and was not changed.",
+            Included::Changed => "It is not the same as in this version of Ropewalk.",
+            Included::Missing => "Adds it again. Your own sets stay as they are.",
+        });
     }
 
     async fn restore_included(&self) {
@@ -280,14 +206,9 @@ impl Manager {
         self.refresh_and_focus(Some(id));
     }
 
-    /// The row and the button that had the keyboard are gone or were disabled
-    /// for a moment. Without a focus, Escape would not close the dialog.
     fn refresh_and_focus(&self, select: Option<Id>) {
         self.refresh(select);
-        match self.list.selected_row() {
-            Some(row) => row.grab_focus(),
-            None => self.new.grab_focus(),
-        };
+        self.window.grab_focus();
     }
 
     fn edit_selected(self: &Rc<Self>) {
@@ -307,7 +228,7 @@ impl Manager {
                 let mut others = sets.clone();
                 others.retain(|other| other.id != set.id);
                 let editor = Editor::new(heading, set, others, &manager.safe);
-                let answer = manager.safe.ask(editor.dialog.clone(), true).await;
+                let answer = manager.safe.ask(editor.window.clone(), true).await;
                 if answer != CONTINUE {
                     return;
                 }
@@ -401,13 +322,16 @@ fn new_rule() -> Rule {
     }
 }
 
+const WIDTH: i32 = 640;
+const HEIGHT: i32 = 680;
+
 struct Editor {
-    dialog: adw::AlertDialog,
+    window: Rc<ConfigWindow>,
     id: Id,
     /// Their names are taken.
     others: Vec<HighlightSet>,
     look: &'static Terminal,
-    name: gtk::Entry,
+    name: adw::EntryRow,
     rules: RefCell<Vec<Rule>>,
     list: gtk::ListBox,
     add: gtk::Button,
@@ -415,16 +339,15 @@ struct Editor {
     up: gtk::Button,
     down: gtk::Button,
     /// The fields of the selected rule.
-    fields: gtk::Grid,
-    pattern: gtk::Entry,
-    regex: gtk::CheckButton,
-    whole_word: gtk::CheckButton,
-    match_case: gtk::CheckButton,
-    bold: gtk::CheckButton,
+    fields: RefCell<Option<gtk::Widget>>,
+    pattern: adw::EntryRow,
+    regex: adw::SwitchRow,
+    whole_word: adw::SwitchRow,
+    match_case: adw::SwitchRow,
+    bold: adw::SwitchRow,
     text: gtk::DropDown,
     background: gtk::DropDown,
     sample: gtk::TextView,
-    error: gtk::Label,
     /// The fields are being filled by us, not by the user.
     filling: Cell<bool>,
 }
@@ -457,19 +380,16 @@ fn choose_ink(list: &gtk::DropDown, ink: Option<Ink>) {
 
 impl Editor {
     fn new(heading: &str, set: HighlightSet, others: Vec<HighlightSet>, safe: &Safe) -> Rc<Self> {
-        let dialog = adw::AlertDialog::new(Some(heading), None);
-        dialog.add_responses(&[(CANCEL, "Cancel"), (CONTINUE, "Save")]);
-        dialog.set_response_appearance(CONTINUE, adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some(CONTINUE));
-        dialog.set_close_response(CANCEL);
+        let window = ConfigWindow::new(heading);
+        window.set_size(WIDTH, HEIGHT);
         let scheme = safe.library.default_scheme();
-        let check = |label: &str| gtk::CheckButton::builder().label(label).build();
+        let switch = |title: &str, explanation: &str| switch_row(title, explanation, false);
         let editor = Rc::new(Self {
-            dialog,
+            window,
             id: set.id,
             others,
             look: style::terminal(scheme),
-            name: entry(&set.name),
+            name: entry_row("Name", &set.name),
             rules: RefCell::new(set.rules),
             list: gtk::ListBox::builder()
                 .css_classes(["rules", "sample"])
@@ -478,15 +398,15 @@ impl Editor {
             remove: icon_button("list-remove-symbolic", "Remove the rule"),
             up: icon_button("go-up-symbolic", "Move the rule up"),
             down: icon_button("go-down-symbolic", "Move the rule down"),
-            fields: gtk::Grid::builder()
-                .column_spacing(12)
-                .row_spacing(8)
-                .build(),
-            pattern: entry(""),
-            regex: check("Regular expression"),
-            whole_word: check("Whole word"),
-            match_case: check("Match case"),
-            bold: check("Bold"),
+            fields: RefCell::default(),
+            pattern: entry_row("Text to look for", ""),
+            regex: switch(
+                "Regular expression",
+                "The text is a pattern, for example “err(or)?”.",
+            ),
+            whole_word: switch("Whole word", ""),
+            match_case: switch("Match case", ""),
+            bold: switch("Bold", ""),
             text: ink_list(),
             background: ink_list(),
             sample: gtk::TextView::builder()
@@ -498,7 +418,6 @@ impl Editor {
                 .right_margin(8)
                 .css_classes(["sample", "monospace"])
                 .build(),
-            error: note(""),
             filling: Cell::default(),
         });
         style::set_scheme(&editor.list, scheme);
@@ -511,7 +430,7 @@ impl Editor {
         } else {
             &editor.pattern
         };
-        editor.dialog.set_focus(Some(first));
+        editor.window.set_focus(first);
         editor
     }
 
@@ -521,12 +440,10 @@ impl Editor {
         };
         label(self.list.upcast_ref(), "Rules");
         label(self.sample.upcast_ref(), "Sample text");
-        self.error.set_css_classes(&["error"]);
         self.sample.buffer().set_text(SAMPLE);
-        self.pattern.set_placeholder_text(Some("Text to look for"));
-
-        let top = gtk::Grid::builder().column_spacing(12).build();
-        grid_row(&top, 0, "Name", self.name.upcast_ref());
+        if let Some(text) = self.pattern.delegate() {
+            text.add_css_class("monospace");
+        }
 
         let rules = gtk::ScrolledWindow::builder()
             .child(&self.list)
@@ -550,42 +467,48 @@ impl Editor {
         middle.append(&rules);
         middle.append(&buttons);
 
-        let how = gtk::Box::builder().spacing(12).build();
-        for check in [&self.whole_word, &self.match_case, &self.regex] {
-            how.append(check);
-        }
-        let colors = gtk::Box::builder().spacing(8).build();
-        self.background
-            .update_property(&[gtk::accessible::Property::Label("Background color")]);
-        colors.append(&self.text);
-        colors.append(&gtk::Label::new(Some("on")));
-        colors.append(&self.background);
-        colors.append(&self.bold);
-        grid_row(&self.fields, 0, "Look for", self.pattern.upcast_ref());
-        grid_row(&self.fields, 1, "", how.upcast_ref());
-        grid_row(&self.fields, 2, "Color", colors.upcast_ref());
+        middle.add_css_class("in-row");
+        let text = choice_row("Text color", "", &self.text);
+        let background = choice_row("Background color", "", &self.background);
+        let fields = group(
+            "Selected rule",
+            &[
+                self.pattern.upcast_ref(),
+                text.upcast_ref(),
+                background.upcast_ref(),
+                self.bold.upcast_ref(),
+                self.whole_word.upcast_ref(),
+                self.match_case.upcast_ref(),
+                self.regex.upcast_ref(),
+            ],
+        );
+        self.fields.replace(Some(fields.clone()));
+        self.window.add(
+            "General",
+            "text-x-generic-symbolic",
+            &[
+                group("", &[self.name.upcast_ref()]),
+                explained_group(
+                    "Rules",
+                    "Where several rules match the same text, the first one wins.",
+                    &[wide_row(&middle).upcast_ref()],
+                ),
+                fields,
+            ],
+        );
 
         let sample = gtk::ScrolledWindow::builder()
             .child(&self.sample)
             .min_content_height(92)
             .max_content_height(92)
+            .hexpand(true)
             .has_frame(true)
             .build();
-        let content = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(10)
-            .width_request(500)
-            .build();
-        content.append(&top);
-        content.append(&middle);
-        content.append(&note(
-            "Where several rules match the same text, the first one wins.",
-        ));
-        content.append(&self.fields);
-        content.append(&note("Sample text, which you can change:"));
-        content.append(&sample);
-        content.append(&self.error);
-        self.dialog.set_extra_child(Some(&content));
+        // Stays visible while a rule is changed.
+        let below = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        below.append(&note("Sample text, which you can change:"));
+        below.append(&sample);
+        self.window.set_footer(&below);
     }
 
     fn follow_changes(self: &Rc<Self>) {
@@ -605,7 +528,7 @@ impl Editor {
         });
         for check in [&self.regex, &self.whole_word, &self.match_case, &self.bold] {
             let changed = changed.clone();
-            check.connect_toggled(move |_| changed());
+            check.connect_active_notify(move |_| changed());
         }
         for list in [&self.text, &self.background] {
             let changed = changed.clone();
@@ -671,6 +594,7 @@ impl Editor {
                 .ellipsize(pango::EllipsizeMode::End)
                 .css_classes(["monospace"])
                 .build();
+            help::show_if_cut(&label);
             self.list.append(&label);
         }
         let last = count.saturating_sub(1);
@@ -685,7 +609,9 @@ impl Editor {
         let rule = self
             .selected()
             .and_then(|at| self.rules.borrow().get(at).cloned());
-        self.fields.set_sensitive(rule.is_some());
+        if let Some(fields) = &*self.fields.borrow() {
+            fields.set_sensitive(rule.is_some());
+        }
         let rule = rule.unwrap_or_default();
         self.filling.set(true);
         self.pattern.set_text(&rule.pattern);
@@ -762,21 +688,23 @@ impl Editor {
             Ok(_) if taken => Err(SetError::SameName),
             result => result.map(drop),
         };
-        self.dialog.set_response_enabled(CONTINUE, result.is_ok());
-        let text = match result {
+        let is_bad_name = matches!(result, Err(SetError::BadName | SetError::SameName));
+        show_error(&self.name, is_bad_name);
+        let saving = match result {
+            Ok(()) => Saving::Ready,
             // Not a mistake, only not filled in yet.
-            Ok(())
-            | Err(
-                SetError::NoName
-                | SetError::Rule {
-                    error: RuleError::Empty,
-                    ..
-                },
-            ) => String::new(),
-            Err(error) => error.to_string(),
+            Err(SetError::NoName) => Saving::Later("Enter a name first"),
+            Err(SetError::Rule {
+                error: RuleError::Empty,
+                ..
+            }) => Saving::Later("Enter the text of each rule first"),
+            Err(error) => Saving::Wrong(Problem {
+                text: error.to_string(),
+                category: 0,
+                widget: self.name.clone().upcast(),
+            }),
         };
-        self.error.set_visible(!text.is_empty());
-        self.error.set_label(&text);
+        self.window.set_saving(saving);
     }
 
     fn attributes(&self, rule: &Rule) -> pango::AttrList {

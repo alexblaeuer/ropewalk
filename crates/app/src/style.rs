@@ -544,7 +544,7 @@ menubar {{ background: none; box-shadow: none; }}
 .config-sidebar row:focus-visible {{ outline: 2px solid #F0B429; outline-offset: -2px; }}
 .config-page {{ background: {panel}; }}
 .config-page list.boxed-list {{ border: 1px solid {line}; box-shadow: none; }}
-.config-page row .subtitle, .config-page row .dim-label {{ color: {text_secondary}; opacity: 1; }}
+.config-page row .subtitle, .config-page .dim-label {{ color: {text_secondary}; opacity: 1; }}
 .in-row {{ margin: 12px; }}
 row dropdown.value > button {{ background: none; box-shadow: none; font-weight: normal; }}
 row dropdown.value > button:hover {{ background: alpha(currentColor, 0.07); }}

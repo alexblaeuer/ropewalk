@@ -636,6 +636,13 @@ pub fn take_text(entry: &gtk::Editable) -> SecretString {
     secret
 }
 
+/// Says why the main button is grayed out.
+pub fn explain_button(dialog: &adw::AlertDialog, reason: Option<&str>) {
+    if let Some(button) = dialog.default_widget() {
+        button.set_tooltip_text(reason);
+    }
+}
+
 pub fn answer(dialog: &adw::AlertDialog, callback: impl FnOnce(&str) + 'static) {
     let callback = RefCell::new(Some(callback));
     dialog.connect_response(None, move |_, response| {

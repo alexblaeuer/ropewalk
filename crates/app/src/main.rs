@@ -16,6 +16,7 @@ mod highlights;
 mod icons;
 mod inventories;
 mod library;
+mod manager_window;
 mod method_picker;
 mod pane;
 mod pickers;

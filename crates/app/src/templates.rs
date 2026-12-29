@@ -1,16 +1,16 @@
 //! The dialogs for connection templates.
 
-use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
-use gtk::{glib, pango};
+use gtk::glib;
 use ropewalk_core::template::{Template, TemplateError, check_all};
 use ropewalk_core::tree::{Id, TreeError};
 
 use crate::config_window::{ConfigWindow, Problem, Saving, entry_row, group};
 use crate::dialogs::{self, CANCEL, CONTINUE};
 use crate::edit_dialog::{note, notes_group, port, port_row, show_error, text_of, text_view};
+use crate::manager_window::{Item, ManagerWindow};
 use crate::safe::Safe;
 use crate::settings_fields::{Above, Purpose, SettingsFields};
 use crate::words;
@@ -89,164 +89,83 @@ async fn edit(
 
 struct Manager {
     safe: Rc<Safe>,
-    list: gtk::ListBox,
-    ids: RefCell<Vec<Id>>,
-    new: gtk::Button,
-    edit: gtk::Button,
-    duplicate: gtk::Button,
-    delete: gtk::Button,
+    window: Rc<ManagerWindow>,
 }
 
 async fn manage(safe: &Rc<Safe>) {
-    let dialog = adw::AlertDialog::new(
-        Some("Templates"),
-        Some(
-            "A new connection can start with the values of a template. They are copied, so changes \
-             here do not affect existing connections.",
-        ),
+    let window = ManagerWindow::new(
+        "Templates",
+        "A new connection can start with the values of a template. They are copied, so changes \
+         here do not affect existing connections.",
+        "No templates yet.",
     );
-    dialog.add_responses(&[(CANCEL, "Close")]);
-    dialog.set_close_response(CANCEL);
     let manager = Rc::new(Manager {
         safe: safe.clone(),
-        list: gtk::ListBox::builder().css_classes(["credentials"]).build(),
-        ids: RefCell::default(),
-        new: gtk::Button::with_label("New…"),
-        edit: gtk::Button::with_label("Edit…"),
-        duplicate: gtk::Button::with_label("Duplicate…"),
-        delete: gtk::Button::with_label("Delete…"),
+        window: window.clone(),
     });
-    manager
-        .list
-        .update_property(&[gtk::accessible::Property::Label("Templates")]);
-    let empty = note("No templates yet.");
-    empty.set_margin_top(24);
-    empty.set_margin_bottom(24);
-    empty.set_xalign(0.5);
-    manager.list.set_placeholder(Some(&empty));
-    let list = gtk::ScrolledWindow::builder()
-        .child(&manager.list)
-        .min_content_height(180)
-        .max_content_height(180)
-        .has_frame(true)
-        .build();
-    let buttons = gtk::Box::builder().spacing(6).build();
-    let content = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
-        .width_request(420)
-        .build();
-    content.append(&list);
-    content.append(&buttons);
-    dialog.set_extra_child(Some(&content));
-
-    let connect = |button: &gtk::Button, run: fn(&Rc<Manager>)| {
-        buttons.append(button);
+    let run = |what: fn(&Rc<Manager>)| {
         let weak = Rc::downgrade(&manager);
-        button.connect_clicked(move |_| {
+        move || {
             if let Some(manager) = weak.upgrade() {
-                run(&manager);
+                what(&manager);
             }
-        });
+        }
     };
-    connect(&manager.new, |manager| {
-        manager.open("New template", Template::empty());
-    });
-    connect(&manager.edit, Manager::edit_selected);
-    connect(&manager.duplicate, |manager| {
-        if let Some(mut template) = manager.selected() {
-            template.id = Id::new_v4();
-            template.name = format!("{} (copy)", template.name);
-            manager.open("Duplicate template", template);
-        }
-    });
-    connect(&manager.delete, |manager| {
-        let manager = manager.clone();
-        glib::spawn_future_local(async move { manager.delete_selected().await });
-    });
+    window.add_button(
+        "New…",
+        run(|manager| manager.open("New template", Template::empty())),
+    );
+    window.add_button_for_selected("Edit…", run(Manager::edit_selected));
+    window.add_button_for_selected(
+        "Duplicate…",
+        run(|manager| {
+            if let Some(mut template) = manager.selected() {
+                template.id = Id::new_v4();
+                template.name = format!("{} (copy)", template.name);
+                manager.open("Duplicate template", template);
+            }
+        }),
+    );
+    window.add_button_for_selected(
+        "Delete…",
+        run(|manager| {
+            let manager = manager.clone();
+            glib::spawn_future_local(async move { manager.delete_selected().await });
+        }),
+    );
+    window.on_open(run(Manager::edit_selected));
     manager.refresh(None);
-    let weak = Rc::downgrade(&manager);
-    manager.list.connect_row_selected(move |_, _| {
-        if let Some(manager) = weak.upgrade() {
-            manager.enable();
-        }
-    });
-    manager.list.set_activate_on_single_click(false);
-    let weak = Rc::downgrade(&manager);
-    manager.list.connect_row_activated(move |_, _| {
-        if let Some(manager) = weak.upgrade() {
-            manager.edit_selected();
-        }
-    });
-    let row = manager.list.selected_row().and_upcast::<gtk::Widget>();
-    dialog.set_focus(Some(row.as_ref().unwrap_or(manager.new.upcast_ref())));
-    // Keeps the manager until the dialog is closed.
-    safe.ask(dialog, false).await;
+    // Keeps the manager until the window is closed.
+    safe.ask(window, false).await;
 }
 
 impl Manager {
     fn selected(&self) -> Option<Template> {
-        let row = self.list.selected_row()?;
-        let id = self.ids.borrow().get(row.index() as usize).copied()?;
+        let id = self.window.selected()?;
         let mut templates = self.safe.library.templates().into_iter();
         templates.find(|template| template.id == id)
     }
 
-    fn enable(&self) {
-        let selected = self.list.selected_row().is_some();
-        for button in [&self.edit, &self.duplicate, &self.delete] {
-            button.set_sensitive(selected);
-        }
-    }
-
     /// Shows the templates and selects this one, or the first one.
     fn refresh(&self, select: Option<Id>) {
-        // Not `remove_all`, which also removes the text for an empty list.
-        while let Some(row) = self.list.row_at_index(0) {
-            self.list.remove(&row);
-        }
-        let library = &self.safe.library;
-        let templates = library.templates();
-        self.ids.replace(templates.iter().map(|t| t.id).collect());
-        for template in &templates {
-            let row = gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .build();
+        let templates = self.safe.library.templates();
+        let items = templates.into_iter().map(|template| {
             let login = match &template.settings.login {
                 Some(login) => words::login(login, &self.safe.vault),
                 None => "from folder".into(),
             };
-            for (text, class) in [
-                (template.name.clone(), "title"),
-                (
-                    format!("Port {}, login: {login}", template.port),
-                    "secondary",
-                ),
-            ] {
-                let label = gtk::Label::builder()
-                    .label(text)
-                    .xalign(0.0)
-                    .ellipsize(pango::EllipsizeMode::End)
-                    .css_classes([class])
-                    .build();
-                row.append(&label);
+            Item {
+                id: template.id,
+                lines: vec![format!("Port {}, login: {login}", template.port)],
+                title: template.name,
             }
-            self.list.append(&row);
-        }
-        let at = templates.iter().position(|t| Some(t.id) == select);
-        let row = self.list.row_at_index(at.unwrap_or(0) as i32);
-        self.list.select_row(row.as_ref());
-        self.enable();
+        });
+        self.window.show(items.collect(), select);
     }
 
-    /// The row and the button that had the keyboard may be gone. Without a
-    /// focus, Escape would not close the dialog.
     fn refresh_and_focus(&self, select: Option<Id>) {
         self.refresh(select);
-        match self.list.selected_row() {
-            Some(row) => row.grab_focus(),
-            None => self.new.grab_focus(),
-        };
+        self.window.grab_focus();
     }
 
     fn edit_selected(self: &Rc<Self>) {
