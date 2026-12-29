@@ -1,4 +1,4 @@
-//! The dialog for a new or existing folder or connection.
+//! The window for a new or existing folder or connection.
 
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -8,30 +8,34 @@ use ropewalk_core::template::Template;
 use ropewalk_core::tree::{Id, Item, Kind, Tree, TreeError};
 use ropewalk_core::{AddressError, address};
 
-use crate::dialogs::{CANCEL, CONTINUE, answer};
+use crate::config_window::{
+    ConfigWindow, Problem, Saving, choice_row, entry_row, group, number, number_row, wide_row,
+};
+use crate::dialogs::{Ask, CANCEL, CONTINUE};
 use crate::safe::Safe;
-use crate::settings_fields::{Above, Purpose, SettingsFields, WHEN_IT_APPLIES};
+use crate::settings_fields::{Above, Purpose, SettingsFields};
 use crate::words;
 
+/// The place of the first category.
+const GENERAL: usize = 0;
+
 struct Fields {
-    dialog: adw::AlertDialog,
+    window: Rc<ConfigWindow>,
     /// The item to edit, or `None` for a new one.
     id: Option<Id>,
-    /// As it was when the dialog opened.
+    /// As it was when the window opened.
     start: Item,
     tree: Arc<Tree>,
-    grid: gtk::Grid,
     /// "None" and all templates, for a new connection.
     template: gtk::DropDown,
     templates: Vec<Template>,
-    name: gtk::Entry,
+    name: adw::EntryRow,
     /// Host, port and notes of a connection.
-    connection: Option<(gtk::Entry, gtk::Entry, gtk::TextView)>,
+    connection: Option<(adw::EntryRow, adw::SpinRow, gtk::TextView)>,
     /// Folders to choose from, in the order of the list.
     folders: Vec<Option<Id>>,
     folder: gtk::DropDown,
     settings: Rc<SettingsFields>,
-    error: gtk::Label,
 }
 
 /// `id` is the item to edit, or `None` for a new one. `remark` is shown at the
@@ -43,14 +47,14 @@ pub fn new(
     item: Item,
     remark: Option<&str>,
     done: impl FnOnce(Item) + 'static,
-) -> adw::AlertDialog {
+) -> adw::Dialog {
     let heading = match (id, item.is_folder()) {
         (None, true) => "New folder",
         (None, false) => "New connection",
         (Some(_), true) => "Edit folder",
         (Some(_), false) => "Edit connection",
     };
-    let dialog = save_dialog(heading, remark);
+    let window = ConfigWindow::new(heading);
     let (folders, names) = folders(tree, id.as_slice());
     let templates = if id.is_none() && !item.is_folder() {
         safe.library.templates()
@@ -61,17 +65,27 @@ pub fn new(
     template_names.extend(templates.iter().map(|template| template.name.as_str()));
     let template = drop_down(&template_names);
     let fields = Rc::new_cyclic(|weak: &Weak<Fields>| Fields {
-        dialog: dialog.clone(),
+        window: window.clone(),
         id,
         tree: tree.clone(),
-        grid: grid(),
         template,
-        name: entry(&item.name),
+        name: entry_row(
+            if item.is_folder() {
+                "Name"
+            } else {
+                "Name (same as host if empty)"
+            },
+            &item.name,
+        ),
         connection: match &item.kind {
             Kind::Folder => None,
             Kind::Connection {
                 host, port, notes, ..
-            } => Some((entry(host), entry(&port.to_string()), text_view(notes))),
+            } => Some((
+                entry_row("Host name or IP address", host),
+                port_row(*port),
+                text_view(notes),
+            )),
         },
         folder: drop_down(&names.iter().map(String::as_str).collect::<Vec<_>>()),
         folders,
@@ -83,30 +97,28 @@ pub fn new(
                 }
             }
         }),
-        error: error_label(),
         templates,
         start: item,
     });
     let parent = fields.start.parent;
     let folder = fields.folders.iter().position(|id| *id == parent);
     fields.folder.set_selected(folder.unwrap_or(0) as u32);
-    fields.arrange();
+    fields.arrange(remark);
     fields.follow_changes();
     fields.refresh();
-    dialog.set_extra_child(Some(&with_footer(&fields.grid, &[&fields.error])));
     let first = match &fields.connection {
         Some((host, ..)) if id.is_none() => host,
         _ => &fields.name,
     };
-    dialog.set_focus(Some(first));
-    answer(&dialog, move |response| {
+    window.set_focus(first);
+    window.on_answer(move |response| {
         if response == CONTINUE
             && let Ok(item) = fields.read()
         {
             done(item);
         }
     });
-    dialog
+    window.dialog()
 }
 
 /// A dialog with "Cancel" and "Save".
@@ -127,34 +139,35 @@ pub fn grid() -> gtk::Grid {
         .build()
 }
 
-/// Fields that scroll in a small window. What is below them stays visible.
-pub fn with_footer(grid: &gtk::Grid, footer: &[&gtk::Label]) -> gtk::Box {
-    // Room for the focus outline and the scroll bar.
-    grid.set_margin_start(2);
-    grid.set_margin_end(12);
-    let fields = gtk::ScrolledWindow::builder()
-        .child(grid)
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .propagate_natural_height(true)
-        .min_content_height(120)
-        .vexpand(true)
-        .build();
-    let all = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    all.append(&fields);
-    for label in footer {
-        all.append(*label);
-    }
-    all
-}
-
 pub fn error_label() -> gtk::Label {
     let label = note("");
     label.set_css_classes(&["error"]);
     label
 }
 
+/// A row for a port from 1 to 65535.
+pub fn port_row(port: u16) -> adw::SpinRow {
+    number_row("Port", "", port.into(), 1.0..65535.0, 1.0)
+}
+
+pub fn port(row: &adw::SpinRow) -> u16 {
+    // The row has no other numbers.
+    number(row).clamp(1.0, 65535.0) as u16
+}
+
+/// Several lines of notes.
+pub fn notes_group(notes: &gtk::TextView) -> gtk::Widget {
+    notes.update_property(&[gtk::accessible::Property::Label("Notes")]);
+    let view = gtk::ScrolledWindow::builder()
+        .child(notes)
+        .min_content_height(80)
+        .max_content_height(80)
+        .build();
+    group("Notes", &[wide_row(&view).upcast_ref()])
+}
+
 /// From 1 to 65535.
-pub fn read_port(entry: &gtk::Entry) -> Result<u16, AddressError> {
+pub fn read_port(entry: &impl IsA<gtk::Editable>) -> Result<u16, AddressError> {
     let port = entry.text().trim().parse().ok().filter(|port| *port != 0);
     port.ok_or(AddressError::BadPort)
 }
@@ -170,15 +183,6 @@ pub fn text_view(text: &str) -> gtk::TextView {
         .build();
     view.buffer().set_text(text);
     view
-}
-
-pub fn scrolled(view: &gtk::TextView) -> gtk::ScrolledWindow {
-    gtk::ScrolledWindow::builder()
-        .child(view)
-        .min_content_height(64)
-        .max_content_height(64)
-        .has_frame(true)
-        .build()
 }
 
 pub fn text_of(view: &gtk::TextView) -> String {
@@ -249,34 +253,38 @@ pub fn drop_down(texts: &[&str]) -> gtk::DropDown {
 }
 
 impl Fields {
-    fn arrange(&self) {
-        let mut rows: Vec<(&str, gtk::Widget)> = Vec::new();
+    fn arrange(&self, remark: Option<&str>) {
+        let mut page = Vec::new();
+        if let Some(remark) = remark {
+            page.push(note(remark).upcast());
+        }
         if !self.templates.is_empty() {
-            rows.push(("Start from template", self.template.clone().upcast()));
+            let template = choice_row("Start from template", "", &self.template);
+            page.push(group("", &[template.upcast_ref()]));
         }
-        rows.push(("Name", self.name.clone().upcast()));
-        if let Some((host, port, _)) = &self.connection {
-            self.name.set_placeholder_text(Some("Same as host"));
-            host.set_placeholder_text(Some("Name or IP address"));
-            rows.push(("Host", host.clone().upcast()));
-            rows.push(("Port", port.clone().upcast()));
+        let folder = choice_row("Folder", "", &self.folder);
+        if let Some((host, port, notes)) = &self.connection {
+            page.push(group(
+                "",
+                &[
+                    host.upcast_ref(),
+                    self.name.upcast_ref(),
+                    port.upcast_ref(),
+                    folder.upcast_ref(),
+                ],
+            ));
+            page.push(notes_group(notes));
+        } else {
+            page.push(group("", &[self.name.upcast_ref(), folder.upcast_ref()]));
         }
-        rows.push(("Folder", self.folder.clone().upcast()));
-        rows.extend(self.settings.rows());
-        if let Some((_, _, notes)) = &self.connection {
-            rows.push(("Notes", scrolled(notes).upcast()));
-            notes.update_property(&[gtk::accessible::Property::Label("Notes")]);
-        }
-        rows.push(("", note(WHEN_IT_APPLIES).upcast()));
-        for (row, (text, widget)) in (0..).zip(rows) {
-            grid_row(&self.grid, row, text, &widget);
-        }
+        self.window.add("General", "go-home-symbolic", &page);
+        self.settings.add_to(&self.window);
     }
 
     fn follow_changes(self: &Rc<Self>) {
         let mut entries = vec![&self.name];
-        if let Some((host, port, _)) = &self.connection {
-            entries.extend([host, port]);
+        if let Some((host, ..)) = &self.connection {
+            entries.push(host);
         }
         for entry in entries {
             let weak = Rc::downgrade(self);
@@ -303,7 +311,7 @@ impl Fields {
     /// Copies the values of the chosen template. "None" brings back what the
     /// dialog started with. Name, host and folder stay as they are.
     fn use_template(&self) {
-        let (Some((_, port_entry, notes_view)), Kind::Connection { port, notes, .. }) =
+        let (Some((_, port_row, notes_view)), Kind::Connection { port, notes, .. }) =
             (&self.connection, &self.start.kind)
         else {
             return;
@@ -313,7 +321,7 @@ impl Fields {
             Some(template) => (template.port, &template.notes, &template.settings),
             None => (*port, notes, &self.start.settings),
         };
-        port_entry.set_text(&port.to_string());
+        port_row.set_value(port.into());
         notes_view.buffer().set_text(notes);
         self.settings.fill(settings);
         self.refresh();
@@ -328,7 +336,7 @@ impl Fields {
         let mut name = self.name.text().trim().to_owned();
         let kind = match &self.connection {
             None => Kind::Folder,
-            Some((host, port, notes)) => {
+            Some((host, port_row, notes)) => {
                 let host = host.text();
                 // Also in the form that is needed in other places.
                 let host = host.trim().trim_start_matches('[').trim_end_matches(']');
@@ -338,7 +346,7 @@ impl Fields {
                 }
                 Kind::Connection {
                     host: host.to_owned(),
-                    port: read_port(port)?,
+                    port: port(port_row),
                     notes: text_of(notes),
                     origin: match &self.start.kind {
                         Kind::Connection { origin, .. } => origin.clone(),
@@ -368,19 +376,53 @@ impl Fields {
     /// Shows what is inherited from the chosen folder, and what is wrong.
     fn refresh(&self) {
         self.settings.refresh(Above::Folder(self.parent()));
+        self.settings.count_in(&self.window);
         let result = self.read();
-        self.dialog.set_response_enabled(CONTINUE, result.is_ok());
-        let text = match result {
+        if let Some((host, ..)) = &self.connection {
+            let is_wrong = matches!(result, Err(TreeError::Address(AddressError::BadHost)));
+            show_error(host, is_wrong);
+        }
+        self.window.set_saving(match result {
+            Ok(_) => Saving::Ready,
             // Not a mistake, only not filled in yet.
-            Ok(_) | Err(TreeError::NoName | TreeError::Address(AddressError::MissingHost)) => {
-                String::new()
+            Err(TreeError::NoName) => Saving::Later("Enter a name first"),
+            Err(TreeError::Address(AddressError::MissingHost)) => {
+                Saving::Later("Enter a host first")
             }
-            Err(TreeError::Address(AddressError::BadHost)) => {
-                "Enter a host name or an IP address, without user name and port.".into()
+            Err(error) => Saving::Wrong(self.problem(&error)),
+        });
+    }
+
+    fn problem(&self, error: &TreeError) -> Problem {
+        if let Some(problem) = self.settings.problem(error) {
+            return problem;
+        }
+        let host = self.connection.as_ref().map(|(host, ..)| host);
+        let (text, widget): (_, &gtk::Widget) = match (error, host, &self.connection) {
+            (TreeError::Address(AddressError::BadHost), Some(host), _) => (
+                "Enter a host name or an IP address, without user name and port.".into(),
+                host.upcast_ref(),
+            ),
+            (TreeError::Address(_), Some(host), _) => (error.to_string(), host.upcast_ref()),
+            (TreeError::LongNotes, _, Some((.., notes))) => (error.to_string(), notes.upcast_ref()),
+            (TreeError::IntoItself | TreeError::NoFolder, ..) => {
+                (error.to_string(), self.folder.upcast_ref())
             }
-            Err(error) => error.to_string(),
+            _ => (error.to_string(), self.name.upcast_ref()),
         };
-        self.error.set_visible(!text.is_empty());
-        self.error.set_label(&text);
+        Problem {
+            text,
+            category: GENERAL,
+            widget: widget.clone(),
+        }
+    }
+}
+
+/// Marks a row with a mistake.
+pub fn show_error(row: &impl IsA<gtk::Widget>, is_wrong: bool) {
+    if is_wrong {
+        row.add_css_class("error");
+    } else {
+        row.remove_css_class("error");
     }
 }

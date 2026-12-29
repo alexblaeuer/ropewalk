@@ -1,22 +1,20 @@
-//! The dialog for the settings of a group or device on an inventory server.
+//! The window for the settings of a group or device on an inventory server.
 
 use std::rc::{Rc, Weak};
 
-use adw::prelude::*;
 use ropewalk_core::inventory::Remote;
 use ropewalk_core::settings::Settings;
 
-use crate::dialogs::{CONTINUE, answer};
-use crate::edit_dialog::{error_label, grid, grid_row, note, save_dialog, with_footer};
+use crate::config_window::{ConfigWindow, Problem, Saving};
+use crate::dialogs::{Ask, CONTINUE};
 use crate::safe::Safe;
-use crate::settings_fields::{Above, Inherited, Purpose, SettingsFields, WHEN_IT_APPLIES};
+use crate::settings_fields::{Above, Inherited, Purpose, SettingsFields};
 
 struct Fields {
-    dialog: adw::AlertDialog,
+    window: Rc<ConfigWindow>,
     name: String,
     inherited: Inherited,
     settings: Rc<SettingsFields>,
-    error: gtk::Label,
 }
 
 /// For the group or device at this place. `done` gets its new settings.
@@ -25,7 +23,7 @@ pub fn new(
     remote: &Remote,
     at: usize,
     done: impl FnOnce(Settings) + 'static,
-) -> adw::AlertDialog {
+) -> adw::Dialog {
     let (name, server) = (remote.name(at), &remote.server);
     let source = safe.library.sources.get(&server.source);
     let source = source.map_or("the server", |source| source.name());
@@ -42,10 +40,12 @@ pub fn new(
             server.name
         )
     };
-    let dialog = save_dialog(&format!("Settings for “{name}”"), Some(&body));
+    let window = ConfigWindow::new(&format!("Settings for “{name}”"));
+    // It is about the settings in all categories.
+    window.set_info(&body);
     let own = remote.own_settings(at).cloned();
     let fields = Rc::new_cyclic(|weak: &Weak<Fields>| Fields {
-        dialog: dialog.clone(),
+        window: window.clone(),
         name,
         inherited: Inherited::new(remote, at),
         settings: SettingsFields::new(
@@ -62,36 +62,33 @@ pub fn new(
                 }
             },
         ),
-        error: error_label(),
     });
-    let grid = grid();
-    let mut rows = fields.settings.rows();
-    let first = rows.first().map(|(_, widget)| widget.clone());
-    rows.push(("", note(WHEN_IT_APPLIES).upcast()));
-    for (row, (text, widget)) in (0..).zip(rows) {
-        grid_row(&grid, row, text, &widget);
-    }
-    dialog.set_extra_child(Some(&with_footer(&grid, &[&fields.error])));
-    dialog.set_focus(first.as_ref());
+    fields.settings.add_to(&window);
+    window.set_focus(&fields.settings.first());
     fields.refresh();
-    answer(&dialog, move |response| {
+    window.on_answer(move |response| {
         if response == CONTINUE
             && let Ok(settings) = fields.settings.read_for_inventory(&fields.name)
         {
             done(settings);
         }
     });
-    dialog
+    window.dialog()
 }
 
 impl Fields {
     fn refresh(&self) {
         let above = Above::Inventory(self.inherited.clone());
         self.settings.refresh(above);
+        self.settings.count_in(&self.window);
         let result = self.settings.read_for_inventory(&self.name);
-        self.dialog.set_response_enabled(CONTINUE, result.is_ok());
-        let text = result.err().map(|error| error.to_string());
-        self.error.set_visible(text.is_some());
-        self.error.set_label(&text.unwrap_or_default());
+        self.window.set_saving(match result {
+            Ok(_) => Saving::Ready,
+            Err(error) => Saving::Wrong(self.settings.problem(&error).unwrap_or_else(|| Problem {
+                text: error.to_string(),
+                category: 0,
+                widget: self.settings.first(),
+            })),
+        });
     }
 }

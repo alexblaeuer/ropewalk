@@ -2,18 +2,32 @@
 //! the chosen one on the right, and a line below that is visible in each of them.
 
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
 use crate::dialogs::{Ask, CANCEL, CONTINUE};
+use crate::help;
 
 const WIDTH: i32 = 820;
 const HEIGHT: i32 = 600;
 const SIDEBAR_WIDTH: i32 = 215;
 /// Wider rows would tear names and controls apart.
 const PAGE_WIDTH: i32 = 600;
+/// Leaves room for the name of the setting.
+const MAX_VALUE_CHARS: i32 = 40;
+/// About five lines.
+const INFO_HEIGHT: i32 = 100;
+
+/// Whether the values can be saved.
+pub enum Saving {
+    Ready,
+    /// Not a mistake, only not filled in yet. The text says what to do.
+    Later(&'static str),
+    Wrong(Problem),
+}
 
 /// Why the values cannot be saved.
 pub struct Problem {
@@ -28,6 +42,24 @@ struct Category {
     name: &'static str,
     row: gtk::ListBoxRow,
     warning: gtk::Image,
+    /// A few words, for example how many settings are set here.
+    remark: gtk::Label,
+}
+
+impl Category {
+    /// Tells screen readers what the row shows.
+    fn speak(&self) {
+        let mut name = self.name.to_owned();
+        let remark = self.remark.label();
+        if !remark.is_empty() {
+            name += &format!(", {remark}");
+        }
+        if self.warning.get_visible() {
+            name += ", needs a correction";
+        }
+        self.row
+            .update_property(&[gtk::accessible::Property::Label(&name)]);
+    }
 }
 
 pub struct ConfigWindow {
@@ -37,6 +69,10 @@ pub struct ConfigWindow {
     pages: gtk::Stack,
     categories: RefCell<Vec<Category>>,
     bottom: gtk::Box,
+    /// What the values mean, for example what will change.
+    info: gtk::Label,
+    /// The line with the problem.
+    warning: gtk::Box,
     problem_text: gtk::Label,
     /// Goes to the category with the problem.
     go: gtk::Button,
@@ -87,14 +123,34 @@ impl ConfigWindow {
             .accessible_role(gtk::AccessibleRole::Alert)
             .build();
         let go = gtk::Button::new();
+        // In the middle, also without the button.
+        let warning = gtk::Box::builder().spacing(8).vexpand(true).build();
+        warning.append(&warning_sign());
+        warning.append(&problem_text);
+        warning.append(&go);
+        let info = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .hexpand(true)
+            .build();
+        // A long text must not take the place of the page.
+        let info_view = gtk::ScrolledWindow::builder()
+            .child(&info)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(INFO_HEIGHT)
+            .valign(gtk::Align::Center)
+            .build();
+        info.bind_property("visible", &info_view, "visible")
+            .sync_create()
+            .build();
         let bottom = gtk::Box::builder()
-            .spacing(8)
-            .visible(false)
+            .orientation(gtk::Orientation::Vertical)
+            .vexpand(false)
             .css_classes(["config-bottom"])
             .build();
-        bottom.append(&warning_sign());
-        bottom.append(&problem_text);
-        bottom.append(&go);
+        bottom.append(&info_view);
+        bottom.append(&warning);
 
         let view = adw::ToolbarView::builder().content(&content).build();
         view.add_top_bar(&header);
@@ -113,6 +169,8 @@ impl ConfigWindow {
             pages,
             categories: RefCell::default(),
             bottom,
+            info,
+            warning,
             problem_text,
             go,
             problem: RefCell::default(),
@@ -161,11 +219,14 @@ impl ConfigWindow {
                 window.go_to_problem();
             }
         });
+        window.set_info("");
+        window.set_saving(Saving::Ready);
         window
     }
 
-    /// Adds a category at the end. The first one is shown at first.
-    pub fn add(&self, name: &'static str, icon: &str, content: &[gtk::Widget]) {
+    /// Adds a category at the end and returns its place. The first one is shown
+    /// at first.
+    pub fn add(&self, name: &'static str, icon: &str, content: &[gtk::Widget]) -> usize {
         let page = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(20)
@@ -198,43 +259,73 @@ impl ConfigWindow {
         warning.set_visible(false);
         let line = gtk::Box::builder().spacing(10).build();
         line.append(&gtk::Image::from_icon_name(icon));
+        let remark = gtk::Label::builder()
+            .css_classes(["secondary", "small"])
+            .build();
         line.append(&label);
+        line.append(&remark);
         line.append(&warning);
         let row = gtk::ListBoxRow::builder().child(&line).build();
         row.update_property(&[gtk::accessible::Property::Label(name)]);
         self.list.append(&row);
-        self.categories
-            .borrow_mut()
-            .push(Category { name, row, warning });
+        let place = self.categories.borrow().len();
+        self.categories.borrow_mut().push(Category {
+            name,
+            row,
+            warning,
+            remark,
+        });
         if self.list.selected_row().is_none() {
             self.list.select_row(self.list.row_at_index(0).as_ref());
         }
+        place
+    }
+
+    /// Shows a few words next to the name of a category.
+    pub fn set_remark(&self, category: usize, text: &str) {
+        if let Some(category) = self.categories.borrow().get(category) {
+            category.remark.set_label(text);
+            category.speak();
+        }
+    }
+
+    /// Shows a text in the line at the bottom, in all categories.
+    pub fn set_info(&self, text: &str) {
+        self.info.set_label(text);
+        self.info.set_visible(!text.is_empty());
+        self.show_bottom();
+    }
+
+    fn show_bottom(&self) {
+        let has_problem = self.problem.borrow().is_some();
+        self.warning.set_visible(has_problem);
+        self.bottom
+            .set_visible(has_problem || !self.info.label().is_empty());
     }
 
     pub fn set_focus(&self, widget: &impl IsA<gtk::Widget>) {
         self.dialog.set_focus(Some(widget));
     }
 
-    /// Says why the values cannot be saved, or allows saving.
-    pub fn set_problem(&self, problem: Option<Problem>) {
+    pub fn set_saving(&self, saving: Saving) {
+        self.save.set_sensitive(matches!(saving, Saving::Ready));
+        let (help, problem) = match saving {
+            Saving::Ready => (None, None),
+            Saving::Later(text) => (Some(text.to_owned()), None),
+            Saving::Wrong(problem) => (Some(problem.text.clone()), Some(problem)),
+        };
+        self.save.set_tooltip_text(help.as_deref());
         let at = problem.as_ref().map(|problem| problem.category);
         for (number, category) in self.categories.borrow().iter().enumerate() {
-            let is_wrong = at == Some(number);
-            category.warning.set_visible(is_wrong);
-            let name = if is_wrong {
-                format!("{}, needs a correction", category.name)
-            } else {
-                category.name.to_owned()
-            };
-            let name = gtk::accessible::Property::Label(&name);
-            category.row.update_property(&[name]);
+            category.warning.set_visible(at == Some(number));
+            // In its place, so that the list does not get wider.
+            category.remark.set_visible(at != Some(number));
+            category.speak();
         }
         let text = problem.as_ref().map(|problem| problem.text.as_str());
         self.problem_text.set_label(text.unwrap_or_default());
-        self.save.set_sensitive(text.is_none());
-        self.save.set_tooltip_text(text);
-        self.bottom.set_visible(text.is_some());
         self.problem.replace(problem);
+        self.show_bottom();
         self.show_way();
     }
 
@@ -318,13 +409,108 @@ pub fn switch_row(title: &str, explanation: &str, active: bool) -> adw::SwitchRo
         .build()
 }
 
-pub fn combo_row(title: &str, explanation: &str, names: &[&str], chosen: usize) -> adw::ComboRow {
-    let row = adw::ComboRow::builder()
+/// A row with a list to choose from. The lists of `adw::ComboRow` have no search
+/// in libadwaita 1.5.
+pub fn choice_row(title: &str, explanation: &str, list: &gtk::DropDown) -> adw::ActionRow {
+    show_as_value(list);
+    list.update_property(&[gtk::accessible::Property::Label(title)]);
+    control_row(title, explanation, list)
+}
+
+/// Gives a list the look of the value in a row.
+pub fn show_as_value(list: &gtk::DropDown) {
+    // Only for the chosen value. The open list keeps its usual look.
+    list.set_list_factory(list.factory().as_ref());
+    list.set_factory(Some(&value_factory()));
+    list.set_valign(gtk::Align::Center);
+    list.add_css_class("value");
+}
+
+/// A long value is cut off, and shown in full as a help text.
+fn value_factory() -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+            let label = gtk::Label::builder()
+                .xalign(1.0)
+                .max_width_chars(MAX_VALUE_CHARS)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build();
+            help::show_if_cut(&label);
+            item.set_child(Some(&label));
+        }
+    });
+    factory.connect_bind(|_, item| {
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>()
+            && let Some(text) = item.item().and_downcast::<gtk::StringObject>()
+            && let Some(label) = item.child().and_downcast::<gtk::Label>()
+        {
+            label.set_label(&text.string());
+        }
+    });
+    factory
+}
+
+/// A row with any control on the right. The control has the keyboard, not the
+/// row, so that there is only one stop.
+pub fn control_row(
+    title: &str,
+    explanation: &str,
+    control: &impl IsA<gtk::Widget>,
+) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
         .use_markup(false)
         .title(title)
         .subtitle(explanation)
-        .model(&gtk::StringList::new(names))
+        .focusable(false)
+        .activatable_widget(control)
         .build();
-    row.set_selected(chosen as u32);
+    row.add_suffix(control);
     row
+}
+
+/// A row that consists of one large control.
+pub fn wide_row(control: &impl IsA<gtk::Widget>) -> adw::PreferencesRow {
+    adw::PreferencesRow::builder()
+        .child(control)
+        .activatable(false)
+        .focusable(false)
+        .build()
+}
+
+pub fn entry_row(title: &str, text: &str) -> adw::EntryRow {
+    adw::EntryRow::builder()
+        .use_markup(false)
+        .title(title)
+        .text(text)
+        .activates_default(true)
+        .build()
+}
+
+/// Enter saves here too.
+pub fn number_row(
+    title: &str,
+    explanation: &str,
+    value: f64,
+    range: Range<f64>,
+    step: f64,
+) -> adw::SpinRow {
+    let row = adw::SpinRow::with_range(range.start, range.end, step);
+    row.set_title(title);
+    row.set_subtitle(explanation);
+    row.set_value(value);
+    let mut inner = row.delegate();
+    while let Some(editable) = inner {
+        if let Some(text) = editable.downcast_ref::<gtk::Text>() {
+            text.set_activates_default(true);
+        }
+        inner = editable.delegate();
+    }
+    row
+}
+
+/// A number that was typed just now counts too.
+pub fn number(row: &adw::SpinRow) -> f64 {
+    row.update();
+    row.value()
 }

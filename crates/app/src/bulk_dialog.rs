@@ -1,36 +1,31 @@
-//! The dialog for changing several folders and connections together.
+//! The window for changing several folders and connections together.
 
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use adw::prelude::*;
+use ropewalk_core::AddressError;
 use ropewalk_core::bulk::{BulkEdit, Outcome};
 use ropewalk_core::settings::Settings;
 use ropewalk_core::tree::{Id, Tree, TreeError};
 
-use crate::dialogs::{CONTINUE, answer};
-use crate::edit_dialog::{
-    drop_down, entry, error_label, folders, grid, grid_row, note, read_port, save_dialog,
-    with_footer,
-};
+use crate::config_window::{ConfigWindow, Problem, Saving, choice_row, entry_row, group};
+use crate::dialogs::{Ask, CONTINUE};
+use crate::edit_dialog::{drop_down, folders, note, read_port, show_error};
 use crate::safe::Safe;
-use crate::settings_fields::{Above, LEAVE_UNCHANGED, Purpose, SettingsFields, WHEN_IT_APPLIES};
+use crate::settings_fields::{Above, LEAVE_UNCHANGED, Purpose, SettingsFields};
 use crate::words;
 
 struct Fields {
-    dialog: adw::AlertDialog,
+    window: Rc<ConfigWindow>,
     tree: Arc<Tree>,
     safe: Rc<Safe>,
     ids: Vec<Id>,
-    grid: gtk::Grid,
     /// Folders to choose from, after "Leave unchanged".
     folders: Vec<Option<Id>>,
     folder: gtk::DropDown,
-    port: gtk::Entry,
+    port: adw::EntryRow,
     settings: Rc<SettingsFields>,
-    /// What will change on how many items.
-    summary: gtk::Label,
-    error: gtk::Label,
 }
 
 /// `done` gets the changes to apply to these items.
@@ -39,7 +34,7 @@ pub fn new(
     safe: &Rc<Safe>,
     ids: Vec<Id>,
     done: impl FnOnce(BulkEdit) + 'static,
-) -> adw::AlertDialog {
+) -> adw::Dialog {
     let folders_among = ids.iter().filter(|id| tree.is_folder(**id)).count();
     let connections = ids.len() - folders_among;
     let mut kinds = Vec::new();
@@ -53,20 +48,19 @@ pub fn new(
     if folders_among > 0 {
         body += " What is inside a folder is not changed itself, but it can inherit new settings.";
     }
-    let dialog = save_dialog(&format!("Edit {} items", ids.len()), Some(&body));
+    let window = ConfigWindow::new(&format!("Edit {} items", ids.len()));
 
     let (folders, names) = folders(tree, &ids);
     let mut folder_names = vec![LEAVE_UNCHANGED];
     folder_names.extend(names.iter().map(String::as_str));
     let fields = Rc::new_cyclic(|weak: &Weak<Fields>| Fields {
-        dialog: dialog.clone(),
+        window: window.clone(),
         tree: tree.clone(),
         safe: safe.clone(),
         ids,
-        grid: grid(),
         folder: drop_down(&folder_names),
         folders,
-        port: entry(""),
+        port: entry_row("Port (empty to leave it unchanged)", ""),
         settings: SettingsFields::new(tree, safe, Purpose::Several, &Settings::default(), {
             let weak = weak.clone();
             move || {
@@ -75,24 +69,19 @@ pub fn new(
                 }
             }
         }),
-        summary: note(""),
-        error: error_label(),
     });
-    fields.port.set_placeholder_text(Some(LEAVE_UNCHANGED));
     fields.port.set_visible(connections > 0);
-    let port_note = note("Only for the selected connections. Folders have no port.");
-    port_note.set_visible(connections > 0 && folders_among > 0);
-    fields.summary.remove_css_class("secondary");
-    let mut rows: Vec<(&str, gtk::Widget)> = vec![
-        ("Folder", fields.folder.clone().upcast()),
-        ("Port", fields.port.clone().upcast()),
-        ("", port_note.upcast()),
+    let folder = choice_row("Folder", "", &fields.folder);
+    let mut page = vec![
+        note(&body).upcast(),
+        group("", &[folder.upcast_ref(), fields.port.upcast_ref()]),
     ];
-    rows.extend(fields.settings.rows());
-    rows.push(("", note(WHEN_IT_APPLIES).upcast()));
-    for (row, (text, widget)) in (0..).zip(rows) {
-        grid_row(&fields.grid, row, text, &widget);
+    if connections > 0 && folders_among > 0 {
+        let text = "The port is only for the selected connections. Folders have none.";
+        page.push(note(text).upcast());
     }
+    window.add("General", "go-home-symbolic", &page);
+    fields.settings.add_to(&window);
     let weak = Rc::downgrade(&fields);
     fields.port.connect_changed(move |_| {
         if let Some(fields) = weak.upgrade() {
@@ -106,17 +95,15 @@ pub fn new(
         }
     });
     fields.refresh();
-    let content = with_footer(&fields.grid, &[&fields.summary, &fields.error]);
-    dialog.set_extra_child(Some(&content));
-    dialog.set_focus(Some(&fields.folder));
-    answer(&dialog, move |response| {
+    window.set_focus(&fields.folder);
+    window.on_answer(move |response| {
         if response == CONTINUE
             && let Ok((edit, _)) = fields.read()
         {
             done(edit);
         }
     });
-    dialog
+    window.dialog()
 }
 
 impl Fields {
@@ -165,19 +152,33 @@ impl Fields {
 
     fn refresh(&self) {
         self.settings.refresh(self.above());
-        let (summary, error, possible) = match self.read() {
+        self.settings.count_in(&self.window);
+        let result = self.read();
+        let is_bad_port = matches!(result, Err(TreeError::Address(AddressError::BadPort)));
+        show_error(&self.port, is_bad_port);
+        let (summary, saving) = match result {
             Ok((edit, outcome)) => (
                 self.describe(&edit, &outcome),
-                String::new(),
-                outcome.items > 0,
+                match outcome.items {
+                    0 => Saving::Later("Nothing would change"),
+                    _ => Saving::Ready,
+                },
             ),
-            Err(error) => (String::new(), error.to_string(), false),
+            Err(error) => (String::new(), Saving::Wrong(self.problem(&error))),
         };
-        self.dialog.set_response_enabled(CONTINUE, possible);
-        for (label, text) in [(&self.summary, summary), (&self.error, error)] {
-            label.set_visible(!text.is_empty());
-            label.set_label(&text);
-        }
+        self.window.set_info(&summary);
+        self.window.set_saving(saving);
+    }
+
+    fn problem(&self, error: &TreeError) -> Problem {
+        self.settings.problem(error).unwrap_or_else(|| Problem {
+            text: error.to_string(),
+            category: 0,
+            widget: match error {
+                TreeError::Address(_) => self.port.clone().upcast(),
+                _ => self.folder.clone().upcast(),
+            },
+        })
     }
 
     fn describe(&self, edit: &BulkEdit, outcome: &Outcome) -> String {

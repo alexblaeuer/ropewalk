@@ -8,9 +8,12 @@ use ropewalk_core::log;
 use ropewalk_core::settings::Scheme;
 use ropewalk_core::storage::{self, AppSettings, MAX_SCROLLBACK, Theme};
 
-use crate::config_window::{ConfigWindow, Problem, combo_row, group, switch_row};
+use crate::config_window::{
+    ConfigWindow, Problem, Saving, choice_row, control_row, entry_row, group, number, number_row,
+    switch_row,
+};
 use crate::dialogs::{self, CONTINUE};
-use crate::edit_dialog::note;
+use crate::edit_dialog::{drop_down, note};
 use crate::library::local_time;
 use crate::safe::Safe;
 use crate::words;
@@ -69,9 +72,9 @@ struct Page {
     window: Rc<ConfigWindow>,
     /// As they were when the window opened.
     start: AppSettings,
-    theme: adw::ComboRow,
+    theme: gtk::DropDown,
     audio_bell: adw::SwitchRow,
-    scheme: adw::ComboRow,
+    scheme: gtk::DropDown,
     system_font: adw::SwitchRow,
     font: gtk::FontDialogButton,
     scrollback: adw::SpinRow,
@@ -117,42 +120,35 @@ impl Page {
         let terminal = &start.terminal;
         let theme = Theme::ALL.iter().position(|t| *t == start.appearance.theme);
         let scheme = Scheme::ALL.iter().position(|s| *s == terminal.color_scheme);
-        let scrollback = adw::SpinRow::with_range(0.0, f64::from(MAX_SCROLLBACK), 1000.0);
-        scrollback.set_title("Scrollback lines");
-        scrollback.set_subtitle("Fewer lines remove older text from open sessions.");
-        scrollback.set_value(terminal.scrollback_lines.into());
+        let list = |names: &[&str], chosen: Option<usize>| {
+            let list = drop_down(names);
+            list.set_selected(chosen.unwrap_or(0) as u32);
+            list
+        };
         let page = Rc::new(Self {
             window: ConfigWindow::new("Settings"),
-            theme: combo_row(
-                "Colors",
-                "Terminals have their own color scheme.",
-                &Theme::ALL.map(theme_text),
-                theme.unwrap_or(0),
-            ),
+            theme: list(&Theme::ALL.map(theme_text), theme),
             audio_bell: switch_row(
                 "Audio bell",
                 "Beeps when a server asks for it, and when a key can do nothing in a text field.",
                 start.appearance.audio_bell,
             ),
-            scheme: combo_row(
-                "Color scheme",
-                "For sessions where neither the connection nor a folder sets one.",
-                &Scheme::ALL.map(words::scheme),
-                scheme.unwrap_or(0),
-            ),
+            scheme: list(&Scheme::ALL.map(words::scheme), scheme),
             system_font: switch_row("Monospace font of the system", "", terminal.font.is_none()),
             font: font_button(terminal.font.as_deref()),
-            scrollback,
+            scrollback: number_row(
+                "Scrollback lines",
+                "Fewer lines remove older text from open sessions.",
+                terminal.scrollback_lines.into(),
+                0.0..f64::from(MAX_SCROLLBACK),
+                1000.0,
+            ),
             confirm_paste: switch_row(
                 "Ask before pasting several lines",
                 "Shows the text first, so that it can be checked and changed.",
                 terminal.confirm_paste,
             ),
-            file_name: adw::EntryRow::builder()
-                .title("File name")
-                .text(&start.log.file_name)
-                .activates_default(true)
-                .build(),
+            file_name: entry_row("File name", &start.log.file_name),
             example: note(""),
             timestamps: switch_row(
                 "Date and time before each line",
@@ -174,21 +170,27 @@ impl Page {
     }
 
     fn arrange(&self) {
+        let theme = choice_row(
+            "Colors",
+            "Terminals have their own color scheme.",
+            &self.theme,
+        );
         self.window.add(
             "Appearance and sound",
             "preferences-desktop-appearance-symbolic",
             &[
-                group("Window", &[self.theme.upcast_ref()]),
+                group("Window", &[theme.upcast_ref()]),
                 group("Sound", &[self.audio_bell.upcast_ref()]),
             ],
         );
 
         self.font.set_valign(gtk::Align::Center);
-        let font = adw::ActionRow::builder()
-            .title("Font")
-            .activatable_widget(&self.font)
-            .build();
-        font.add_suffix(&self.font);
+        let font = control_row("Font", "", &self.font);
+        let scheme = choice_row(
+            "Color scheme",
+            "For sessions where neither the connection nor a folder sets one.",
+            &self.scheme,
+        );
         self.system_font
             .bind_property("active", &font, "visible")
             .sync_create()
@@ -203,7 +205,7 @@ impl Page {
                     &[
                         self.system_font.upcast_ref(),
                         font.upcast_ref(),
-                        self.scheme.upcast_ref(),
+                        scheme.upcast_ref(),
                     ],
                 ),
                 group(
@@ -283,16 +285,17 @@ impl Page {
         } else {
             self.file_name.remove_css_class("error");
         }
-        self.window.set_problem(problem.map(|problem| Problem {
-            text: format!("This cannot be saved: {problem}."),
-            category: LOGS,
-            widget: self.file_name.clone().upcast(),
-        }));
+        self.window.set_saving(match problem {
+            None => Saving::Ready,
+            Some(problem) => Saving::Wrong(Problem {
+                text: format!("This cannot be saved: {problem}."),
+                category: LOGS,
+                widget: self.file_name.clone().upcast(),
+            }),
+        });
     }
 
     fn read(&self) -> AppSettings {
-        // Takes over a number that was typed just now.
-        self.scrollback.update();
         let mut new = self.start.clone();
         let theme = Theme::ALL.get(self.theme.selected() as usize);
         new.appearance.theme = theme.copied().unwrap_or_default();
@@ -302,7 +305,7 @@ impl Page {
         let font = self.font.font_desc().map(|font| font.to_str().to_string());
         new.terminal.font = font.filter(|_| !self.system_font.is_active());
         // The range of the field has no negative numbers.
-        new.terminal.scrollback_lines = self.scrollback.value().max(0.0) as u32;
+        new.terminal.scrollback_lines = number(&self.scrollback).max(0.0) as u32;
         new.terminal.confirm_paste = self.confirm_paste.is_active();
         new.log.file_name = self.file_name.text().trim().to_owned();
         new.log.timestamps = self.timestamps.is_active();

@@ -15,7 +15,7 @@ use ropewalk_core::inventory::{
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::dialogs::{self, CANCEL, CONTINUE};
-use crate::edit_dialog::{drop_down, entry, error_label, grid_row, note, read_port};
+use crate::edit_dialog::{drop_down, entry, error_label, note, read_port};
 use crate::inventories::needs_sync;
 use crate::safe::Safe;
 use crate::settings_fields::{Above, Inherited, Purpose, SettingsFields};
@@ -284,15 +284,12 @@ impl ServerDialog {
             "Stored in Ropewalk only and never sent to {}. Each group can have its own.",
             self.source.name()
         )));
-        let grid = gtk::Grid::builder()
-            .column_spacing(12)
-            .row_spacing(6)
-            .margin_top(4)
-            .build();
-        for (row, (text, widget)) in (0..).zip(self.settings.rows()) {
-            grid_row(&grid, row, text, &widget);
+        let settings = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        settings.set_margin_top(4);
+        for widget in self.settings.all() {
+            settings.append(&widget);
         }
-        left.append(&grid);
+        left.append(&settings);
 
         let right = column();
         self.include_label.set_mnemonic_widget(Some(&self.include));
