@@ -389,7 +389,7 @@ These are Settings, and the windows for connections, folders, NetBox servers, gr
 - "None" and "off" are real values: they stop inheritance.
 - Edit dialogs show "From folder" with the inherited value in brackets, then the other choices. On inventory servers they name the group or server that the value comes from, for example "From Zurich", or say "Not set".
 - Below the name of each setting, edit dialogs say where its value comes from: "Set here", "Inherited from Production" or "Not set in any folder". The sidebar shows for each category how many settings are set here, for example "1 set here", and nothing if there are none.
-- The window "All settings" shows all eight settings of one entry, in columns: name, value and origin. The origin is "Set here", the name of the folder, server or group, or "Not set" with where the value comes from then. It is opened from the panel below the tree and from the context menu.
+- The window "All settings" shows all eight settings of one entry, in columns: name, value and origin. The origin is "Set here", the name of the folder, server or group, or "Not set" with where the value comes from then. It is opened from the panel below the tree, from the context menu, and with Alt+Enter while the tree has the focus.
   - A setting can be expanded. Then it shows every level from the outside to the entry itself, with the value set there, which ones are overridden and which one applies.
   - A click on an origin above the entry closes the window and selects that folder, server or group in the tree.
   - It changes nothing. "Edit" opens the edit window instead.

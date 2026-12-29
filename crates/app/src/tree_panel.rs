@@ -688,7 +688,10 @@ impl TreePanel {
         let button = gtk::Button::builder()
             .label("All settings…")
             .action_name("win.all-settings")
-            .tooltip_text("Show every setting and where it comes from")
+            .tooltip_text(shortcuts::with_keys(
+                "Show every setting and where it comes from",
+                "all-settings",
+            ))
             .focus_on_click(false)
             .css_classes(["compact"])
             .build();
