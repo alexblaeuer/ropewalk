@@ -22,6 +22,7 @@ use ropewalk_core::vault::{Credential, Status};
 use vte4::prelude::*;
 
 use crate::find::Find;
+use crate::header_layout::{HeaderLayout, Parts};
 use crate::library::{Library, Look, Route, agent_socket};
 use crate::safe::{Found, Safe};
 use crate::term_view::TermView;
@@ -31,9 +32,6 @@ use crate::{dialogs, icons, shortcuts, style};
 const RECEIVES: &str = "Receives commands";
 /// In a pane narrower than this, the button to save has no text.
 const ROOM_FOR_TEXT: i32 = 400;
-/// In a pane narrower than this, the button to reconnect is left out, so that
-/// the one to close stays in view. The menu still has it.
-const ROOM_FOR_RECONNECT: i32 = 260;
 /// After this much output the window gets time to draw and react.
 const FEED_BEFORE_PAUSE: usize = 256 * 1024;
 
@@ -230,15 +228,11 @@ impl Pane {
         save_button.add_css_class("save");
         save_button.set_visible(matches!(source, Source::Address { .. }));
         let reconnect_button = header_button(&icons::reconnect(), "Reconnect", "Reconnect");
-        // Until there is known to be room. Otherwise a narrow pane would get its
-        // size only after the session has started.
-        reconnect_button.set_visible(false);
         let name_label = gtk::Label::builder()
             .ellipsize(gtk::pango::EllipsizeMode::Middle)
             .css_classes(["name"])
             .build();
         let state_label = gtk::Label::builder()
-            .hexpand(true)
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .css_classes(["state"])
@@ -252,7 +246,6 @@ impl Pane {
             .build();
         receives_dot.update_property(&[gtk::accessible::Property::Label(RECEIVES)]);
         let header = gtk::Box::builder()
-            .spacing(8)
             .tooltip_text("Drag to move this session to another pane or tab")
             .css_classes(["pane-header"])
             .build();
@@ -260,11 +253,24 @@ impl Pane {
         let label = gtk::Label::builder()
             .valign(gtk::Align::Center)
             .visible(false)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .has_tooltip(true)
             .css_classes(["pane-label"])
             .build();
+        label.connect_query_tooltip(|label, _, _, _, tooltip| {
+            tooltip.set_text(Some(&label.label()));
+            label.layout().is_ellipsized()
+        });
         header.append(&name_label);
         header.append(&label);
         header.append(&state_label);
+        header.set_layout_manager(Some(HeaderLayout::new(&Parts {
+            dot: receives_dot.clone().upcast(),
+            name: name_label.clone().upcast(),
+            label: label.clone().upcast(),
+            state: state_label.clone().upcast(),
+            reconnect: reconnect_button.clone().upcast(),
+        })));
 
         let view = TermView::new();
         let find = Find::new(view.vte());
@@ -688,10 +694,8 @@ impl Pane {
             let weak = Rc::downgrade(&pane);
             glib::idle_add_local_once(move || {
                 if let Some(pane) = weak.upgrade() {
-                    let width = pane.root.width();
-                    pane.save_text.set_visible(width >= ROOM_FOR_TEXT);
-                    pane.reconnect_button
-                        .set_visible(width >= ROOM_FOR_RECONNECT);
+                    pane.save_text
+                        .set_visible(pane.root.width() >= ROOM_FOR_TEXT);
                 }
             });
             if pane.state.get() == State::New {

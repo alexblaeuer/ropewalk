@@ -11,6 +11,7 @@ mod credentials;
 mod dialogs;
 mod edit_dialog;
 mod find;
+mod header_layout;
 mod help;
 mod highlights;
 mod icons;
