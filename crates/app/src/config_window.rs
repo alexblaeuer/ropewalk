@@ -1,5 +1,6 @@
 //! The frame of all configuration windows: categories on the left, the page of
 //! the chosen one on the right, and a line below that is visible in each of them.
+//! With only one category, there is no list of them.
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -66,6 +67,9 @@ pub struct ConfigWindow {
     dialog: adw::Dialog,
     save: gtk::Button,
     list: gtk::ListBox,
+    sidebar: gtk::ScrolledWindow,
+    /// Always visible below the page.
+    footer: gtk::Box,
     pages: gtk::Stack,
     categories: RefCell<Vec<Category>>,
     /// Titles in the list, each with the place of the category below it.
@@ -106,6 +110,7 @@ impl ConfigWindow {
             .hscrollbar_policy(gtk::PolicyType::Never)
             .width_request(SIDEBAR_WIDTH)
             .css_classes(["config-sidebar"])
+            .visible(false)
             .build();
         // Not as large as the largest page, which may have to scroll.
         let pages = gtk::Stack::builder()
@@ -159,6 +164,11 @@ impl ConfigWindow {
         // Not a bottom bar of the view, which cuts off text of several lines.
         let all = gtk::Box::new(gtk::Orientation::Vertical, 0);
         all.append(&content);
+        let footer = gtk::Box::builder()
+            .visible(false)
+            .css_classes(["config-bottom"])
+            .build();
+        all.append(&footer);
         all.append(&bottom);
         let view = adw::ToolbarView::builder().content(&all).build();
         view.add_top_bar(&header);
@@ -173,6 +183,8 @@ impl ConfigWindow {
             dialog,
             save,
             list,
+            sidebar,
+            footer,
             pages,
             categories: RefCell::default(),
             headings: RefCell::default(),
@@ -254,6 +266,18 @@ impl ConfigWindow {
         self.headings.borrow_mut().push((place, title));
     }
 
+    /// For a window with little in it.
+    pub fn set_size(&self, width: i32, height: i32) {
+        self.dialog.set_content_width(width);
+        self.dialog.set_content_height(height);
+    }
+
+    /// Shows something below the page, which does not scroll away.
+    pub fn set_footer(&self, widget: &impl IsA<gtk::Widget>) {
+        self.footer.append(widget);
+        self.footer.set_visible(true);
+    }
+
     pub fn set_save_label(&self, text: &str) {
         self.save.set_label(text);
     }
@@ -309,6 +333,7 @@ impl ConfigWindow {
             warning,
             remark,
         });
+        self.sidebar.set_visible(place > 0);
         if self.list.selected_row().is_none() {
             self.list.select_row(self.list.row_at_index(0).as_ref());
         }

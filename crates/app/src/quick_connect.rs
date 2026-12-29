@@ -7,7 +7,7 @@ use gtk::glib;
 use ropewalk_core::settings::Login;
 use ropewalk_core::{AddressError, Target};
 
-use crate::dialogs::{CANCEL, CONTINUE, answer};
+use crate::dialogs::{CANCEL, CONTINUE, answer, explain_button};
 use crate::edit_dialog::{drop_down, entry, grid_row, note};
 use crate::pane::Source;
 use crate::pickers::CredentialPicker;
@@ -150,6 +150,12 @@ impl Fields {
         let result = self.read();
         self.dialog
             .set_response_enabled(CONTINUE, matches!(result, Ok(Some(_))));
+        let missing = match &result {
+            Ok(None) if !self.address.text().trim().is_empty() => Some("Choose a credential first"),
+            Ok(None) | Err(AddressError::MissingHost) => Some("Enter an address first"),
+            _ => None,
+        };
+        explain_button(&self.dialog, missing);
         let text = match result {
             // Not a mistake, only not filled in yet.
             Ok(_) | Err(AddressError::MissingHost) => String::new(),

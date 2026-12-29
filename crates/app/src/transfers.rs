@@ -161,6 +161,10 @@ impl ExportFields {
         fields.secrets.set_active(false);
         let has_vault = safe.vault.status() != Status::Missing;
         fields.secrets.set_sensitive(has_vault);
+        if !has_vault {
+            let help = "There is no vault yet, so there are none";
+            fields.secrets.set_tooltip_text(Some(help));
+        }
         fields.encrypted.set_active(true);
         fields.arrange();
         fields.refresh();
@@ -257,6 +261,11 @@ impl ExportFields {
         let is_incomplete = is_some && package.tree.is_none();
         let is_possible = !is_incomplete && (with_secrets || !package.is_empty());
         self.dialog.set_response_enabled(CONTINUE, is_possible);
+        let missing = match is_incomplete {
+            true => "Select a folder first",
+            false => "Choose something to export first",
+        };
+        dialogs::explain_button(&self.dialog, (!is_possible).then_some(missing));
 
         let mut remarks = Vec::new();
         if with_secrets {
