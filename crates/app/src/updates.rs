@@ -258,18 +258,13 @@ pub fn show(safe: &Rc<Safe>) {
     });
 }
 
-/// For the settings: a button that looks right away, and the result next to it,
-/// where it is seen without scrolling. A link to a newer version takes the place
-/// of the button.
-pub fn check_now(safe: &Rc<Safe>) -> gtk::Box {
+/// For the settings: a row with a button that looks right away. The result
+/// appears in the row, and a link to a newer version takes the place of the
+/// button.
+pub fn check_now(safe: &Rc<Safe>) -> adw::ActionRow {
     let button = gtk::Button::builder()
         .label("Check now")
         .valign(gtk::Align::Center)
-        .build();
-    let result = gtk::Label::builder()
-        .xalign(0.0)
-        .wrap(true)
-        .hexpand(true)
         .build();
     let link = gtk::LinkButton::builder()
         .uri(download_page())
@@ -277,22 +272,27 @@ pub fn check_now(safe: &Rc<Safe>) -> gtk::Box {
         .valign(gtk::Align::Center)
         .visible(false)
         .build();
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    content.append(&button);
-    content.append(&link);
-    content.append(&result);
-    let safe = Rc::downgrade(safe);
+    let row = adw::ActionRow::builder()
+        .use_markup(false)
+        .title("Newest version")
+        .subtitle(format!("You have version {VERSION}."))
+        .build();
+    row.add_suffix(&button);
+    row.add_suffix(&link);
+    let (safe, weak) = (Rc::downgrade(safe), row.downgrade());
     button.connect_clicked(move |button| {
-        let Some(safe) = safe.upgrade() else { return };
+        let (Some(safe), Some(row)) = (safe.upgrade(), weak.upgrade()) else {
+            return;
+        };
         button.set_sensitive(false);
-        result.set_label("Checking…");
-        let (button, result, link) = (button.clone(), result.clone(), link.clone());
+        row.set_subtitle("Checking…");
+        let (button, link) = (button.clone(), link.clone());
         glib::spawn_future_local(async move {
             let newer = find_newer(&safe).await;
             let is_newer = matches!(newer, Ok(Some(_)));
             link.set_visible(is_newer);
             button.set_visible(!is_newer);
-            result.set_label(&match newer {
+            row.set_subtitle(&match newer {
                 Ok(Some(version)) => format!("{version} is available."),
                 Ok(None) => "No newer version found.".to_owned(),
                 Err(error) => error.to_string(),
@@ -300,5 +300,5 @@ pub fn check_now(safe: &Rc<Safe>) -> gtk::Box {
             button.set_sensitive(true);
         });
     });
-    content
+    row
 }

@@ -5,6 +5,7 @@ mod args;
 mod bar_split;
 mod bulk_dialog;
 mod command_bar;
+mod config_window;
 mod copy_dialog;
 mod credentials;
 mod dialogs;

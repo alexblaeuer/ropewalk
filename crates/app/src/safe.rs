@@ -15,7 +15,7 @@ use ropewalk_core::vault::{Credential, MIN_PASSWORD, Status, Vault, VaultError};
 use secrecy::ExposeSecret;
 
 use crate::credentials;
-use crate::dialogs::{self, CONTINUE, Form, Queue};
+use crate::dialogs::{self, Ask, CONTINUE, Form, Queue};
 use crate::library::Library;
 use crate::words;
 
@@ -47,7 +47,7 @@ pub struct Safe {
     /// Whether to ask on top of another dialog.
     over: Cell<bool>,
     /// Dialogs that show credentials. They close when the vault is locked.
-    showing: RefCell<Vec<glib::WeakRef<adw::AlertDialog>>>,
+    showing: RefCell<Vec<glib::WeakRef<adw::Dialog>>>,
     listeners: RefCell<Vec<Listener>>,
     /// Logins of single entries that were entered since the start. The entry may
     /// not be saved yet.
@@ -244,11 +244,12 @@ impl Safe {
     // Dialogs
 
     /// Shows a dialog and returns the answer.
-    pub async fn ask(&self, dialog: adw::AlertDialog, over: bool) -> String {
+    pub async fn ask(&self, question: impl Ask, over: bool) -> String {
         let (sender, receiver) = async_channel::bounded(1);
-        dialogs::answer(&dialog, move |response| {
+        question.on_answer(move |response| {
             let _ = sender.try_send(response.to_owned());
         });
+        let dialog = question.dialog();
         if over {
             self.dialogs.show_over(dialog);
         } else {
@@ -259,13 +260,13 @@ impl Safe {
     }
 
     /// For dialogs that show credentials.
-    pub async fn ask_while_open(&self, dialog: adw::AlertDialog, over: bool) -> String {
+    pub async fn ask_while_open(&self, question: impl Ask, over: bool) -> String {
         {
             let mut showing = self.showing.borrow_mut();
             showing.retain(|dialog| dialog.upgrade().is_some());
-            showing.push(dialog.downgrade());
+            showing.push(question.dialog().downgrade());
         }
-        self.ask(dialog, over).await
+        self.ask(question, over).await
     }
 
     pub fn problem(&self, text: &str) {
